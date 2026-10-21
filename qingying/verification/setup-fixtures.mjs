@@ -1,0 +1,20 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash,randomBytes,createCipheriv} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+const base=path.join(path.dirname(fileURLToPath(import.meta.url)),'.fixtures');
+await fs.mkdir(base,{recursive:true});
+const response=await fetch('https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4');
+if(!response.ok)throw new Error('Test video HTTP '+response.status);
+const data=Buffer.from(await response.arrayBuffer());
+if(createHash('sha256').update(data).digest('hex')!=='91d703354b3bb77b42dc49152f82548668e981525c89464654cb4ca9f802fffc')throw new Error('Test video checksum changed; review the upstream media before updating the fixture.');
+const video=path.join(base,'bee.mp4');await fs.writeFile(video,data);
+const plain=path.join(base,'hls'),encrypted=path.join(base,'hls-aes');
+await fs.mkdir(plain,{recursive:true});await fs.mkdir(encrypted,{recursive:true});
+execFileSync('ffmpeg',['-y','-hide_banner','-loglevel','error','-i',video,'-c','copy','-hls_time','2','-hls_playlist_type','vod','-hls_segment_filename',path.join(plain,'segment%d.ts'),path.join(plain,'index.m3u8')],{stdio:'inherit'});
+const playlist=await fs.readFile(path.join(plain,'index.m3u8'),'utf8');
+const segments=playlist.split(/\r?\n/).filter(l=>l&&!l.startsWith('#'));const key=randomBytes(16);await fs.writeFile(path.join(encrypted,'key.bin'),key);
+for(const [i,name]of segments.entries()){const iv=Buffer.alloc(16);iv.writeUInt32BE(i+7,12);const cipher=createCipheriv('aes-128-cbc',key,iv);const clear=await fs.readFile(path.join(plain,name));await fs.writeFile(path.join(encrypted,name),Buffer.concat([cipher.update(clear),cipher.final()]));}
+await fs.writeFile(path.join(encrypted,'index.m3u8'),playlist.replace('#EXTM3U','#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"').replace('#EXT-X-MEDIA-SEQUENCE:0','#EXT-X-MEDIA-SEQUENCE:7'));
+console.log('Fixtures ready: MP4, HLS, AES-128 HLS.');
