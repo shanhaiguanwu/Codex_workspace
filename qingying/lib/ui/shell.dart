@@ -10,6 +10,7 @@ import '../data/original_catalog.dart';
 import '../platform/native_bridge.dart';
 import 'movie_page.dart';
 import 'common.dart';
+import 'account_page.dart';
 
 void openFilm(
   BuildContext context,
@@ -957,6 +958,18 @@ class SettingsPage extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 22),
+      if (app.social != null)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.account_circle_outlined),
+          title: Text(app.hasAccount ? app.session!.name : '登录原片源账号'),
+          subtitle: const Text('云端片库 · 评论 · 弹幕'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => AccountPage(app: app)),
+          ),
+        ),
       ListTile(
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.cloud_outlined),
@@ -983,6 +996,12 @@ class SettingsPage extends StatelessWidget {
         value: app.autoNext,
         onChanged: (v) => app.settings(next: v),
       ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('显示弹幕'),
+        value: app.danmakuEnabled,
+        onChanged: (v) => app.settings(danmaku: v),
+      ),
       ListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('跳过片头'),
@@ -1001,7 +1020,7 @@ class SettingsPage extends StatelessWidget {
         leading: const Icon(Icons.history),
         title: const Text('清空观看历史'),
         onTap: () async {
-          final yes = await showDialog<bool>(
+          final yes = await showSettledDialog<bool>(
             context: context,
             builder: (context) => AlertDialog(
               title: const Text('清空观看历史？'),
@@ -1032,8 +1051,7 @@ class SettingsPage extends StatelessWidget {
           context: context,
           applicationName: '清影',
           applicationVersion: '1.0.0',
-          applicationLegalese:
-              '收藏与历史保存在本机。片源请求直接发往你选择的服务；本应用不接入广告或行为统计 SDK。卸载会移除本地记录和应用内缓存。',
+          applicationLegalese: '本机收藏与历史保存在设备内。登录凭证由 Android Keystore 加密保存，密码不落盘。片源请求直接发往你选择的服务；登录、同步、评论和弹幕会向该服务发送相应数据。本应用不接入广告或行为统计 SDK。卸载会移除本地记录和应用内缓存。',
           children: [
             const SizedBox(height: 12),
             const Text('支持本地视频、影视目录、倍速续播、离线缓存、DLNA 投屏与画中画。内容可用性取决于所连接的片源服务。'),
@@ -1048,7 +1066,7 @@ Future<void> skipDialog(BuildContext context, AppState app, bool intro) async {
   final controller = TextEditingController(
     text: (intro ? app.skipIntro : app.skipOutro).toString(),
   );
-  final value = await showDialog<int>(
+  final value = await showSettledDialog<int>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(intro ? '跳过片头' : '跳过片尾'),
@@ -1082,7 +1100,7 @@ Future<void> skipDialog(BuildContext context, AppState app, bool intro) async {
 }
 
 Future<void> editSource(BuildContext context, AppState app) async {
-  await showDialog<void>(
+  await showSettledDialog<void>(
     context: context,
     builder: (context) => _SourceDialog(app: app),
   );
@@ -1206,7 +1224,7 @@ class _SourceDialogState extends State<_SourceDialog> {
 
 Future<void> showDirectDialog(BuildContext context, AppState app) async {
   final url = TextEditingController(), name = TextEditingController();
-  final result = await showDialog<String>(
+  final result = await showSettledDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('打开视频'),

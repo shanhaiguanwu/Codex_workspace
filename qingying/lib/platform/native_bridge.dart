@@ -4,6 +4,10 @@ class NativeBridge {
   static const channel = MethodChannel('app.qingying/platform');
   static Future<T?> invoke<T>(String method, [Map<String, dynamic>? args]) =>
       channel.invokeMethod<T>(method, args);
+  static Future<String?> readSession() => invoke<String>('sessionRead');
+  static Future<void> saveSession(String value) =>
+      invoke<void>('sessionSave', {'value': value});
+  static Future<void> clearSession() => invoke<void>('sessionClear');
   static Future<void> pip() => invoke<void>('pip');
   static Future<String?> pickVideo() => invoke<String>('pickVideo');
   static Future<List<Map<String, dynamic>>> tasks() async =>

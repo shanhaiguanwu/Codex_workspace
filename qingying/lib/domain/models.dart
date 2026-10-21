@@ -48,6 +48,8 @@ class Film {
       director,
       actors;
   final List<PlayLine> lines;
+  final String typeId;
+  final Map<String, dynamic> metadata;
   const Film({
     required this.id,
     required this.title,
@@ -61,6 +63,8 @@ class Film {
     this.director = '',
     this.actors = '',
     this.lines = const [],
+    this.typeId = '',
+    this.metadata = const {},
   });
   factory Film.fromJson(Map<String, dynamic> j) => Film(
     id: j['id'].toString(),
@@ -74,6 +78,8 @@ class Film {
     score: j['score'] ?? '',
     director: j['director'] ?? '',
     actors: j['actors'] ?? '',
+    typeId: (j['typeId'] ?? '').toString(),
+    metadata: Map<String, dynamic>.from(j['metadata'] ?? {}),
     lines: (j['lines'] as List? ?? [])
         .map((e) => PlayLine.fromJson(Map<String, dynamic>.from(e)))
         .toList(),
@@ -90,6 +96,8 @@ class Film {
     'score': score,
     'director': director,
     'actors': actors,
+    'typeId': typeId,
+    'metadata': metadata,
     'lines': lines.map((e) => e.toJson()).toList(),
   };
   Film withLines(List<PlayLine> value) => Film.fromJson({

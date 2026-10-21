@@ -9,6 +9,17 @@ void message(BuildContext context, String text) {
   );
 }
 
+/// Wait for the outgoing route to remove its TextFields before callers dispose controllers.
+Future<T?> showSettledDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) async {
+  final route = DialogRoute<T>(context: context, builder: builder);
+  final value = await Navigator.of(context).push<T>(route);
+  await route.completed;
+  return value;
+}
+
 String readableError(Object error) {
   final s = error.toString();
   if (s.contains('SocketException') || s.contains('connection error')) {

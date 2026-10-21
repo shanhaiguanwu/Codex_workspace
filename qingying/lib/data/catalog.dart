@@ -96,6 +96,7 @@ class MacCmsProvider extends CatalogProvider {
         t('vod_content').isEmpty ? t('vod_blurb') : t('vod_content'),
       ),
       genre: t('type_name'),
+      typeId: t('type_id'),
       year: t('vod_year'),
       area: t('vod_area'),
       remarks: t('vod_remarks'),

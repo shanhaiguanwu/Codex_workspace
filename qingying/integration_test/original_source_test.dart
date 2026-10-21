@@ -10,6 +10,19 @@ import 'package:qingying/data/library_store.dart';
 import 'package:qingying/ui/movie_page.dart';
 import 'package:qingying/domain/models.dart';
 
+class SelectedOriginalProvider extends OriginalProvider {
+
+  @override
+  Future<Film> detail(Film film) async {
+    final value = await super.detail(film);
+    const code = String.fromEnvironment('ORIGINAL_TEST_LINE_CODE');
+    if (code.isEmpty) return value;
+    final lines = value.lines.where((l) => l.metadata['code'] == code).toList();
+    if (lines.isEmpty) throw TestFailure('指定原线路不存在');
+    return value.withLines(lines);
+  }
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('原片源真实搜索、详情、RSA 解析及视频解码', (tester) async {
@@ -20,6 +33,7 @@ void main() {
       await SharedPreferences.getInstance(),
       await LibraryStore.open(),
     );
+    state.provider = SelectedOriginalProvider();
     final provider = state.provider as OriginalProvider;
     final categories = await provider.categories();
     expect(categories.any((c) => c.name == '电影'), true);
@@ -33,7 +47,7 @@ void main() {
         ),
       ),
     );
-    final end = DateTime.now().add(const Duration(seconds: 90));
+    final end = DateTime.now().add(const Duration(seconds: 35));
     Video? video;
     while (DateTime.now().isBefore(end)) {
       await tester.pump(const Duration(milliseconds: 500));
@@ -43,6 +57,8 @@ void main() {
         if (video.controller.player.state.position.inMilliseconds > 2000) break;
       }
     }
+    final errors=find.byWidgetPredicate((w)=>w is Text && (w.data??'').startsWith('播放失败'));
+    if(errors.evaluate().isNotEmpty)debugPrint((tester.widget<Text>(errors.first).data??'').replaceAll(RegExp(r'https?://[^ ]+'),'[media URL]'));
     expect(video, isNotNull, reason: '详情未建立播放页面');
     expect(video!.controller.player.state.duration.inSeconds, greaterThan(10));
     expect(

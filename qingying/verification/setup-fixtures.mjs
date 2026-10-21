@@ -10,6 +10,7 @@ if(!response.ok)throw new Error('Test video HTTP '+response.status);
 const data=Buffer.from(await response.arrayBuffer());
 if(createHash('sha256').update(data).digest('hex')!=='91d703354b3bb77b42dc49152f82548668e981525c89464654cb4ca9f802fffc')throw new Error('Test video checksum changed; review the upstream media before updating the fixture.');
 const video=path.join(base,'bee.mp4');await fs.writeFile(video,data);
+execFileSync('ffmpeg',['-y','-hide_banner','-loglevel','error','-stream_loop','14','-i',video,'-c','copy','-movflags','+faststart',path.join(base,'social-long.mp4')],{stdio:'inherit'});
 const plain=path.join(base,'hls'),encrypted=path.join(base,'hls-aes');
 await fs.mkdir(plain,{recursive:true});await fs.mkdir(encrypted,{recursive:true});
 execFileSync('ffmpeg',['-y','-hide_banner','-loglevel','error','-i',video,'-c','copy','-hls_time','2','-hls_playlist_type','vod','-hls_segment_filename',path.join(plain,'segment%d.ts'),path.join(plain,'index.m3u8')],{stdio:'inherit'});

@@ -30,10 +30,12 @@ class _BootstrapState extends State<Bootstrap> {
 
   Future<AppState> load() async {
     MediaKit.ensureInitialized();
-    return AppState(
+    final state = AppState(
       await SharedPreferences.getInstance(),
       await LibraryStore.open(),
     );
+    await state.restoreSession();
+    return state;
   }
 
   @override

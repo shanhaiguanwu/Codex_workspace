@@ -18,3 +18,19 @@
 测试地址 10.0.2.2 是标准 Android Emulator 到宿主机的映射，真机需要调整测试文件中的地址。服务使用端口 18765 与 18766。
 
 测试只对自身的测试源操作，包含真实视频解码、缓存、SQLite 记录和本地 DLNA SOAP 接收端。不会使用原 App 的私钥、令牌或媒体素材。电视端的实际发现与播放仍需真实局域网设备验收。
+
+## 账号与互动本地测试
+
+运行 setup-fixtures.mjs 后，还会生成约 60 秒的 social-long.mp4，避免 4 秒短片提前播毕。另开终端运行 node verification/social-server.mjs（仅监听 127.0.0.1:18767，不会转发任何请求）。
+
+    flutter test integration_test/social_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json
+
+此测试只使用固定的虚拟账号，覆盖登录失败、Android Keystore AES-GCM 会话保存及退出清理、云收藏/历史同步、评论/回复/删除、续播和弹幕。不会登录真实服务或向真实服务发布内容。
+
+原片源联网播放测试可指定线路：
+
+    flutter test integration_test/original_source_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json --dart-define=LIVE_ORIGINAL_TEST=true --dart-define=ORIGINAL_TEST_LINE_CODE=covip
+
+未设置 LIVE_ORIGINAL_TEST 时该联网测试明确标记为跳过。
+
+当前 covip 的解析接口可返回清单，但其分片 CDN 返回 HTTP 403。此线路的联网播放测试会失败，不能将解析成功记为播放成功；正常原片源回归请使用 ORIGINAL_TEST_LINE_CODE=NBY。

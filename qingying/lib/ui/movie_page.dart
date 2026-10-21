@@ -7,6 +7,11 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../app_state.dart';
 import '../domain/models.dart';
+import '../domain/social.dart';
+import '../data/social_api.dart';
+import 'comments_page.dart';
+import 'account_page.dart';
+import 'danmaku_overlay.dart';
 import '../platform/native_bridge.dart';
 import '../platform/dlna.dart';
 import 'common.dart';
@@ -32,6 +37,8 @@ class _MoviePageState extends State<MoviePage> {
   final subscriptions = <StreamSubscription>[];
   Timer? saveTimer, sleepTimer;
   Episode? currentMedia;
+  List<DanmakuItem> danmaku = [];
+  int danmakuRequest = 0;
   double brightness = 0.5;
   bool loading = true,
       favorite = false,
@@ -84,10 +91,21 @@ class _MoviePageState extends State<MoviePage> {
       final detailed = widget.local
           ? film
           : await widget.app.provider.detail(film);
-      final watch = await widget.app.library.lastWatch(
+      var watch = await widget.app.library.lastWatch(
         widget.app.sourceId,
         detailed,
       );
+      final cloud = film.metadata['cloud_history'];
+      if (cloud is Map) {
+        final remote = SocialApi.cloudWatch(
+          detailed,
+          Map<String, dynamic>.from(cloud),
+        );
+        if (remote != null &&
+            (watch == null || remote.updatedAt >= watch.updatedAt)) {
+          watch = remote;
+        }
+      }
       final fav = await widget.app.library.isFavorite(
         widget.app.sourceId,
         detailed,
@@ -142,6 +160,8 @@ class _MoviePageState extends State<MoviePage> {
       episode = e;
       playError = null;
       currentMedia = null;
+      danmaku = [];
+      danmakuRequest++;
       openedUrl = null;
     });
     final ep = film.lines[l].episodes[e];
@@ -152,12 +172,17 @@ class _MoviePageState extends State<MoviePage> {
       if (!mounted) return;
       currentMedia = media;
       openedUrl = media.url;
-      await player.open(Media(media.url, httpHeaders: media.headers));
       final start = resume > 0 ? resume : widget.app.skipIntro * 1000;
-      if (start > 0) {
-        await player.seek(Duration(milliseconds: start));
-      }
+      await player.open(
+        Media(
+          media.url,
+          httpHeaders: media.headers,
+          start: start > 0 ? Duration(milliseconds: start) : null,
+        ),
+      );
       await player.setRate(rate);
+      await player.play();
+      if (widget.app.danmakuEnabled) unawaited(_loadDanmaku());
     } catch (err) {
       if (mounted) setState(() => playError = readableError(err));
     } finally {
@@ -201,7 +226,7 @@ class _MoviePageState extends State<MoviePage> {
           body: SafeArea(
             child: Stack(
               children: [
-                Positioned.fill(child: Video(controller: video)),
+                Positioned.fill(child: _videoView()),
                 Positioned(
                   top: 8,
                   left: 8,
@@ -219,6 +244,91 @@ class _MoviePageState extends State<MoviePage> {
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (mounted) setState(() => fullscreen = false);
+  }
+
+  bool get supportsSocial => !widget.local && widget.app.social != null;
+  Widget _videoView() => Stack(
+    fit: StackFit.expand,
+    children: [
+      Video(controller: video),
+      if (supportsSocial && widget.app.danmakuEnabled)
+        DanmakuOverlay(
+          items: danmaku,
+          position: player.stream.position,
+          initial: player.state.position,
+        ),
+    ],
+  );
+  Future<void> _loadDanmaku({bool notify = false}) async {
+    if (!supportsSocial) return;
+    final current = ++danmakuRequest;
+    final e = episode;
+    try {
+      final rows = await widget.app.social!.danmaku(film.id, e);
+      if (mounted && current == danmakuRequest && e == episode) {
+        setState(() => danmaku = rows);
+      }
+    } catch (_) {
+      if (mounted && notify) message(context, '弹幕暂不可用，视频可继续播放');
+    }
+  }
+
+  Future<void> _toggleDanmaku() async {
+    await widget.app.settings(danmaku: !widget.app.danmakuEnabled);
+    if (!mounted) return;
+    setState(() {});
+    if (widget.app.danmakuEnabled) await _loadDanmaku(notify: true);
+  }
+
+  Future<void> _sendDanmaku() async {
+    if (!widget.app.hasAccount) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => AccountPage(app: widget.app)),
+      );
+      return;
+    }
+    final input = TextEditingController();
+    final text = await showSettledDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('发送弹幕'),
+        content: TextField(
+          controller: input,
+          autofocus: true,
+          maxLength: 100,
+          decoration: const InputDecoration(hintText: '此刻，想说些什么…'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = input.text.trim();
+              if (value.isNotEmpty) Navigator.pop(context, value);
+            },
+            child: const Text('发送'),
+          ),
+        ],
+      ),
+    );
+    input.dispose();
+    if (text == null) return;
+    final e = episode;
+    final at = player.state.position.inMilliseconds / 1000;
+    try {
+      await widget.app.social!.sendDanmaku(film.id, e, at, text, 0xffffff);
+      if (!mounted) return;
+      message(context, '弹幕已发送');
+      if (e == episode) {
+        await widget.app.settings(danmaku: true);
+        await _loadDanmaku();
+      }
+    } catch (err) {
+      if (mounted) message(context, readableError(err));
+    }
   }
 
   Future<void> _cast() async {
@@ -389,7 +499,7 @@ class _MoviePageState extends State<MoviePage> {
                           )
                         : fullscreen
                         ? const SizedBox.shrink()
-                        : Video(controller: video),
+                        : _videoView(),
                   ),
                 ),
                 if (playError != null)
@@ -466,6 +576,45 @@ class _MoviePageState extends State<MoviePage> {
                             padding: const EdgeInsets.all(12),
                             child: Text('$rate×'),
                           ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (supportsSocial)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => CommentsPage(
+                                app: widget.app,
+                                filmId: film.id,
+                                title: film.title,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.forum_outlined),
+                          label: const Text('影友讨论'),
+                        ),
+                        TextButton.icon(
+                          onPressed: _toggleDanmaku,
+                          icon: Icon(
+                            widget.app.danmakuEnabled
+                                ? Icons.subtitles
+                                : Icons.subtitles_off_outlined,
+                          ),
+                          label: Text(
+                            widget.app.danmakuEnabled ? '关闭弹幕' : '开启弹幕',
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: canPlay ? _sendDanmaku : null,
+                          icon: const Icon(Icons.edit_note),
+                          label: const Text('发弹幕'),
                         ),
                       ],
                     ),

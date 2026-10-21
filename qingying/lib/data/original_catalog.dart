@@ -16,15 +16,19 @@ class OriginalProvider extends CatalogProvider {
   @override
   final SourceConfig config;
   final Dio client;
-  OriginalProvider([this.config = originalSource, Dio? client])
-    : client =
-          client ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 25),
-            ),
-          );
+  final String Function()? tokenLookup;
+  OriginalProvider([
+    this.config = originalSource,
+    Dio? client,
+    this.tokenLookup,
+  ]) : client =
+           client ??
+           Dio(
+             BaseOptions(
+               connectTimeout: const Duration(seconds: 15),
+               receiveTimeout: const Duration(seconds: 25),
+             ),
+           );
   static const _sign = String.fromEnvironment('ORIGINAL_SIGN_MD5');
   static const _length = int.fromEnvironment('ORIGINAL_APK_LENGTH');
   static const _apkPath = '/data/app/app.qingying.qingying/base.apk';
@@ -35,7 +39,10 @@ class OriginalProvider extends CatalogProvider {
   ]) async {
     final r = await client.post<String>(
       config.endpoint,
-      data: OriginalProtocol.encode(method, {...data, 'token': ''}),
+      data: OriginalProtocol.encode(method, {
+        ...data,
+        'token': tokenLookup?.call() ?? '',
+      }),
       options: Options(
         responseType: ResponseType.plain,
         contentType: 'text/plain',
@@ -243,7 +250,7 @@ class OriginalProvider extends CatalogProvider {
       try {
         final r = await client.get<String>(
           endpoint.trim() + Uri.encodeComponent(raw),
-          options: Options(responseType: ResponseType.plain),
+          options: Options(responseType: ResponseType.plain,headers:{'user-agent':'Dart/3.11 (dart:io)'}),
         );
         final d = OriginalProtocol.decodeParser(r.data ?? '');
         final url = (d['url'] ?? '').toString();

@@ -18,6 +18,9 @@ class MainActivity : FlutterActivity() {
   super.configureFlutterEngine(engine)
   MethodChannel(engine.dartExecutor.binaryMessenger, "app.qingying/platform").setMethodCallHandler { call, result ->
    try { when(call.method) {
+    "sessionRead" -> result.success(SessionVault(this).read())
+    "sessionSave" -> { SessionVault(this).save(call.argument<String>("value") ?: throw IllegalArgumentException("缺少会话")); result.success(null) }
+    "sessionClear" -> { SessionVault(this).clear(); result.success(null) }
     "pip" -> { if(Build.VERSION.SDK_INT>=26 && packageManager.hasSystemFeature("android.software.picture_in_picture")) { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()); result.success(null) } else result.error("unavailable","当前设备不支持画中画",null) }
     "pickVideo" -> { if(pendingPick!=null) result.error("busy","文件选择器正在打开",null) else { pendingPick=result; startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="video/*"; addCategory(Intent.CATEGORY_OPENABLE); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) },7201) } }
     "brightness" -> { val v=call.argument<Number>("value")?.toFloat()?:0.5f; window.attributes=window.attributes.apply { screenBrightness=v.coerceIn(0.01f,1f) }; result.success(null) }
