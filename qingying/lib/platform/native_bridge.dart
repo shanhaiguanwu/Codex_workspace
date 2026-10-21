@@ -1,14 +1,39 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 class NativeBridge {
   static const channel = MethodChannel('app.qingying/platform');
+  static final pictureInPicture = ValueNotifier<bool>(false);
+  static bool _listening = false;
+  static void listenToPictureInPicture() {
+    if (_listening) return;
+    _listening = true;
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'pipChanged') {
+        pictureInPicture.value = call.arguments == true;
+      }
+    });
+  }
+
   static Future<T?> invoke<T>(String method, [Map<String, dynamic>? args]) =>
       channel.invokeMethod<T>(method, args);
   static Future<String?> readSession() => invoke<String>('sessionRead');
   static Future<void> saveSession(String value) =>
       invoke<void>('sessionSave', {'value': value});
   static Future<void> clearSession() => invoke<void>('sessionClear');
-  static Future<void> pip() => invoke<void>('pip');
+  static Future<void> pip() async {
+    listenToPictureInPicture();
+    pictureInPicture.value = true;
+    try {
+      await SchedulerBinding.instance.endOfFrame;
+      await invoke<void>('pip');
+    } catch (_) {
+      pictureInPicture.value = false;
+      rethrow;
+    }
+  }
+
   static Future<String?> pickVideo() => invoke<String>('pickVideo');
   static Future<List<Map<String, dynamic>>> tasks() async =>
       (await invoke<List>('downloadList') ?? [])

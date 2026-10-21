@@ -113,6 +113,7 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> changePassword() async {
+    String? validation;
     final old = TextEditingController(),
         next = TextEditingController(),
         repeat = TextEditingController();
@@ -142,6 +143,16 @@ class _AccountPageState extends State<AccountPage> {
                   obscureText: true,
                   decoration: const InputDecoration(labelText: '再次输入新密码'),
                 ),
+                if (validation != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      validation!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -152,9 +163,11 @@ class _AccountPageState extends State<AccountPage> {
             ),
             FilledButton(
               onPressed: () {
-                if (old.text.isNotEmpty &&
-                    next.text.isNotEmpty &&
-                    next.text == repeat.text) {
+                if (old.text.isEmpty || next.text.isEmpty) {
+                  setLocal(() => validation = '请填写当前密码和新密码');
+                } else if (next.text != repeat.text) {
+                  setLocal(() => validation = '两次新密码不一致');
+                } else {
                   Navigator.pop(context, true);
                 }
               },

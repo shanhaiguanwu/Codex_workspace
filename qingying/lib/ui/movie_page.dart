@@ -13,6 +13,7 @@ import 'comments_page.dart';
 import 'account_page.dart';
 import 'danmaku_overlay.dart';
 import '../platform/native_bridge.dart';
+import '../platform/video_output.dart';
 import '../platform/dlna.dart';
 import 'common.dart';
 
@@ -52,9 +53,10 @@ class _MoviePageState extends State<MoviePage> {
   @override
   void initState() {
     super.initState();
+    NativeBridge.listenToPictureInPicture();
+    NativeBridge.pictureInPicture.addListener(_pipChanged);
     film = widget.initial;
     player = Player(configuration: const PlayerConfiguration(title: '清影'));
-    video = VideoController(player);
     subscriptions.add(
       player.stream.error.listen((value) {
         if (mounted) setState(() => playError = value);
@@ -79,7 +81,14 @@ class _MoviePageState extends State<MoviePage> {
       }),
     );
     saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _save());
-    _load();
+    _initializeVideo();
+  }
+
+  Future<void> _initializeVideo() async {
+    final configuration = await VideoOutput.configuration();
+    if (!mounted) return;
+    video = VideoController(player, configuration: configuration);
+    await _load();
   }
 
   Future<void> _load() async {
@@ -131,6 +140,10 @@ class _MoviePageState extends State<MoviePage> {
         });
       }
     }
+  }
+
+  void _pipChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _save() async {
@@ -199,6 +212,7 @@ class _MoviePageState extends State<MoviePage> {
 
   @override
   void dispose() {
+    NativeBridge.pictureInPicture.removeListener(_pipChanged);
     saveTimer?.cancel();
     sleepTimer?.cancel();
     _save();
@@ -250,7 +264,13 @@ class _MoviePageState extends State<MoviePage> {
   Widget _videoView() => Stack(
     fit: StackFit.expand,
     children: [
-      Video(controller: video),
+      Video(
+        controller: video,
+        controls: NativeBridge.pictureInPicture.value
+            ? NoVideoControls
+            : AdaptiveVideoControls,
+        pauseUponEnteringBackgroundMode: !NativeBridge.pictureInPicture.value,
+      ),
       if (supportsSocial && widget.app.danmakuEnabled)
         DanmakuOverlay(
           items: danmaku,
@@ -428,6 +448,12 @@ class _MoviePageState extends State<MoviePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (NativeBridge.pictureInPicture.value) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: SizedBox.expand(child: _videoView()),
+      );
+    }
     final canPlay = film.playable;
     final eps = canPlay ? film.lines[line].episodes : <Episode>[];
     final indices = List.generate(eps.length, (i) => i);

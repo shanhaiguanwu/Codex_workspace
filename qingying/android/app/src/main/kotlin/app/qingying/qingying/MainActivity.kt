@@ -2,6 +2,7 @@ package app.qingying.qingying
 
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Rational
@@ -12,16 +13,20 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
+ private var platformChannel: MethodChannel? = null
  private var pendingPick: MethodChannel.Result? = null
  private var lock: WifiManager.MulticastLock? = null
  override fun configureFlutterEngine(engine: FlutterEngine) {
   super.configureFlutterEngine(engine)
-  MethodChannel(engine.dartExecutor.binaryMessenger, "app.qingying/platform").setMethodCallHandler { call, result ->
+  platformChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "app.qingying/platform")
+  platformChannel!!.setMethodCallHandler { call, result ->
    try { when(call.method) {
     "sessionRead" -> result.success(SessionVault(this).read())
     "sessionSave" -> { SessionVault(this).save(call.argument<String>("value") ?: throw IllegalArgumentException("缺少会话")); result.success(null) }
     "sessionClear" -> { SessionVault(this).clear(); result.success(null) }
-    "pip" -> { if(Build.VERSION.SDK_INT>=26 && packageManager.hasSystemFeature("android.software.picture_in_picture")) { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()); result.success(null) } else result.error("unavailable","当前设备不支持画中画",null) }
+    "isEmulator" -> result.success(Build.FINGERPRINT.startsWith("generic") || Build.MODEL.contains("Emulator") || Build.MODEL.contains("sdk_gphone") || Build.HARDWARE == "goldfish" || Build.HARDWARE == "ranchu" || Build.PRODUCT.startsWith("sdk"))
+    "pip" -> { if(Build.VERSION.SDK_INT>=26 && packageManager.hasSystemFeature("android.software.picture_in_picture")) { if(enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build())) result.success(null) else result.error("unavailable","系统未允许进入画中画",null) } else result.error("unavailable","当前设备不支持画中画",null) }
+    "pipStatus" -> result.success(Build.VERSION.SDK_INT>=26 && isInPictureInPictureMode)
     "pickVideo" -> { if(pendingPick!=null) result.error("busy","文件选择器正在打开",null) else { pendingPick=result; startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="video/*"; addCategory(Intent.CATEGORY_OPENABLE); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) },7201) } }
     "brightness" -> { val v=call.argument<Number>("value")?.toFloat()?:0.5f; window.attributes=window.attributes.apply { screenBrightness=v.coerceIn(0.01f,1f) }; result.success(null) }
     "volume" -> { val audio=getSystemService(AUDIO_SERVICE) as AudioManager; val v=call.argument<Number>("value")?.toFloat()?:0.5f; audio.setStreamVolume(AudioManager.STREAM_MUSIC,(v*audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).toInt(),0); result.success(null) }
@@ -32,6 +37,10 @@ class MainActivity : FlutterActivity() {
     else -> result.notImplemented()
    }} catch(e:Exception) { result.error("platform",e.message,null) }
   }
+ }
+ override fun onPictureInPictureModeChanged(active: Boolean, configuration: Configuration) {
+  super.onPictureInPictureModeChanged(active, configuration)
+  platformChannel?.invokeMethod("pipChanged", active)
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
   super.onActivityResult(requestCode,resultCode,data)

@@ -34,3 +34,11 @@
 未设置 LIVE_ORIGINAL_TEST 时该联网测试明确标记为跳过。
 
 当前 covip 的解析接口可返回清单，但其分片 CDN 返回 HTTP 403。此线路的联网播放测试会失败，不能将解析成功记为播放成功；正常原片源回归请使用 ORIGINAL_TEST_LINE_CODE=NBY。
+
+## 扩展验收
+
+完整记录见 [ACCEPTANCE.md](ACCEPTANCE.md)。新增 dlna_discovery_test.dart 使用模拟器内部虚拟电视，验证真实 SSDP 组播与设备描述；account_edges_test.dart 使用本机虚拟账号服务验证资料修改、改密与评论故障恢复。
+
+画中画截图驱动需要 Python + Pillow（pip install Pillow）。先运行 fixture-server.cjs，再执行 node verification/run-pip-acceptance.cjs。也可按顺序传入 Flutter、ADB、设备 ID 和 Python 路径。它会读取 pinned 状态、截取小窗真实画面并检测固定彩色测试媒体，随后把同一个测试 App 恢复到前台。
+
+普通运行模式的人工验收入口：flutter run -t verification/manual_pip.dart -d emulator-5554。此入口只使用本地测试媒体，不属于发布入口。
