@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../domain/models.dart';
 import '../data/catalog.dart';
+import '../data/original_catalog.dart';
 import '../platform/native_bridge.dart';
 import 'movie_page.dart';
 import 'common.dart';
@@ -83,6 +84,8 @@ class _BrowsePageState extends State<BrowsePage> {
   List<Category> categories = [];
   List<Film> films = [];
   String category = '';
+  Map<String, String> filters = {};
+  int requestId = 0;
   String? error;
   bool loading = true, more = false;
   int page = 1, pages = 1;
@@ -93,7 +96,8 @@ class _BrowsePageState extends State<BrowsePage> {
   }
 
   Future<void> _load({bool append = false}) async {
-    if (append && more) return;
+    if (append && (more || loading)) return;
+    final current = ++requestId;
     if (append) {
       setState(() => more = true);
     } else {
@@ -112,8 +116,9 @@ class _BrowsePageState extends State<BrowsePage> {
       final data = await provider.browse(
         category: category,
         page: append ? page + 1 : 1,
+        filters: filters,
       );
-      if (!mounted) return;
+      if (!mounted || current != requestId) return;
       setState(() {
         films = append ? [...films, ...data.items] : data.items;
         page = data.page;
@@ -122,7 +127,7 @@ class _BrowsePageState extends State<BrowsePage> {
         more = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && current == requestId) {
         setState(() {
           error = readableError(e);
           loading = false;
@@ -132,9 +137,38 @@ class _BrowsePageState extends State<BrowsePage> {
     }
   }
 
+  Future<void> _filter(String key, List<String> values) async {
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final v in ['', ...values])
+                  ChoiceChip(
+                    label: Text(v.isEmpty ? '全部' : v),
+                    selected: (filters[key] ?? '') == v,
+                    onSelected: (_) => Navigator.pop(context, v),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (value == null || !mounted) return;
+    setState(() => filters = {...filters, key: value});
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final empty = widget.app.source == null;
+    final empty = widget.app.provider is EmptyProvider;
     return RefreshIndicator(
       onRefresh: () => _load(),
       child: CustomScrollView(
@@ -237,6 +271,48 @@ class _BrowsePageState extends State<BrowsePage> {
                   children: [
                     _category(const Category('', '推荐')),
                     ...categories.map(_category),
+                  ],
+                ),
+              ),
+            ),
+          if (categories
+                  .where((c) => c.id == category)
+                  .firstOrNull
+                  ?.filters
+                  .isNotEmpty ==
+              true)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final entry
+                        in categories
+                            .firstWhere((c) => c.id == category)
+                            .filters
+                            .entries)
+                      ActionChip(
+                        label: Text(
+                          filters[entry.key]?.isNotEmpty == true
+                              ? filters[entry.key]!
+                              : const {
+                                  'class': '类型',
+                                  'area': '地区',
+                                  'lang': '语言',
+                                  'year': '年份',
+                                }[entry.key]!,
+                        ),
+                        onPressed: () => _filter(entry.key, entry.value),
+                      ),
+                    if (filters.isNotEmpty)
+                      ActionChip(
+                        label: const Text('重置'),
+                        onPressed: () {
+                          setState(() => filters = {});
+                          _load();
+                        },
+                      ),
                   ],
                 ),
               ),
@@ -357,6 +433,8 @@ class _BrowsePageState extends State<BrowsePage> {
       selected: c.id == category,
       onSelected: (_) {
         category = c.id;
+        filters = {};
+        films = [];
         _load();
       },
     ),
@@ -377,6 +455,7 @@ class _SearchPageState extends State<SearchPage> {
   int page = 1;
   List<Film> films = [];
   List<String> history = [];
+  int searchRequest = 0;
   @override
   void initState() {
     super.initState();
@@ -392,22 +471,32 @@ class _SearchPageState extends State<SearchPage> {
   void search(String text, {bool append = false}) {
     final q = text.trim();
     if (q.isEmpty) return;
+    final current = ++searchRequest;
+    final targetPage = append ? page + 1 : 1;
+    final previous = append ? List<Film>.from(films) : <Film>[];
     if (!append) {
-      page = 1;
-      films = [];
       query = q;
       history = [q, ...history.where((e) => e != q)].take(15).toList();
       widget.app.prefs.setStringList('searchHistory', history);
-    } else {
-      page++;
     }
     setState(
-      () => future = widget.app.provider.browse(query: q, page: page).then((
-        result,
-      ) {
-        films = [...films, ...result.items];
-        return CatalogPage(films, result.page, result.pages);
-      }),
+      () => future = widget.app.provider
+          .browse(query: q, page: targetPage)
+          .then((result) {
+            if (mounted && current == searchRequest) {
+              final seen = <String>{};
+              films = [
+                ...previous,
+                ...result.items,
+              ].where((f) => seen.add(f.id)).toList();
+              page = result.page;
+            }
+            return CatalogPage(
+              current == searchRequest ? films : result.items,
+              result.page,
+              result.pages,
+            );
+          }),
     );
   }
 
@@ -1013,11 +1102,12 @@ class _SourceDialogState extends State<_SourceDialog> {
   @override
   void initState() {
     super.initState();
-    name = TextEditingController(text: widget.app.source?.name ?? '我的片源');
-    url = TextEditingController(text: widget.app.source?.endpoint ?? '');
-    headers = TextEditingController(
-      text: jsonEncode(widget.app.source?.headers ?? {}),
-    );
+    final custom = widget.app.source?.kind == 'maccms'
+        ? widget.app.source
+        : null;
+    name = TextEditingController(text: custom?.name ?? '我的片源');
+    url = TextEditingController(text: custom?.endpoint ?? '');
+    headers = TextEditingController(text: jsonEncode(custom?.headers ?? {}));
   }
 
   @override
@@ -1058,7 +1148,18 @@ class _SourceDialogState extends State<_SourceDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('填写兼容 MacCMS 的 JSON 采集接口。保存前会检查真实影片响应。'),
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () async {
+                    await widget.app.setSource(originalSource);
+                    if (context.mounted) Navigator.pop(context);
+                  },
+            icon: const Icon(Icons.restore),
+            label: const Text('使用原 APK 片源'),
+          ),
+          const SizedBox(height: 12),
+          const Text('也可填写兼容 MacCMS 的 JSON 采集接口。保存前会检查真实影片响应。'),
           const SizedBox(height: 16),
           TextField(
             controller: name,

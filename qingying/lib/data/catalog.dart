@@ -11,6 +11,7 @@ abstract class CatalogProvider {
     String category = '',
     String query = '',
     int page = 1,
+    Map<String, String> filters = const {},
   });
   Future<Film> detail(Film film);
   Future<Episode> resolveEpisode(
@@ -120,6 +121,7 @@ class MacCmsProvider extends CatalogProvider {
     String category = '',
     String query = '',
     int page = 1,
+    Map<String, String> filters = const {},
   }) async {
     final d = await _get({
       'ac': 'detail',
@@ -161,6 +163,7 @@ class EmptyProvider extends CatalogProvider {
     String category = '',
     String query = '',
     int page = 1,
+    Map<String, String> filters = const {},
   }) async => const CatalogPage([], 1, 1);
   @override
   Future<Film> detail(Film f) async => f;

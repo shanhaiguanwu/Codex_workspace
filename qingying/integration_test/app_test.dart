@@ -34,6 +34,7 @@ void main() {
       where: 'source=?',
       whereArgs: ['maccms:http://10.0.2.2:18765/api'],
     );
+    await clean.db.delete('history',where:'source=?',whereArgs:['maccms:http://10.0.2.2:18765/api']);
     await clean.db.close();
     SharedPreferences.setMockInitialValues({
       'source': jsonEncode({

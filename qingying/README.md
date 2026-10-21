@@ -4,11 +4,12 @@
 
 ## 当前状态
 
-这是可构建的开发版本，尚未达到原 APK 的全部功能一致性验收。当前支持配置兼容 MacCMS 的内容接口、打开视频链接和本地文件。原 APK 的接口协议已在本地恢复，原片源适配尚未合入此版本。
+这是可构建、可安装的开发版本。原片源已接入，并在 Android 模拟器通过真实搜索、详情、线路解析和视频解码测试；尚未达到原 APK 的全部功能一致性验收。也支持兼容 MacCMS 的接口、视频链接和本地文件。
 
 已经实现：
 
-- 分类目录、关键词搜索、多线路与选集。
+- 默认原片源、分类目录、类型/地区/语言/年份筛选、关键词搜索、推荐和排行榜。
+- 多线路与选集，保留线路解析规则和每集请求头。
 - media_kit 播放、倍速、续播、自动下一集、片头片尾跳过。
 - 本地收藏、观看历史、主题设置。
 - Android 前台下载服务、直链与 HLS 点播缓存、AES-128 HLS 解密缓存。
@@ -18,7 +19,7 @@
 
 尚未完成的验收：
 
-- 原片源完整适配：目前配置、分类、搜索接口已实测成功，影片详情受到服务端客户端完整性校验约束；目录接通不等于原片源完整可播放。
+- 原片源仍需覆盖更多影片与线路、短剧/直播及不同设备网络。当前实测成功的完整链路为影片《你好倾城》的首条线路，不能代表所有内容永久可用。
 - 原软件账号、评论/弹幕、云端同步等功能尚未实现。
 - DLNA 已通过本地协议测试，尚未在真实电视上验证；画中画尚未完成独立真机验收。
 - HLS 缓存暂不支持直播、字节范围分片、SAMPLE-AES/DRM 或加密 fMP4。
@@ -28,24 +29,33 @@
 本地验证环境：Flutter 3.47.7 / Dart 3.13.5、JDK 21、Android SDK。最低 Android API 24。
 
     flutter pub get
+    python verification/prepare-original.py /path/to/base.apk
     flutter analyze
     flutter test
-    flutter build apk --release
+    flutter build apk --release --dart-define-from-file=.local/original-defines.json
 
-输出位于 build/app/outputs/flutter-apk/。当前 release 配置采用 Flutter 开发签名，正式分发前请配置自己的签名，并保管签名材料。
+原片源适配针对用户提供的 4.0.0 APK。准备脚本只在本地读取并校验 APK 指纹，生成被 Git 忽略的 .local/original-defines.json；其中含原客户端内置解析材料，请勿上传或粘贴到公开日志。不运行准备脚本也能构建，但原片源详情/解析不可用，兼容 MacCMS 和本地视频不受影响。
+
+输出位于 build/app/outputs/flutter-apk/。工程支持读取 .local/release-signing.properties 配置本地签名（字段 storeFile、storePassword、keyAlias、keyPassword，storeFile 相对工程根目录）。本次本地安装包使用新生成的清影独立签名，签名文件及密码保存在 .local/，不进入仓库；后续升级请保留并备份这些文件。未配置该文件时，工程沿用 Flutter 开发签名。
 
 工程不包含广告或行为统计 SDK。播放器与第三方依赖的许可证以各上游项目为准。
 
 ## 测试
 
-4 项单元测试已通过；Android 模拟器集成测试已通过以下真实链路：
+17 项单元测试已通过，涵盖跨实现加密向量、畸形响应、原片源参数、广告排除、解析回退及模型持久化。Android 模拟器集成测试覆盖：
 
 - 测试目录 → 在线播放 → 收藏 → 历史。
 - MP4 原生下载 → 离线播放。
 - HLS 与 AES-128 HLS 分段缓存 → 离线播放。
 - DLNA SOAP 播放/暂停/停止请求。
 
-测试使用独立本地片源，不能证明原片源的详情与播放已接通。集成测试服务准备方式见 verification/README.md。
+前四项使用独立本地片源。另有需明确启用的原片源联网测试：真实分类/搜索 → 详情 → RSA 线路解析 → HLS 解码，检查时长及播放进度超过 2 秒。
+
+    flutter test integration_test/original_source_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json --dart-define=LIVE_ORIGINAL_TEST=true
+
+release 安装包另已完成签名验证、安装及冷启动检查，实际加载原片源分类和海报。Android JNI 依赖所需的混淆保留规则在 android/app/proguard-rules.pro 中。
+
+该测试会直接访问原片源、它返回的解析服务和视频 CDN。测试服务准备方式见 verification/README.md。
 
 ## 目录
 

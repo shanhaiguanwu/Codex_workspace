@@ -58,3 +58,6 @@ android/key.properties
 *.apk
 *.aab
 verification/.fixtures/
+
+# Locally recovered protocol material; never publish.
+.local/

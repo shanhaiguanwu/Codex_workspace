@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val localSigning = Properties()
+val localSigningFile = rootProject.file("../.local/release-signing.properties")
+if (localSigningFile.isFile) localSigningFile.inputStream().use { localSigning.load(it) }
 
 android {
     namespace = "app.qingying.qingying"
@@ -29,11 +35,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (localSigningFile.isFile) {
+            create("localRelease") {
+                storeFile = rootProject.file("../" + localSigning.getProperty("storeFile"))
+                storePassword = localSigning.getProperty("storePassword")
+                keyAlias = localSigning.getProperty("keyAlias")
+                keyPassword = localSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName(if (localSigningFile.isFile) "localRelease" else "debug")
         }
     }
 }

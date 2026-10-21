@@ -19,16 +19,19 @@ class Episode {
 class PlayLine {
   final String name;
   final List<Episode> episodes;
-  const PlayLine(this.name, this.episodes);
+  final Map<String, dynamic> metadata;
+  const PlayLine(this.name, this.episodes, [this.metadata = const {}]);
   factory PlayLine.fromJson(Map<String, dynamic> j) => PlayLine(
     j['name'] ?? '默认',
     (j['episodes'] as List? ?? [])
         .map((e) => Episode.fromJson(Map<String, dynamic>.from(e)))
         .toList(),
+    Map<String, dynamic>.from(j['metadata'] ?? {}),
   );
   Map<String, dynamic> toJson() => {
     'name': name,
     'episodes': episodes.map((e) => e.toJson()).toList(),
+    'metadata': metadata,
   };
 }
 
@@ -89,13 +92,18 @@ class Film {
     'actors': actors,
     'lines': lines.map((e) => e.toJson()).toList(),
   };
+  Film withLines(List<PlayLine> value) => Film.fromJson({
+    ...toJson(),
+    'lines': value.map((v) => v.toJson()).toList(),
+  });
   String encode() => jsonEncode(toJson());
   bool get playable => lines.any((l) => l.episodes.isNotEmpty);
 }
 
 class Category {
   final String id, name;
-  const Category(this.id, this.name);
+  final Map<String, List<String>> filters;
+  const Category(this.id, this.name, [this.filters = const {}]);
 }
 
 class CatalogPage {

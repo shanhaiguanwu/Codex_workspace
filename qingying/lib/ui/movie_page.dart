@@ -76,6 +76,10 @@ class _MoviePageState extends State<MoviePage> {
   }
 
   Future<void> _load() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
     try {
       final detailed = widget.local
           ? film
@@ -237,13 +241,14 @@ class _MoviePageState extends State<MoviePage> {
   Future<void> _download() async {
     if (!film.playable) return;
     try {
-      final ep =
-          currentMedia ??
-          await widget.app.provider.resolveEpisode(
-            film,
-            film.lines[line],
-            film.lines[line].episodes[episode],
-          );
+      final original = film.lines[line].episodes[episode];
+      final ep = widget.local
+          ? original
+          : await widget.app.provider.resolveEpisode(
+              film,
+              film.lines[line],
+              original,
+            );
       await NativeBridge.download(
         '${film.title} · ${ep.name}',
         ep.url,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/catalog.dart';
+import 'data/original_catalog.dart';
 import 'data/library_store.dart';
 import 'domain/models.dart';
 
@@ -26,12 +27,16 @@ class AppState extends ChangeNotifier {
         source = SourceConfig.fromJson(jsonDecode(saved));
       } catch (_) {}
     }
-    provider = source == null ? EmptyProvider() : MacCmsProvider(source!);
+    source ??= originalSource;
+    provider = createProvider(source!);
   }
+  CatalogProvider createProvider(SourceConfig value) => value.kind == 'original'
+      ? OriginalProvider(value)
+      : MacCmsProvider(value);
   String get sourceId => provider.config.identity;
   Future<void> setSource(SourceConfig value) async {
     source = value;
-    provider = MacCmsProvider(value);
+    provider = createProvider(value);
     await prefs.setString('source', jsonEncode(value.toJson()));
     notifyListeners();
   }
