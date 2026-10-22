@@ -14,6 +14,8 @@ import 'account_page.dart';
 import 'danmaku_overlay.dart';
 import '../platform/native_bridge.dart';
 import '../platform/video_output.dart';
+import '../platform/playback_health.dart';
+import 'player_controls.dart';
 import '../platform/dlna.dart';
 import 'common.dart';
 
@@ -31,12 +33,15 @@ class MoviePage extends StatefulWidget {
   State<MoviePage> createState() => _MoviePageState();
 }
 
-class _MoviePageState extends State<MoviePage> {
+class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
   late Film film;
   late final Player player;
   late final VideoController video;
   final subscriptions = <StreamSubscription>[];
-  Timer? saveTimer, sleepTimer;
+  Timer? saveTimer, sleepTimer, healthTimer;
+  final health = PlaybackHealth();
+  final presentation = PlaybackPresentation();
+  bool suspended = false;
   Episode? currentMedia;
   List<DanmakuItem> danmaku = [];
   int danmakuRequest = 0;
@@ -49,26 +54,44 @@ class _MoviePageState extends State<MoviePage> {
   String? error, playError;
   int line = 0, episode = 0;
   String? openedUrl;
-  double rate = 1;
+  Duration lastPlaybackPosition = Duration.zero;
+  double get rate => presentation.rate;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    health.addListener(_healthChanged);
     NativeBridge.listenToPictureInPicture();
     NativeBridge.pictureInPicture.addListener(_pipChanged);
     film = widget.initial;
     player = Player(configuration: const PlayerConfiguration(title: '清影'));
     subscriptions.add(
       player.stream.error.listen((value) {
-        if (mounted) setState(() => playError = value);
+        health.report(value);
       }),
     );
     subscriptions.add(
       player.stream.completed.listen((completed) {
-        if (completed && widget.app.autoNext && !changing) _next();
+        final duration = player.state.duration;
+        final atEnd =
+            duration > Duration.zero &&
+            (player.state.position > Duration.zero
+                    ? player.state.position
+                    : lastPlaybackPosition) >=
+                duration - const Duration(seconds: 2);
+        if (completed &&
+            (!(health.hasPendingError || health.hasRecentError) || atEnd)) {
+          health.observe(player.state.position, completed: true);
+          if (widget.app.autoNext && !changing) _next();
+        }
       }),
     );
     subscriptions.add(
       player.stream.position.listen((position) {
+        if (!changing && position > Duration.zero) {
+          lastPlaybackPosition = position;
+        }
+        health.observe(position, suspended: suspended);
         final duration = player.state.duration;
         final skip = widget.app.skipOutro;
         if (skip > 0 &&
@@ -81,7 +104,45 @@ class _MoviePageState extends State<MoviePage> {
       }),
     );
     saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _save());
+    healthTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => health.observe(player.state.position, suspended: suspended),
+    );
     _initializeVideo();
+  }
+
+  void _healthChanged() {
+    if (mounted) setState(() => playError = health.failure);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    suspended =
+        !NativeBridge.pictureInPicture.value &&
+        (state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached ||
+            state == AppLifecycleState.hidden);
+  }
+
+  void _seek(Duration position) {
+    health.seeking(position);
+    player.seek(position);
+  }
+
+  Future<void> _retry() =>
+      _open(line, episode, resume: player.state.position.inMilliseconds);
+
+  Future<void> _selectLine(int value) async {
+    if (value < 0 ||
+        value >= film.lines.length ||
+        film.lines[value].episodes.isEmpty) {
+      return;
+    }
+    await _open(
+      value,
+      episode.clamp(0, film.lines[value].episodes.length - 1),
+      resume: player.state.position.inMilliseconds,
+    );
   }
 
   Future<void> _initializeVideo() async {
@@ -128,8 +189,10 @@ class _MoviePageState extends State<MoviePage> {
       if (film.playable) {
         var l = watch?.line ?? 0;
         var e = watch?.episode ?? 0;
-        if (l >= film.lines.length) l = 0;
-        if (e >= film.lines[l].episodes.length) e = 0;
+        if (l < 0 || l >= film.lines.length || film.lines[l].episodes.isEmpty) {
+          l = film.lines.indexWhere((v) => v.episodes.isNotEmpty);
+        }
+        if (e < 0 || e >= film.lines[l].episodes.length) e = 0;
         await _open(l, e, resume: watch?.positionMs ?? 0);
       }
     } catch (e) {
@@ -161,7 +224,15 @@ class _MoviePageState extends State<MoviePage> {
   }
 
   Future<void> _open(int l, int e, {int resume = 0}) async {
-    if (changing) return;
+    if (changing ||
+        l < 0 ||
+        l >= film.lines.length ||
+        e < 0 ||
+        e >= film.lines[l].episodes.length) {
+      return;
+    }
+    final previous = (line, episode, currentMedia, openedUrl, health.failure);
+    var handedToPlayer = false;
     changing = true;
     await _save();
     if (!mounted) {
@@ -177,6 +248,8 @@ class _MoviePageState extends State<MoviePage> {
       danmakuRequest++;
       openedUrl = null;
     });
+    health.reset(Duration(milliseconds: resume));
+    presentation.refresh();
     final ep = film.lines[l].episodes[e];
     try {
       final media = widget.local
@@ -186,6 +259,8 @@ class _MoviePageState extends State<MoviePage> {
       currentMedia = media;
       openedUrl = media.url;
       final start = resume > 0 ? resume : widget.app.skipIntro * 1000;
+      lastPlaybackPosition = Duration(milliseconds: start);
+      handedToPlayer = true;
       await player.open(
         Media(
           media.url,
@@ -197,9 +272,28 @@ class _MoviePageState extends State<MoviePage> {
       await player.play();
       if (widget.app.danmakuEnabled) unawaited(_loadDanmaku());
     } catch (err) {
-      if (mounted) setState(() => playError = readableError(err));
+      if (mounted) {
+        if (!handedToPlayer && previous.$4 != null) {
+          setState(() {
+            line = previous.$1;
+            episode = previous.$2;
+            currentMedia = previous.$3;
+            openedUrl = previous.$4;
+          });
+          if (previous.$5 == null) {
+            health.reset(player.state.position);
+            health.pause(!player.state.playing);
+          } else {
+            health.openFailed(previous.$5!);
+          }
+          message(context, '切换失败，已保留原线路');
+        } else {
+          health.openFailed(readableError(err));
+        }
+      }
     } finally {
       changing = false;
+      if (mounted) presentation.refresh();
     }
   }
 
@@ -212,20 +306,26 @@ class _MoviePageState extends State<MoviePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     NativeBridge.pictureInPicture.removeListener(_pipChanged);
     saveTimer?.cancel();
     sleepTimer?.cancel();
+    healthTimer?.cancel();
     _save();
     for (final s in subscriptions) {
       s.cancel();
     }
     player.dispose();
+    health.dispose();
+    presentation.dispose();
+    NativeBridge.invoke<void>('brightnessReset').catchError((Object _) {});
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
   Future<void> _full() async {
+    if (presentation.locked) return;
     setState(() => fullscreen = true);
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -235,21 +335,13 @@ class _MoviePageState extends State<MoviePage> {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          backgroundColor: Colors.black,
-          body: SafeArea(
-            child: Stack(
-              children: [
-                Positioned.fill(child: _videoView()),
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  child: IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
-                ),
-              ],
+        builder: (context) => AnimatedBuilder(
+          animation: presentation,
+          builder: (_, _) => PopScope(
+            canPop: !presentation.locked,
+            child: Scaffold(
+              backgroundColor: Colors.black,
+              body: SafeArea(child: _videoView()),
             ),
           ),
         ),
@@ -260,24 +352,179 @@ class _MoviePageState extends State<MoviePage> {
     if (mounted) setState(() => fullscreen = false);
   }
 
-  bool get supportsSocial => !widget.local && widget.app.social != null;
-  Widget _videoView() => Stack(
-    fit: StackFit.expand,
-    children: [
-      Video(
-        controller: video,
-        controls: NativeBridge.pictureInPicture.value
-            ? NoVideoControls
-            : AdaptiveVideoControls,
-        pauseUponEnteringBackgroundMode: !NativeBridge.pictureInPicture.value,
+  Future<void> _choosePlayback() async {
+    if (presentation.locked || changing || !film.playable) return;
+    var selectedLine = line;
+    var reverse = false;
+    final selected = await showModalBottomSheet<(int, int, bool)>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final episodes = film.lines[selectedLine].episodes;
+          final indices = List.generate(episodes.length, (i) => i);
+          if (reverse) indices.setAll(0, indices.reversed.toList());
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * .78,
+              child: Column(
+                children: [
+                  ListTile(
+                    title: const Text('选集 / 切换线路'),
+                    trailing: TextButton(
+                      onPressed: () => update(() => reverse = !reverse),
+                      child: Text(reverse ? '倒序' : '正序'),
+                    ),
+                  ),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: List.generate(
+                        film.lines.length,
+                        (i) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(film.lines[i].name),
+                            selected: selectedLine == i,
+                            onSelected: film.lines[i].episodes.isEmpty
+                                ? null
+                                : (_) => update(() => selectedLine = i),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: FilledButton(
+                      onPressed: episodes.isEmpty
+                          ? null
+                          : () => Navigator.pop(context, (
+                              selectedLine,
+                              episode.clamp(0, episodes.length - 1),
+                              true,
+                            )),
+                      child: const Text('切换线路并续播'),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: indices
+                            .map(
+                              (i) => ChoiceChip(
+                                label: Text(episodes[i].name),
+                                selected: selectedLine == line && i == episode,
+                                onSelected: (_) => Navigator.pop(context, (
+                                  selectedLine,
+                                  i,
+                                  false,
+                                )),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
-      if (supportsSocial && widget.app.danmakuEnabled)
-        DanmakuOverlay(
-          items: danmaku,
-          position: player.stream.position,
-          initial: player.state.position,
+    );
+    if (selected != null && mounted) {
+      await _open(
+        selected.$1,
+        selected.$2,
+        resume: selected.$3 ? player.state.position.inMilliseconds : 0,
+      );
+    }
+  }
+
+  bool get supportsSocial => !widget.local && widget.app.social != null;
+  Widget _videoView() => AnimatedBuilder(
+    animation: Listenable.merge([presentation, health]),
+    builder: (context, _) => Stack(
+      fit: StackFit.expand,
+      children: [
+        Video(
+          controller: video,
+          controls: NoVideoControls,
+          fit: presentation.fit.fit,
+          aspectRatio: presentation.fit.aspectRatio,
+          pauseUponEnteringBackgroundMode: !NativeBridge.pictureInPicture.value,
         ),
-    ],
+        if (supportsSocial && widget.app.danmakuEnabled)
+          DanmakuOverlay(
+            items: danmaku,
+            position: player.stream.position,
+            initial: player.state.position,
+          ),
+        if (changing && openedUrl == null)
+          const Center(
+            child: IgnorePointer(
+              child: CircularProgressIndicator(color: Colors.white),
+            ),
+          ),
+        if (!NativeBridge.pictureInPicture.value)
+          PlayerControls(
+            player: player,
+            presentation: presentation,
+            title: film.playable
+                ? '${film.title} · ${film.lines[line].episodes[episode].name}'
+                : film.title,
+            fullscreen: fullscreen,
+            allowSeeking: film.typeId != '58',
+            onFullscreen: () {
+              if (fullscreen) {
+                Navigator.of(this.context).pop();
+              } else {
+                _full();
+              }
+            },
+            onChoose: _choosePlayback,
+            onPrevious: episode > 0 ? () => _open(line, episode - 1) : null,
+            onNext:
+                film.playable && episode + 1 < film.lines[line].episodes.length
+                ? _next
+                : null,
+            onSeek: _seek,
+            onPlaying: (value) => health.pause(!value),
+          ),
+        if (fullscreen && health.failure != null && !presentation.locked)
+          Positioned(
+            left: 16,
+            right: 16,
+            top: 40,
+            child: Card(
+              color: Colors.black87,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '视频连接中断',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                    TextButton(onPressed: _retry, child: const Text('重试续播')),
+                    TextButton(
+                      onPressed: _choosePlayback,
+                      child: const Text('切换线路'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
   );
   Future<void> _loadDanmaku({bool notify = false}) async {
     if (!supportsSocial) return;
@@ -411,7 +658,10 @@ class _MoviePageState extends State<MoviePage> {
     if (minutes == null) return;
     sleepTimer?.cancel();
     if (minutes > 0) {
-      sleepTimer = Timer(Duration(minutes: minutes), () => player.pause());
+      sleepTimer = Timer(Duration(minutes: minutes), () {
+        health.pause(true);
+        player.pause();
+      });
     }
     if (mounted) {
       message(context, minutes == 0 ? '已关闭定时' : '将在 $minutes 分钟后停止播放');
@@ -419,6 +669,13 @@ class _MoviePageState extends State<MoviePage> {
   }
 
   Future<void> _brightness() async {
+    try {
+      final levels = await NativeBridge.invoke<Map>('mediaLevels');
+      if (levels?['brightness'] is num) {
+        brightness = (levels!['brightness'] as num).toDouble().clamp(.05, 1);
+      }
+    } catch (_) {}
+    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -447,7 +704,13 @@ class _MoviePageState extends State<MoviePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: presentation,
+    builder: (context, _) =>
+        PopScope(canPop: !presentation.locked, child: _buildPage(context)),
+  );
+
+  Widget _buildPage(BuildContext context) {
     if (NativeBridge.pictureInPicture.value) {
       return Scaffold(
         backgroundColor: Colors.black,
@@ -535,14 +798,14 @@ class _MoviePageState extends State<MoviePage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '播放失败：${playError!}',
+                          '视频暂时无法继续播放，请重试续播或切换线路。',
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.error,
                           ),
                         ),
                         TextButton(
-                          onPressed: () => _open(line, episode),
-                          child: const Text('重新播放 / 可尝试其他线路'),
+                          onPressed: _retry,
+                          child: const Text('重新连接并续播'),
                         ),
                       ],
                     ),
@@ -586,7 +849,7 @@ class _MoviePageState extends State<MoviePage> {
                           tooltip: '播放速度',
                           initialValue: rate,
                           onSelected: (v) {
-                            setState(() => rate = v);
+                            presentation.speed(v);
                             player.setRate(v);
                           },
                           itemBuilder: (_) =>
@@ -726,13 +989,9 @@ class _MoviePageState extends State<MoviePage> {
                           child: ChoiceChip(
                             label: Text(film.lines[i].name),
                             selected: line == i,
-                            onSelected: (_) => _open(
-                              i,
-                              episode.clamp(
-                                0,
-                                film.lines[i].episodes.length - 1,
-                              ),
-                            ),
+                            onSelected: film.lines[i].episodes.isEmpty
+                                ? null
+                                : (_) => _selectLine(i),
                           ),
                         ),
                       ),

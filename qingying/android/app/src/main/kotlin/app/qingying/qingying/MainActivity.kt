@@ -3,6 +3,7 @@ package app.qingying.qingying
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
+import android.provider.Settings
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Rational
@@ -29,7 +30,9 @@ class MainActivity : FlutterActivity() {
     "pipStatus" -> result.success(Build.VERSION.SDK_INT>=26 && isInPictureInPictureMode)
     "pickVideo" -> { if(pendingPick!=null) result.error("busy","文件选择器正在打开",null) else { pendingPick=result; startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="video/*"; addCategory(Intent.CATEGORY_OPENABLE); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) },7201) } }
     "brightness" -> { val v=call.argument<Number>("value")?.toFloat()?:0.5f; window.attributes=window.attributes.apply { screenBrightness=v.coerceIn(0.01f,1f) }; result.success(null) }
-    "volume" -> { val audio=getSystemService(AUDIO_SERVICE) as AudioManager; val v=call.argument<Number>("value")?.toFloat()?:0.5f; audio.setStreamVolume(AudioManager.STREAM_MUSIC,(v*audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).toInt(),0); result.success(null) }
+    "brightnessReset" -> { window.attributes=window.attributes.apply { screenBrightness=-1f }; result.success(null) }
+    "mediaLevels" -> { val audio=getSystemService(AUDIO_SERVICE) as AudioManager; val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1); val brightness=window.attributes.screenBrightness.takeIf { it>=0 } ?: (Settings.System.getInt(contentResolver,Settings.System.SCREEN_BRIGHTNESS,128)/255f); result.success(mapOf("brightness" to brightness,"volume" to audio.getStreamVolume(AudioManager.STREAM_MUSIC).toDouble()/max)) }
+    "volume" -> { val audio=getSystemService(AUDIO_SERVICE) as AudioManager; val v=(call.argument<Number>("value")?.toFloat()?:0.5f).coerceIn(0f,1f); audio.setStreamVolume(AudioManager.STREAM_MUSIC,(v*audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).toInt(),0); result.success(null) }
     "multicast" -> { if(call.argument<Boolean>("enabled")==true) { if(lock==null) lock=(applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createMulticastLock("qingying-dlna").apply { setReferenceCounted(false) }; if(lock?.isHeld==false) lock?.acquire() } else if(lock?.isHeld==true) lock?.release(); result.success(null) }
     "downloadList" -> result.success(DownloadService.tasks(this))
     "downloadEnqueue" -> { val title=call.argument<String>("title")?:"视频"; val url=call.argument<String>("url")?:""; val headers=call.argument<Map<String,String>>("headers")?:emptyMap(); DownloadService.enqueue(this,title,url,JSONObject(headers)); result.success(null) }
