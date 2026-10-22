@@ -270,7 +270,7 @@ class OriginalProvider extends CatalogProvider {
       (line.metadata['parse_api'] ?? '').toString(),
       ...(line.metadata['extra_parse_api'] ?? '').toString().split('\n'),
     ].where((s) => s.trim().isNotEmpty);
-    String? mediaFailure;
+    FormatException? mediaFailure;
     final checked = <String>{};
     for (final endpoint in endpoints.toSet()) {
       try {
@@ -297,7 +297,7 @@ class OriginalProvider extends CatalogProvider {
         try {
           return await mediaCheck(Episode(episode.name, url, headers));
         } on FormatException catch (e) {
-          mediaFailure = e.message;
+          mediaFailure = e;
         }
       } on DioException {
         continue;
@@ -305,6 +305,6 @@ class OriginalProvider extends CatalogProvider {
         continue;
       }
     }
-    throw FormatException(mediaFailure ?? '此线路暂时解析失败，请切换线路重试');
+    throw mediaFailure ?? const FormatException('此线路暂时解析失败，请切换线路重试');
   }
 }

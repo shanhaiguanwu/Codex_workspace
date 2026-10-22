@@ -9,6 +9,7 @@ import '../app_state.dart';
 import '../domain/models.dart';
 import '../domain/social.dart';
 import '../data/social_api.dart';
+import '../data/media_probe.dart';
 import 'comments_page.dart';
 import 'account_page.dart';
 import 'danmaku_overlay.dart';
@@ -132,11 +133,11 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
   Future<void> _retry() =>
       _open(line, episode, resume: player.state.position.inMilliseconds);
 
-  Future<void> _tryOtherLines() async {
+  Future<void> _tryOtherLines({bool regional = false, int? resumeFrom}) async {
     if (changing) return;
     final original = line;
     final currentEpisode = episode;
-    final resume = player.state.position.inMilliseconds;
+    final resume = resumeFrom ?? player.state.position.inMilliseconds;
     for (var offset = 1; offset < film.lines.length; offset++) {
       final candidate = (original + offset) % film.lines.length;
       final episodes = film.lines[candidate].episodes;
@@ -145,10 +146,16 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
         candidate,
         currentEpisode.clamp(0, episodes.length - 1),
         resume: resume,
+        allowFallback: false,
       );
       if (!mounted) return;
       if (line == candidate && openedUrl != null && health.failure == null) {
-        message(context, '已切换到 ${film.lines[candidate].name}');
+        message(
+          context,
+          regional
+              ? '原线路限制当前地区，已切换到 ${film.lines[candidate].name}'
+              : '已切换到 ${film.lines[candidate].name}',
+        );
         return;
       }
     }
@@ -249,7 +256,12 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _open(int l, int e, {int resume = 0}) async {
+  Future<void> _open(
+    int l,
+    int e, {
+    int resume = 0,
+    bool allowFallback = true,
+  }) async {
     if (changing ||
         l < 0 ||
         l >= film.lines.length ||
@@ -259,6 +271,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     }
     final previous = (line, episode, currentMedia, openedUrl, health.failure);
     var handedToPlayer = false;
+    var regionalFallback = false;
     changing = true;
     await _save();
     if (!mounted) {
@@ -312,14 +325,28 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
           } else {
             health.openFailed(previous.$5!);
           }
-          message(context, '切换失败，已保留原线路');
+          message(
+            context,
+            err is MediaAccessException && err.regionRestricted
+                ? '此线路限制当前地区，已保留原线路'
+                : '切换失败，已保留原线路',
+          );
         } else {
           health.openFailed(readableError(err));
+          regionalFallback =
+              allowFallback &&
+              !handedToPlayer &&
+              err is MediaAccessException &&
+              err.regionRestricted &&
+              film.lines.length > 1;
         }
       }
     } finally {
       changing = false;
       if (mounted) presentation.refresh();
+    }
+    if (regionalFallback && mounted) {
+      await _tryOtherLines(regional: true, resumeFrom: resume);
     }
   }
 
@@ -845,7 +872,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                         ),
                         if (film.lines.length > 1)
                           TextButton(
-                            onPressed: changing ? null : _tryOtherLines,
+                            onPressed: changing ? null : () => _tryOtherLines(),
                             child: const Text('尝试其他线路'),
                           ),
                       ],

@@ -66,6 +66,13 @@ void main() {
   }
 
   Future<void> click(WidgetTester tester, Finder finder) async {
+    await until(tester, () {
+      try {
+        return finder.evaluate().isNotEmpty;
+      } on StateError {
+        return false;
+      }
+    });
     await tester.ensureVisible(finder);
     await tester.pump();
     await until(tester, () => finder.hitTestable().evaluate().isNotEmpty);

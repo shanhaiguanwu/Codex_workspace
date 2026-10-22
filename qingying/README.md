@@ -48,13 +48,15 @@
 
 ## 测试
 
+dev.7 已确认 covip 403 的地区拒绝原因，并增加同影片有界自动换线与进度保留；没有将换线说成原 covip 恢复，详见 [verification/COVIP-403-dev7.md](verification/COVIP-403-dev7.md)。
+
 最新 dev.6 点播、去直播与虚拟电视验收见 [verification/ACCEPTANCE-dev6.md](verification/ACCEPTANCE-dev6.md)，包含未通过的 covip 样例。
 
 2026-10-22 播放误报修复与六项控制恢复见 [verification/PLAYBACK-UPDATE.md](verification/PLAYBACK-UPDATE.md)。
 
 本轮完整记录、已知失败及复现方法见 [verification/ACCEPTANCE.md](verification/ACCEPTANCE.md)。已修复小窗详情栏残留与模拟器 EGL 黑屏；模拟器使用 MediaCodec 直接 Surface 输出，真机保留默认输出。
 
-48 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
+49 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
 
 - 测试目录 → 在线播放 → 收藏 → 历史。
 - MP4 原生下载 → 离线播放。

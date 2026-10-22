@@ -35,6 +35,11 @@ void main() {
             );
           case '/denied.ts':
             r.response.statusCode = 403;
+          case '/region.ts':
+            r.response.statusCode = 403;
+            r.response.write(
+              '<html><p>The region has been denied.</p><address>private diagnostic</address></html>',
+            );
           case '/empty.mp4':
             break;
           case '/web.mp4':
@@ -79,6 +84,31 @@ void main() {
     await expectLater(
       MediaProbe.check(episode('/web.mp4')),
       throwsFormatException,
+    );
+  });
+  test('识别明确的地区拒绝，不将通用 403 都解释成地区限制', () async {
+    await expectLater(
+      MediaProbe.check(episode('/region.ts')),
+      throwsA(
+        isA<MediaAccessException>()
+            .having((e) => e.statusCode, 'status', 403)
+            .having((e) => e.regionRestricted, 'region', true)
+            .having(
+              (e) => e.message,
+              'message',
+              isNot(contains('private diagnostic')),
+            ),
+      ),
+    );
+    await expectLater(
+      MediaProbe.check(episode('/denied.ts')),
+      throwsA(
+        isA<MediaAccessException>().having(
+          (e) => e.regionRestricted,
+          'region',
+          false,
+        ),
+      ),
     );
   });
   test('移除直播后不接受无结束标记的直播清单', () async {

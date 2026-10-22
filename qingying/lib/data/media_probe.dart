@@ -4,6 +4,17 @@ import 'dart:io';
 
 import '../domain/models.dart';
 
+class MediaAccessException extends FormatException {
+  final int statusCode;
+  final bool regionRestricted;
+  MediaAccessException(this.statusCode, {this.regionRestricted = false})
+    : super(
+        regionRestricted
+            ? '媒体服务限制当前地区播放，请使用其他线路'
+            : '媒体服务器拒绝播放（HTTP $statusCode），请切换线路',
+      );
+}
+
 /// Checks a small part of the actual media, not just the parser response.
 class MediaProbe {
   static Future<Episode> check(Episode episode) async {
@@ -51,8 +62,25 @@ class MediaProbe {
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${limit - 1}');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode != 200 && response.statusCode != 206) {
-      await response.listen(null).cancel();
-      throw FormatException('媒体服务器拒绝播放（HTTP ${response.statusCode}），请切换线路');
+      final errorBytes = <int>[];
+      try {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 8),
+        )) {
+          errorBytes.addAll(chunk.take(2048 - errorBytes.length));
+          if (errorBytes.length >= 2048) break;
+        }
+      } catch (_) {
+        // Keep the status if the optional error body cannot be read completely.
+      }
+      final body = utf8.decode(errorBytes, allowMalformed: true).toLowerCase();
+      throw MediaAccessException(
+        response.statusCode,
+        regionRestricted:
+            response.statusCode == 403 &&
+            (body.contains('the region has been denied') ||
+                body.contains('not available in your region')),
+      );
     }
     var finalUri = uri;
     for (final redirect in response.redirects) {
