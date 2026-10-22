@@ -108,7 +108,7 @@ class DlnaClient {
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
-  Future<void> action(
+  Future<Map<String, String>> query(
     CastDevice device,
     String action,
     Map<String, String> arguments,
@@ -126,9 +126,58 @@ class DlnaClient {
         '设备拒绝操作：${response.statusCode} ${text.replaceAll(RegExp(r'<[^>]+>'), ' ').trim().substring(0, text.replaceAll(RegExp(r'<[^>]+>'), ' ').trim().length.clamp(0, 120))}',
       );
     }
+    final document = XmlDocument.parse(text);
+    if (document.descendants.whereType<XmlElement>().any(
+      (e) => e.name.local == 'Fault',
+    )) {
+      throw const HttpException('设备无法完成操作');
+    }
+    return {
+      for (final e in document.descendants.whereType<XmlElement>())
+        if (e.childElements.isEmpty) e.name.local: e.innerText,
+    };
   }
 
-  Future<void> play(CastDevice device, String url, String title) async {
+  Future<void> action(
+    CastDevice device,
+    String action,
+    Map<String, String> arguments,
+  ) async {
+    await query(device, action, arguments);
+  }
+
+  static Duration parseTime(String? value) {
+    final parts = (value ?? '').split(':');
+    if (parts.length != 3) return Duration.zero;
+    return Duration(
+      milliseconds:
+          ((double.tryParse(parts[0]) ?? 0) * 3600000 +
+                  (double.tryParse(parts[1]) ?? 0) * 60000 +
+                  (double.tryParse(parts[2]) ?? 0) * 1000)
+              .round(),
+    );
+  }
+
+  Future<void> seek(
+    CastDevice device,
+    Duration position,
+  ) => action(device, 'Seek', {
+    'Unit': 'REL_TIME',
+    'Target':
+        '${position.inHours.toString().padLeft(2, '0')}:${(position.inMinutes % 60).toString().padLeft(2, '0')}:${(position.inSeconds % 60).toString().padLeft(2, '0')}',
+  });
+
+  Future<Map<String, String>> position(CastDevice device) =>
+      query(device, 'GetPositionInfo', {});
+  Future<Map<String, String>> transport(CastDevice device) =>
+      query(device, 'GetTransportInfo', {});
+
+  Future<void> play(
+    CastDevice device,
+    String url,
+    String title, {
+    Duration start = Duration.zero,
+  }) async {
     final metadata =
         '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="0" restricted="1"><dc:title>${escape(title)}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:video/*:*">${escape(url)}</res></item></DIDL-Lite>';
     await action(device, 'SetAVTransportURI', {
@@ -136,6 +185,7 @@ class DlnaClient {
       'CurrentURIMetaData': metadata,
     });
     await action(device, 'Play', {'Speed': '1'});
+    if (start > Duration.zero) await seek(device, start);
   }
 
   void dispose() => http.close(force: true);

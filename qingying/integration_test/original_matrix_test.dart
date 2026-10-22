@@ -20,7 +20,6 @@ void main() {
     ('短剧', '1182670', '十年恩，一生还', 'BBA'),
     ('AI漫剧', '1182775', '职场小福星', 'BBA'),
     ('少儿', '1182816', '跟着哆哆养成好习惯', 'covip'),
-    ('直播', '767343', '中国直播线路1', 'dsxzb'),
   ];
   for (final sample in cases) {
     testWidgets(
@@ -70,8 +69,44 @@ void main() {
             reason: '需实际解码，不能仅通过解析 URL',
           );
           expect(player.state.width ?? 0, greaterThan(0));
-          if (sample.$1 != '直播') {
-            expect(player.state.duration.inSeconds, greaterThan(3));
+          expect(player.state.duration.inSeconds, greaterThan(3));
+          const observation = int.fromEnvironment('ORIGINAL_OBSERVE_SECONDS');
+          if (observation > 0) {
+            var previous = player.state.position;
+            for (var elapsed = 0; elapsed < observation; elapsed += 5) {
+              await tester.pump(const Duration(seconds: 5));
+              expect(
+                player.state.position,
+                greaterThan(previous),
+                reason: '持续播放期间不能停滞',
+              );
+              previous = player.state.position;
+            }
+            await player.pause();
+            final paused = player.state.position;
+            await tester.pump(const Duration(seconds: 1));
+            expect(
+              (player.state.position - paused).inMilliseconds.abs(),
+              lessThan(500),
+            );
+            final target = Duration(
+              seconds: (player.state.duration.inSeconds ~/ 3).clamp(2, 60),
+            );
+            await player.seek(target);
+            await player.play();
+            final seekEnd = DateTime.now().add(const Duration(seconds: 20));
+            while (DateTime.now().isBefore(seekEnd) &&
+                player.state.position < target + const Duration(seconds: 1)) {
+              await tester.pump(const Duration(milliseconds: 500));
+            }
+            expect(
+              player.state.position,
+              greaterThanOrEqualTo(target + const Duration(seconds: 1)),
+              reason: '拖动后必须实际恢复播放',
+            );
+            debugPrint(
+              'ACCEPT_CONTINUOUS category=${sample.$1} observation=$observation pause=true seek=true',
+            );
           }
         } finally {
           await tester.pumpWidget(const MaterialApp(home: SizedBox()));
@@ -80,8 +115,6 @@ void main() {
       },
       skip:
           !enabled ||
-          (sample.$1 == '直播' &&
-              !const bool.fromEnvironment('LIVE_STREAM_TEST')) ||
           (selected.isNotEmpty && !selected.split(',').contains(sample.$1)),
       timeout: const Timeout(Duration(minutes: 2)),
     );

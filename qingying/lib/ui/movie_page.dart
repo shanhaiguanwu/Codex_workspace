@@ -132,6 +132,29 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
   Future<void> _retry() =>
       _open(line, episode, resume: player.state.position.inMilliseconds);
 
+  Future<void> _tryOtherLines() async {
+    if (changing) return;
+    final original = line;
+    final currentEpisode = episode;
+    final resume = player.state.position.inMilliseconds;
+    for (var offset = 1; offset < film.lines.length; offset++) {
+      final candidate = (original + offset) % film.lines.length;
+      final episodes = film.lines[candidate].episodes;
+      if (episodes.isEmpty) continue;
+      await _open(
+        candidate,
+        currentEpisode.clamp(0, episodes.length - 1),
+        resume: resume,
+      );
+      if (!mounted) return;
+      if (line == candidate && openedUrl != null && health.failure == null) {
+        message(context, '已切换到 ${film.lines[candidate].name}');
+        return;
+      }
+    }
+    if (mounted) message(context, '其他线路暂时也无法播放，请稍后重试');
+  }
+
   Future<void> _selectLine(int value) async {
     if (value < 0 ||
         value >= film.lines.length ||
@@ -158,6 +181,9 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
       error = null;
     });
     try {
+      if (!widget.app.allowsFilm(film)) {
+        throw const FormatException('直播已移除，请选择点播影片');
+      }
       final detailed = widget.local
           ? film
           : await widget.app.provider.detail(film);
@@ -479,7 +505,6 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                 ? '${film.title} · ${film.lines[line].episodes[episode].name}'
                 : film.title,
             fullscreen: fullscreen,
-            allowSeeking: film.typeId != '58',
             onFullscreen: () {
               if (fullscreen) {
                 Navigator.of(this.context).pop();
@@ -609,8 +634,16 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (context) =>
-          _CastSheet(client: dlna, url: openedUrl!, title: film.title),
+      builder: (context) => _CastSheet(
+        client: dlna,
+        url: openedUrl!,
+        title: film.title,
+        start: player.state.position,
+        onStarted: () async {
+          health.pause(true);
+          await player.pause();
+        },
+      ),
     );
     dlna.dispose();
   }
@@ -798,7 +831,10 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '视频暂时无法继续播放，请重试续播或切换线路。',
+                          playError!.startsWith('媒体') ||
+                                  playError!.startsWith('当前版本')
+                              ? playError!
+                              : '视频暂时无法继续播放，请重试续播或切换线路。',
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.error,
                           ),
@@ -807,6 +843,11 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                           onPressed: _retry,
                           child: const Text('重新连接并续播'),
                         ),
+                        if (film.lines.length > 1)
+                          TextButton(
+                            onPressed: changing ? null : _tryOtherLines,
+                            child: const Text('尝试其他线路'),
+                          ),
                       ],
                     ),
                   ),
@@ -1023,10 +1064,14 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
 class _CastSheet extends StatefulWidget {
   final DlnaClient client;
   final String url, title;
+  final Duration start;
+  final Future<void> Function() onStarted;
   const _CastSheet({
     required this.client,
     required this.url,
     required this.title,
+    required this.start,
+    required this.onStarted,
   });
   @override
   State<_CastSheet> createState() => _CastSheetState();
@@ -1037,19 +1082,57 @@ class _CastSheetState extends State<_CastSheet> {
   CastDevice? selected;
   String status = '';
   bool busy = false;
+  bool polling = false;
+  Timer? pollTimer;
+  Duration position = Duration.zero, duration = Duration.zero;
   @override
   void initState() {
     super.initState();
     future = widget.client.discover();
+    pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => refresh());
   }
 
-  Future<void> run(Future<void> Function() action) async {
+  @override
+  void dispose() {
+    pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    final device = selected;
+    if (device == null || polling || busy) return;
+    polling = true;
+    try {
+      final info = await widget.client.position(device);
+      final transport = await widget.client.transport(device);
+      if (!mounted || selected != device) return;
+      setState(() {
+        position = DlnaClient.parseTime(info['RelTime']);
+        duration = DlnaClient.parseTime(info['TrackDuration']);
+        status = switch (transport['CurrentTransportState']) {
+          'PLAYING' => '电视正在播放',
+          'PAUSED_PLAYBACK' => '电视已暂停',
+          'STOPPED' => '电视已停止',
+          'TRANSITIONING' => '电视正在加载',
+          _ => '已连接电视',
+        };
+      });
+    } catch (e) {
+      if (mounted) setState(() => status = '无法读取电视状态：${readableError(e)}');
+    } finally {
+      polling = false;
+    }
+  }
+
+  Future<bool> run(Future<void> Function() action) async {
     setState(() => busy = true);
     try {
       await action();
       if (mounted) setState(() => status = '操作已发送');
+      return true;
     } catch (e) {
       if (mounted) setState(() => status = readableError(e));
+      return false;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1098,8 +1181,15 @@ class _CastSheetState extends State<_CastSheet> {
                                       d,
                                       widget.url,
                                       widget.title,
+                                      start: widget.start,
                                     ),
-                                  );
+                                  ).then((success) async {
+                                    if (!success) return;
+                                    await refresh();
+                                    if (mounted && status == '电视正在播放') {
+                                      await widget.onStarted();
+                                    }
+                                  });
                                 },
                         ),
                       )
@@ -1109,9 +1199,34 @@ class _CastSheetState extends State<_CastSheet> {
             },
           ),
           if (selected != null)
+            if (duration > Duration.zero) ...[
+              Text('${clock(position)} / ${clock(duration)}'),
+              Slider(
+                key: const ValueKey('cast-progress'),
+                value: position.inMilliseconds
+                    .clamp(0, duration.inMilliseconds)
+                    .toDouble(),
+                max: duration.inMilliseconds.toDouble(),
+                onChanged: busy
+                    ? null
+                    : (v) => setState(
+                        () => position = Duration(milliseconds: v.round()),
+                      ),
+                onChangeEnd: busy
+                    ? null
+                    : (v) => run(
+                        () => widget.client.seek(
+                          selected!,
+                          Duration(milliseconds: v.round()),
+                        ),
+                      ),
+              ),
+            ],
+          if (selected != null)
             Wrap(
               children: [
                 IconButton(
+                  tooltip: '电视播放',
                   onPressed: busy
                       ? null
                       : () => run(
@@ -1122,6 +1237,7 @@ class _CastSheetState extends State<_CastSheet> {
                   icon: const Icon(Icons.play_arrow),
                 ),
                 IconButton(
+                  tooltip: '电视暂停',
                   onPressed: busy
                       ? null
                       : () => run(
@@ -1130,6 +1246,7 @@ class _CastSheetState extends State<_CastSheet> {
                   icon: const Icon(Icons.pause),
                 ),
                 IconButton(
+                  tooltip: '电视停止',
                   onPressed: busy
                       ? null
                       : () => run(

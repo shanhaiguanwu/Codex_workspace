@@ -470,104 +470,129 @@ class _PlayerControlsState extends State<PlayerControls> {
                         ),
                         SizedBox(
                           height: 38,
-                          child: Row(
-                            children: [
-                              IconButton(
-                                tooltip: '上一集',
-                                onPressed: widget.onPrevious,
-                                icon: const Icon(Icons.skip_previous),
-                                iconSize: 21,
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              IconButton(
-                                tooltip: '下一集',
-                                onPressed: widget.onNext,
-                                icon: const Icon(Icons.skip_next),
-                                iconSize: 21,
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              PopupMenuButton<double>(
-                                tooltip: '播放器倍速',
-                                onOpened: () => hideTimer?.cancel(),
-                                onCanceled: _hideLater,
-                                initialValue: widget.presentation.rate,
-                                onSelected: (v) {
-                                  widget.presentation.speed(v);
-                                  widget.player.setRate(v);
-                                  _show();
-                                },
-                                itemBuilder: (_) =>
-                                    [.5, .75, 1.0, 1.25, 1.5, 2.0, 3.0]
-                                        .map(
-                                          (v) => PopupMenuItem(
-                                            value: v,
-                                            child: Text('$v×'),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) =>
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      minWidth: constraints.maxWidth,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        IconButton(
+                                          tooltip: '上一集',
+                                          onPressed: widget.onPrevious,
+                                          icon: const Icon(Icons.skip_previous),
+                                          iconSize: 21,
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        IconButton(
+                                          tooltip: '下一集',
+                                          onPressed: widget.onNext,
+                                          icon: const Icon(Icons.skip_next),
+                                          iconSize: 21,
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        PopupMenuButton<double>(
+                                          tooltip: '播放器倍速',
+                                          onOpened: () => hideTimer?.cancel(),
+                                          onCanceled: _hideLater,
+                                          initialValue:
+                                              widget.presentation.rate,
+                                          onSelected: (v) {
+                                            widget.presentation.speed(v);
+                                            widget.player.setRate(v);
+                                            _show();
+                                          },
+                                          itemBuilder: (_) =>
+                                              [
+                                                    .5,
+                                                    .75,
+                                                    1.0,
+                                                    1.25,
+                                                    1.5,
+                                                    2.0,
+                                                    3.0,
+                                                  ]
+                                                  .map(
+                                                    (v) => PopupMenuItem(
+                                                      value: v,
+                                                      child: Text('$v×'),
+                                                    ),
+                                                  )
+                                                  .toList(),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 8,
+                                            ),
+                                            child: Text(
+                                              '${widget.presentation.rate}×',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                              ),
+                                            ),
                                           ),
-                                        )
-                                        .toList(),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 8,
-                                  ),
-                                  child: Text(
-                                    '${widget.presentation.rate}×',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
+                                        ),
+                                        PopupMenuButton<VideoFitMode>(
+                                          tooltip: '画面比例',
+                                          onOpened: () => hideTimer?.cancel(),
+                                          onCanceled: _hideLater,
+                                          initialValue: widget.presentation.fit,
+                                          onSelected: (v) {
+                                            widget.presentation.layout(v);
+                                            _show();
+                                          },
+                                          itemBuilder: (_) => VideoFitMode
+                                              .values
+                                              .map(
+                                                (v) => PopupMenuItem(
+                                                  value: v,
+                                                  child: Text(v.label),
+                                                ),
+                                              )
+                                              .toList(),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 8,
+                                            ),
+                                            child: Text(
+                                              widget.presentation.fit.label,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: '选集 / 切换线路',
+                                          onPressed: widget.onChoose,
+                                          icon: const Icon(Icons.playlist_play),
+                                          iconSize: 22,
+                                        ),
+                                        IconButton(
+                                          tooltip: widget.fullscreen
+                                              ? '退出全屏播放'
+                                              : '全屏播放',
+                                          onPressed: widget.onFullscreen,
+                                          icon: Icon(
+                                            widget.fullscreen
+                                                ? Icons.fullscreen_exit
+                                                : Icons.fullscreen,
+                                          ),
+                                          iconSize: 22,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                              ),
-                              PopupMenuButton<VideoFitMode>(
-                                tooltip: '画面比例',
-                                onOpened: () => hideTimer?.cancel(),
-                                onCanceled: _hideLater,
-                                initialValue: widget.presentation.fit,
-                                onSelected: (v) {
-                                  widget.presentation.layout(v);
-                                  _show();
-                                },
-                                itemBuilder: (_) => VideoFitMode.values
-                                    .map(
-                                      (v) => PopupMenuItem(
-                                        value: v,
-                                        child: Text(v.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 8,
-                                  ),
-                                  child: Text(
-                                    widget.presentation.fit.label,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: '选集 / 切换线路',
-                                onPressed: widget.onChoose,
-                                icon: const Icon(Icons.playlist_play),
-                                iconSize: 22,
-                              ),
-                              IconButton(
-                                tooltip: widget.fullscreen ? '退出全屏播放' : '全屏播放',
-                                onPressed: widget.onFullscreen,
-                                icon: Icon(
-                                  widget.fullscreen
-                                      ? Icons.fullscreen_exit
-                                      : Icons.fullscreen,
-                                ),
-                                iconSize: 22,
-                              ),
-                            ],
                           ),
                         ),
                       ],

@@ -18,6 +18,10 @@ void openFilm(
   Film film, {
   bool local = false,
 }) {
+  if (!app.allowsFilm(film)) {
+    message(context, '直播已移除，请选择点播影片');
+    return;
+  }
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => MoviePage(app: app, initial: film, local: local),
@@ -642,7 +646,7 @@ class LibraryPage extends StatelessWidget {
                 FutureBuilder<List<Film>>(
                   future: app.library.favorites(app.sourceId),
                   builder: (context, s) {
-                    final list = s.data ?? [];
+                    final list = (s.data ?? []).where(app.allowsFilm).toList();
                     if (s.connectionState != ConnectionState.done) {
                       return const Center(child: CircularProgressIndicator());
                     }
@@ -678,7 +682,9 @@ class LibraryPage extends StatelessWidget {
                 FutureBuilder<List<WatchEntry>>(
                   future: app.library.history(app.sourceId),
                   builder: (context, s) {
-                    final list = s.data ?? [];
+                    final list = (s.data ?? [])
+                        .where((w) => app.allowsFilm(w.film))
+                        .toList();
                     if (s.connectionState != ConnectionState.done) {
                       return const Center(child: CircularProgressIndicator());
                     }

@@ -373,7 +373,7 @@ class _CloudLibraryPageState extends State<CloudLibraryPage> {
         films = [
           if (append) ...films,
           ...rows,
-        ].where((f) => seen.add(f.id)).toList();
+        ].where((f) => widget.app.allowsFilm(f) && seen.add(f.id)).toList();
         page = p;
         more = rows.isNotEmpty;
       });

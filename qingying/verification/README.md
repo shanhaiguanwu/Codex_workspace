@@ -33,7 +33,7 @@
 
 未设置 LIVE_ORIGINAL_TEST 时该联网测试明确标记为跳过。
 
-当前 covip 的解析接口可返回清单，但其分片 CDN 返回 HTTP 403。此线路的联网播放测试会失败，不能将解析成功记为播放成功；正常原片源回归请使用 ORIGINAL_TEST_LINE_CODE=NBY。
+covip 电影样例的解析接口可返回清单，但分片 CDN 返回 HTTP 403；少儿样例在模拟器连接重置。不得将解析成功或宿主机读取成功记为 Android 播放成功。最新结果见 ACCEPTANCE-dev6.md。
 
 ## 扩展验收
 
@@ -42,3 +42,12 @@
 画中画截图驱动需要 Python + Pillow（pip install Pillow）。先运行 fixture-server.cjs，再执行 node verification/run-pip-acceptance.cjs。也可按顺序传入 Flutter、ADB、设备 ID 和 Python 路径。它会读取 pinned 状态、截取小窗真实画面并检测固定彩色测试媒体，随后把同一个测试 App 恢复到前台。
 
 普通运行模式的人工验收入口：flutter run -t verification/manual_pip.dart -d emulator-5554。此入口只使用本地测试媒体，不属于发布入口。
+
+## dev.6 点播与实际解码虚拟电视
+
+直播目录与样例已移除，LIVE_ORIGINAL_TEST 仅用于明确允许原片源联网测试。
+
+    flutter test integration_test/player_controls_test.dart -d emulator-5554
+    node verification/run-virtual-tv-acceptance.cjs /path/to/flutter /path/to/adb emulator-5554 /path/to/python
+
+虚拟电视在模拟器中运行真实 HTTP/SSDP 渲染端和独立 MediaKit 解码器，检查界面续播、状态、暂停、拖动、继续、停止。截图与固定媒体像素检查输出到被忽略的 .fixtures/ 下。其用途与实体电视网络/解码兼容性有区别。

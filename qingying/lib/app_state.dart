@@ -48,6 +48,10 @@ class AppState extends ChangeNotifier {
         )
       : MacCmsProvider(value);
   String get sourceId => provider.config.identity;
+  bool allowsFilm(Film film) =>
+      film.genre != '直播' &&
+      !film.lines.any((line) => line.metadata['code'] == 'dsxzb') &&
+      (provider is! OriginalProvider || film.typeId != '58');
   Future<void> setSource(SourceConfig value) async {
     source = value;
     provider = createProvider(value);

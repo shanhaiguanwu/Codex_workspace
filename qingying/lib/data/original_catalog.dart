@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../domain/models.dart';
 import 'catalog.dart';
 import 'original_protocol.dart';
+import 'media_probe.dart';
 
 const originalSource = SourceConfig(
   name: '原 APK 片源',
@@ -17,10 +18,12 @@ class OriginalProvider extends CatalogProvider {
   final SourceConfig config;
   final Dio client;
   final String Function()? tokenLookup;
+  final Future<Episode> Function(Episode) mediaCheck;
   OriginalProvider([
     this.config = originalSource,
     Dio? client,
     this.tokenLookup,
+    this.mediaCheck = MediaProbe.check,
   ]) : client =
            client ??
            Dio(
@@ -73,11 +76,12 @@ class OriginalProvider extends CatalogProvider {
     final d = await request('nav');
     return [
       for (final v in d['data'] as List? ?? [])
-        Category(v['type_id'].toString(), v['type_name'].toString(), {
-          for (final k in ['class', 'area', 'lang', 'year'])
-            if ((v['type_extend']?[k] ?? '').toString().isNotEmpty)
-              k: (v['type_extend'][k] as String).split(',').toSet().toList(),
-        }),
+        if (v['type_id'].toString() != '58' && v['type_name'] != '直播')
+          Category(v['type_id'].toString(), v['type_name'].toString(), {
+            for (final k in ['class', 'area', 'lang', 'year'])
+              if ((v['type_extend']?[k] ?? '').toString().isNotEmpty)
+                k: (v['type_extend'][k] as String).split(',').toSet().toList(),
+          }),
       const Category('@rank:1', '日榜'),
       const Category('@rank:2', '周榜'),
       const Category('@rank:3', '月榜'),
@@ -93,14 +97,20 @@ class OriginalProvider extends CatalogProvider {
     int page = 1,
     Map<String, String> filters = const {},
   }) async {
+    if (category == '58') return CatalogPage(const [], page, page);
     if (query.isEmpty && category.isEmpty) {
       final d = await request('index_recommend');
       final seen = <String>{};
       // Only actual video groups are consumed. Banners and advertising configuration are ignored.
       final films = [
         for (final g in d['data']?['videos'] as List? ?? [])
-          for (final v in g['vlist'] as List? ?? [])
-            MacCmsProvider.parseFilm(Map<String, dynamic>.from(v), const {}),
+          if (g['type_id'].toString() != '58')
+            for (final v in g['vlist'] as List? ?? [])
+              if (!_live(v))
+                MacCmsProvider.parseFilm(
+                  Map<String, dynamic>.from(v),
+                  const {},
+                ),
       ].where((v) => seen.add(v.id)).toList();
       return CatalogPage(films, 1, 1);
     }
@@ -130,6 +140,7 @@ class OriginalProvider extends CatalogProvider {
     if (d['data'] is! List) throw const FormatException('片源响应缺少影片列表');
     return CatalogPage(
       (d['data'] as List)
+          .where((v) => !_live(v))
           .map(
             (v) => MacCmsProvider.parseFilm(
               Map<String, dynamic>.from(v),
@@ -145,21 +156,22 @@ class OriginalProvider extends CatalogProvider {
   static Film parseDetail(Map<String, dynamic> v) {
     final raw = [
       for (final p in v['vod_url_with_player'] as List? ?? [])
-        PlayLine(
-          (p['name'] ?? p['code'] ?? '线路').toString(),
-          MacCmsProvider.parseFilm(
-            {'vod_play_url': p['url']},
-            parseHeaders(p['headers']),
-          ).lines.expand((l) => l.episodes).toList(),
-          {
-            'code': p['code'] ?? '',
-            'parse_api': p['parse_api'] ?? '',
-            'parse_secret': p['parse_secret'] == true,
-            'extra_parse_api': p['extra_parse_api'] ?? '',
-            'link_features': p['link_features'] ?? '',
-            'un_link_features': p['un_link_features'] ?? '',
-          },
-        ),
+        if (p['code'] != 'dsxzb')
+          PlayLine(
+            (p['name'] ?? p['code'] ?? '线路').toString(),
+            MacCmsProvider.parseFilm(
+              {'vod_play_url': p['url']},
+              parseHeaders(p['headers']),
+            ).lines.expand((l) => l.episodes).toList(),
+            {
+              'code': p['code'] ?? '',
+              'parse_api': p['parse_api'] ?? '',
+              'parse_secret': p['parse_secret'] == true,
+              'extra_parse_api': p['extra_parse_api'] ?? '',
+              'link_features': p['link_features'] ?? '',
+              'un_link_features': p['un_link_features'] ?? '',
+            },
+          ),
     ];
     return MacCmsProvider.parseFilm({
       ...v,
@@ -169,6 +181,7 @@ class OriginalProvider extends CatalogProvider {
 
   @override
   Future<Film> detail(Film f) async {
+    if (f.typeId == '58') throw const FormatException('直播已移除，请选择点播影片');
     if (_sign.isEmpty || _length <= 0) {
       throw const FormatException('此构建尚未配置原 APK 适配参数');
     }
@@ -180,8 +193,16 @@ class OriginalProvider extends CatalogProvider {
     });
     final v = d['data']?['vod_info'];
     if (v is! Map) throw const FormatException('影片详情不存在');
+    if (_live(v)) throw const FormatException('直播已移除，请选择点播影片');
     return parseDetail(Map<String, dynamic>.from(v));
   }
+
+  static bool _live(Map v) =>
+      v['type_id'].toString() == '58' ||
+      v['type_name'] == '直播' ||
+      (v['vod_url_with_player'] as List? ?? []).any(
+        (p) => p['code'] == 'dsxzb',
+      );
 
   static Map<String, String> parseHeaders(dynamic value) {
     if (value == null || value == '') return {};
@@ -231,7 +252,10 @@ class OriginalProvider extends CatalogProvider {
     PlayLine line,
     Episode episode,
   ) async {
-    if (directUrl(episode.url, line)) return episode;
+    if (line.metadata['code'] == 'dsxzb') {
+      throw const FormatException('直播已移除，请选择点播影片');
+    }
+    if (directUrl(episode.url, line)) return mediaCheck(episode);
     var raw = episode.url;
     if (line.metadata['parse_secret'] == true) {
       final d = await request('secret_parse_api_url', {
@@ -246,11 +270,16 @@ class OriginalProvider extends CatalogProvider {
       (line.metadata['parse_api'] ?? '').toString(),
       ...(line.metadata['extra_parse_api'] ?? '').toString().split('\n'),
     ].where((s) => s.trim().isNotEmpty);
-    for (final endpoint in endpoints) {
+    String? mediaFailure;
+    final checked = <String>{};
+    for (final endpoint in endpoints.toSet()) {
       try {
         final r = await client.get<String>(
           endpoint.trim() + Uri.encodeComponent(raw),
-          options: Options(responseType: ResponseType.plain,headers:{'user-agent':'Dart/3.11 (dart:io)'}),
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'user-agent': 'Dart/3.11 (dart:io)'},
+          ),
         );
         final d = OriginalProtocol.decodeParser(r.data ?? '');
         final url = (d['url'] ?? '').toString();
@@ -264,13 +293,18 @@ class OriginalProvider extends CatalogProvider {
         final headers = {...episode.headers, ...parseHeaders(d['headers'])};
         final ua = d['ua'] ?? d['UA'];
         if (ua is String && ua.isNotEmpty) headers['User-Agent'] = ua;
-        return Episode(episode.name, url, headers);
+        if (!checked.add(url)) continue;
+        try {
+          return await mediaCheck(Episode(episode.name, url, headers));
+        } on FormatException catch (e) {
+          mediaFailure = e.message;
+        }
       } on DioException {
         continue;
       } on FormatException {
         continue;
       }
     }
-    throw const FormatException('此线路暂时解析失败，请切换线路重试');
+    throw FormatException(mediaFailure ?? '此线路暂时解析失败，请切换线路重试');
   }
 }

@@ -43,6 +43,90 @@ Map<String, dynamic> plainRequest(RequestOptions o) {
 }
 
 void main() {
+  test('移除直播分类、搜索结果与详情播放线路', () async {
+    final dio = Dio()
+      ..httpClientAdapter = FixtureAdapter((o) async {
+        final method = plainRequest(o)['method'];
+        return {
+          'code': 1,
+          'data': method == 'nav'
+              ? [
+                  {'type_id': 1, 'type_name': '电影'},
+                  {'type_id': 58, 'type_name': '直播'},
+                ]
+              : [
+                  {'vod_id': 1, 'vod_name': '电影', 'type_id': 1},
+                  {'vod_id': 2, 'vod_name': '频道', 'type_id': 58},
+                ],
+        };
+      });
+    final provider = OriginalProvider(originalSource, dio);
+    expect((await provider.categories()).any((v) => v.name == '直播'), false);
+    expect((await provider.browse(query: '测试')).items.map((v) => v.id), ['1']);
+    expect((await provider.browse(category: '58')).items, isEmpty);
+    expect(
+      OriginalProvider.parseDetail({
+        'vod_id': 2,
+        'vod_url_with_player': [
+          {'code': 'dsxzb', 'url': r'频道$token'},
+        ],
+      }).lines,
+      isEmpty,
+    );
+  });
+  test('解析成功但媒体被拒绝时尝试备用解析，保留实际故障原因', () async {
+    var calls = 0;
+    final dio = Dio()
+      ..httpClientAdapter = FixtureAdapter(
+        (o) async => {
+          'code': 200,
+          'url': o.uri.host == 'primary.test'
+              ? 'https://cdn.test/denied.m3u8'
+              : 'https://cdn.test/valid.m3u8',
+        },
+      );
+    final provider = OriginalProvider(originalSource, dio, null, (ep) async {
+      calls++;
+      if (ep.url.contains('denied')) {
+        throw const FormatException('媒体服务器拒绝播放（HTTP 403），请切换线路');
+      }
+      return ep;
+    });
+    const line = PlayLine(
+      '测试',
+      [Episode('正片', 'opaque')],
+      {
+        'parse_api': 'https://primary.test/?url=',
+        'extra_parse_api': 'https://backup.test/?url=',
+      },
+    );
+    final resolved = await provider.resolveEpisode(
+      const Film(id: '1', title: '影片'),
+      line,
+      line.episodes.first,
+    );
+    expect(resolved.url, contains('valid.m3u8'));
+    expect(calls, 2);
+    const noBackup = PlayLine(
+      '测试',
+      [Episode('正片', 'opaque')],
+      {'parse_api': 'https://primary.test/?url='},
+    );
+    await expectLater(
+      provider.resolveEpisode(
+        const Film(id: '1', title: '影片'),
+        noBackup,
+        noBackup.episodes.first,
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('403'),
+        ),
+      ),
+    );
+  });
   test('首页只消费影片推荐，忽略广告横幅并去重', () async {
     final dio = Dio()
       ..httpClientAdapter = FixtureAdapter((o) async {
@@ -134,11 +218,12 @@ void main() {
         'extra_parse_api': 'https://backup.test/?url=',
       },
     );
-    final ep = await OriginalProvider(originalSource, dio).resolveEpisode(
-      const Film(id: '7', title: '影片'),
-      line,
-      line.episodes.first,
-    );
+    final ep = await OriginalProvider(originalSource, dio, null, (e) async => e)
+        .resolveEpisode(
+          const Film(id: '7', title: '影片'),
+          line,
+          line.episodes.first,
+        );
     expect(count, 2);
     expect(ep.headers['User-Agent'], 'test-agent');
     expect(ep.headers['Referer'], 'https://player.test/');

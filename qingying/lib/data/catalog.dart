@@ -111,6 +111,7 @@ class MacCmsProvider extends CatalogProvider {
   Future<List<Category>> categories() async {
     final d = await _get({'ac': 'list'});
     return (d['class'] as List? ?? [])
+        .where((v) => v['type_name'] != '直播')
         .map(
           (v) => Category(v['type_id'].toString(), v['type_name'].toString()),
         )
@@ -134,6 +135,7 @@ class MacCmsProvider extends CatalogProvider {
     if (list is! List) throw const FormatException('片源响应缺少影片列表');
     return CatalogPage(
       list
+          .where((v) => v['type_name'] != '直播')
           .map((e) => parseFilm(Map<String, dynamic>.from(e), config.headers))
           .toList(),
       page,

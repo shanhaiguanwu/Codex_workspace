@@ -32,7 +32,9 @@ class FailingLineProvider extends MacCmsProvider {
     PlayLine line,
     Episode episode,
   ) async {
-    if (line.name == '失败线路') throw const FormatException('本地模拟解析失败');
+    if (line.name == '失败线路') {
+      throw const FormatException('媒体服务器拒绝播放（HTTP 403），请切换线路');
+    }
     return episode;
   }
 }
@@ -297,6 +299,59 @@ void main() {
       () => player.state.position > before + const Duration(seconds: 1),
     );
     expect(find.text('视频暂时无法继续播放，请重试续播或切换线路。'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('初始线路媒体 403 时明确提示并切换到可用线路实际播放', (tester) async {
+    MediaKit.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final app = AppState(
+      await SharedPreferences.getInstance(),
+      await LibraryStore.open(),
+    );
+    app.provider = FailingLineProvider();
+    app.autoNext = false;
+    const film = Film(
+      id: 'initial-line-failure',
+      title: '初始故障换线验收',
+      lines: [
+        PlayLine('失败线路', [Episode('正片', 'opaque-invalid')]),
+        PlayLine('可用线路', [
+          Episode('正片', 'http://10.0.2.2:18765/bee.mp4?fallback=1'),
+        ]),
+      ],
+    );
+    await app.library.db.delete(
+      'history',
+      where: 'key=?',
+      whereArgs: [app.library.key(app.sourceId, film)],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        home: MoviePage(app: app, initial: film),
+      ),
+    );
+    await until(
+      tester,
+      () => find.text('媒体服务器拒绝播放（HTTP 403），请切换线路').evaluate().isNotEmpty,
+    );
+    await click(tester, find.text('尝试其他线路'));
+    await until(tester, () => find.byType(Video).evaluate().isNotEmpty);
+    final player = tester
+        .widget<Video>(find.byType(Video).first)
+        .controller
+        .player;
+    await until(tester, () => player.state.position.inSeconds >= 2);
+    expect(player.state.playlist.medias.first.uri, contains('fallback=1'));
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '可用线路'))
+          .selected,
+      true,
+    );
+    expect(find.text('媒体服务器拒绝播放（HTTP 403），请切换线路'), findsNothing);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(milliseconds: 500));
   });
