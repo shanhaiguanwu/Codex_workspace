@@ -25,7 +25,7 @@
 
 尚未完成的验收：
 
-- 原片源仍需覆盖更多影片与不同设备网络。七个点播样例已通过解码、20 秒观察、暂停与拖动续播；covip 电影样例分片返回 403，少儿样例在模拟器上连接重置，仍未通过，详见本轮验收记录。
+- 原片源仍需覆盖更多影片与不同设备网络。covip 已按用户要求从默认原片源移除；仅提供 covip 的影片将没有可用线路，不伪造播放地址。七个其他点播样例的重新验收结果见 dev.8 记录。
 - 账号、评论、弹幕及云同步已实现并使用本地模拟服务验证；尚未使用真实用户账号验证服务端登录、注册、资料修改和发布类操作。只读查询原片源评论/弹幕接口已成功。
 - DLNA 已通过实际解码虚拟电视的 SSDP 发现、续播、进度/状态查询、暂停、拖动、继续、停止和截图检查；实体电视与独立真机尚未验收。
 - HLS 缓存暂不支持无结束标记的流、字节范围分片、SAMPLE-AES/DRM 或加密 fMP4。
@@ -48,15 +48,17 @@
 
 ## 测试
 
-dev.7 已确认 covip 403 的地区拒绝原因，并增加同影片有界自动换线与进度保留；没有将换线说成原 covip 恢复，详见 [verification/COVIP-403-dev7.md](verification/COVIP-403-dev7.md)。
+最新 dev.8 已停用 covip，按线路代码兼容旧记录，保留原有下拉刷新与分页，不新增刷新按钮。目录更新方式和本轮播放回归见 [verification/ACCEPTANCE-dev8.md](verification/ACCEPTANCE-dev8.md)。
 
-最新 dev.6 点播、去直播与虚拟电视验收见 [verification/ACCEPTANCE-dev6.md](verification/ACCEPTANCE-dev6.md)，包含未通过的 covip 样例。
+历史 dev.7 已确认 covip 403 的地区拒绝原因，并增加同影片有界自动换线与进度保留；没有将换线说成原 covip 恢复，详见 [verification/COVIP-403-dev7.md](verification/COVIP-403-dev7.md)。
+
+历史 dev.6 点播、去直播与虚拟电视验收见 [verification/ACCEPTANCE-dev6.md](verification/ACCEPTANCE-dev6.md)，包含未通过的 covip 样例。
 
 2026-10-22 播放误报修复与六项控制恢复见 [verification/PLAYBACK-UPDATE.md](verification/PLAYBACK-UPDATE.md)。
 
 本轮完整记录、已知失败及复现方法见 [verification/ACCEPTANCE.md](verification/ACCEPTANCE.md)。已修复小窗详情栏残留与模拟器 EGL 黑屏；模拟器使用 MediaCodec 直接 Surface 输出，真机保留默认输出。
 
-49 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
+52 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
 
 - 测试目录 → 在线播放 → 收藏 → 历史。
 - MP4 原生下载 → 离线播放。

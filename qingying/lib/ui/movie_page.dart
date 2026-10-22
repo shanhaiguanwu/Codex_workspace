@@ -220,7 +220,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
         loading = false;
       });
       if (film.playable) {
-        var l = watch?.line ?? 0;
+        var l = resumeLineIndex(film, watch);
         var e = watch?.episode ?? 0;
         if (l < 0 || l >= film.lines.length || film.lines[l].episodes.isEmpty) {
           l = film.lines.indexWhere((v) => v.episodes.isNotEmpty);

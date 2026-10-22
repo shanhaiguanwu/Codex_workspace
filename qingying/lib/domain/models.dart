@@ -134,6 +134,25 @@ class WatchEntry {
   );
 }
 
+/// Resolve saved lines by stable identity because removed/reordered lines shift indices.
+int resumeLineIndex(Film film, WatchEntry? watch) {
+  final first = film.lines.indexWhere((l) => l.episodes.isNotEmpty);
+  if (watch == null) return first;
+  if (watch.line >= 0 && watch.line < watch.film.lines.length) {
+    final previous = watch.film.lines[watch.line];
+    final code = (previous.metadata['code'] ?? '').toString();
+    final index = film.lines.indexWhere(
+      (l) =>
+          l.episodes.isNotEmpty &&
+          (code.isNotEmpty
+              ? l.metadata['code'] == code
+              : l.name == previous.name),
+    );
+    return index >= 0 ? index : first;
+  }
+  return first;
+}
+
 class SourceConfig {
   final String name, endpoint, kind;
   final Map<String, String> headers;

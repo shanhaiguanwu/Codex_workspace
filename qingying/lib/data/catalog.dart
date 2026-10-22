@@ -70,6 +70,7 @@ class MacCmsProvider extends CatalogProvider {
     final groups = (j['vod_play_url'] ?? '').toString().split(r'$$$');
     final lines = <PlayLine>[];
     for (var i = 0; i < groups.length; i++) {
+      if (i < names.length && names[i].toLowerCase() == 'covip') continue;
       final episodes = <Episode>[];
       for (final row in groups[i].split('#')) {
         if (row.trim().isEmpty) continue;

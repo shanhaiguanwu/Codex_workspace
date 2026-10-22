@@ -125,7 +125,10 @@ class _BrowsePageState extends State<BrowsePage> {
       );
       if (!mounted || current != requestId) return;
       setState(() {
-        films = append ? [...films, ...data.items] : data.items;
+        final seen = <String>{};
+        films = (append ? [...films, ...data.items] : data.items)
+            .where((f) => seen.add(f.id))
+            .toList();
         page = data.page;
         pages = data.pages;
         loading = false;
@@ -177,6 +180,7 @@ class _BrowsePageState extends State<BrowsePage> {
     return RefreshIndicator(
       onRefresh: () => _load(),
       child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(
             child: Padding(

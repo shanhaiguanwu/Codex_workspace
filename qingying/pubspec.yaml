@@ -1,7 +1,7 @@
 name: qingying
 description: 清影：无广告的影视播放、片库与离线缓存应用
 publish_to: none
-version: 1.0.0+7
+version: 1.0.0+8
 environment:
   sdk: ^3.13.5
 dependencies:

@@ -29,7 +29,7 @@
 
 原片源联网播放测试可指定线路：
 
-    flutter test integration_test/original_source_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json --dart-define=LIVE_ORIGINAL_TEST=true --dart-define=ORIGINAL_TEST_LINE_CODE=covip
+    flutter test integration_test/original_source_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json --dart-define=LIVE_ORIGINAL_TEST=true --dart-define=ORIGINAL_TEST_LINE_CODE=NBY
 
 未设置 LIVE_ORIGINAL_TEST 时该联网测试明确标记为跳过。
 
@@ -51,3 +51,11 @@ covip 电影样例的解析接口可返回清单，但分片 CDN 返回 HTTP 403
     node verification/run-virtual-tv-acceptance.cjs /path/to/flutter /path/to/adb emulator-5554 /path/to/python
 
 虚拟电视在模拟器中运行真实 HTTP/SSDP 渲染端和独立 MediaKit 解码器，检查界面续播、状态、暂停、拖动、继续、停止。截图与固定媒体像素检查输出到被忽略的 .fixtures/ 下。其用途与实体电视网络/解码兼容性有区别。
+
+## dev.8 停用 covip 与目录刷新
+
+covip 已从详情及解析入口移除；默认真实点播矩阵现为七个其他线路样例，不再以被移除线路的失败判断当前产品。验证旧记录恢复和手机下拉刷新：
+
+    flutter test integration_test/line_removal_test.dart integration_test/catalog_refresh_test.dart -d emulator-5554
+
+刷新测试由本机 HTTP 服务模拟上架新影片，确认原有下拉刷新请求后手机显示新片，追加页按 ID 去重；不新增刷新按钮。具体边界见 ACCEPTANCE-dev8.md。

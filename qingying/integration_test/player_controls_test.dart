@@ -176,6 +176,17 @@ void main() {
     );
 
     await showControls(tester);
+    for (final mode in VideoFitMode.values) {
+      await click(tester, find.byTooltip('画面比例'));
+      await click(
+        tester,
+        find.widgetWithText(PopupMenuItem<VideoFitMode>, mode.label),
+      );
+      final configured = tester.widget<Video>(find.byType(Video).first);
+      expect(configured.fit, mode.fit);
+      expect(configured.aspectRatio, mode.aspectRatio);
+    }
+    debugPrint('ACCEPT_ASPECTS count=5');
     await click(tester, find.byTooltip('画面比例'));
     await click(
       tester,
@@ -359,6 +370,61 @@ void main() {
       true,
     );
     expect(find.text('媒体服务器拒绝播放（HTTP 403），请切换线路'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('片头起播与片尾跳过后下一集仍从片头设置起播', (tester) async {
+    MediaKit.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState(
+      await SharedPreferences.getInstance(),
+      await LibraryStore.open(),
+    );
+    state.skipIntro = 3;
+    state.skipOutro = 5;
+    const film = Film(
+      id: 'skip-head-tail',
+      title: '片头片尾跳过验收',
+      lines: [
+        PlayLine('本地长片', [
+          Episode('第一集', 'http://10.0.2.2:18765/bee.mp4?skip=1'),
+          Episode('第二集', 'http://10.0.2.2:18765/bee.mp4?skip=2'),
+        ]),
+      ],
+    );
+    await state.library.db.delete(
+      'history',
+      where: 'key=?',
+      whereArgs: [state.library.key(state.sourceId, film)],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        home: MoviePage(app: state, initial: film, local: true),
+      ),
+    );
+    await until(tester, () => find.byType(Video).evaluate().isNotEmpty);
+    final player = tester
+        .widget<Video>(find.byType(Video).first)
+        .controller
+        .player;
+    await until(
+      tester,
+      () =>
+          player.state.position.inSeconds >= 3 &&
+          player.state.duration.inSeconds > 35,
+    );
+    expect(player.state.position.inSeconds, lessThan(10));
+    await player.seek(player.state.duration - const Duration(seconds: 4));
+    await until(
+      tester,
+      () =>
+          player.state.playlist.medias.isNotEmpty &&
+          player.state.playlist.medias.first.uri.contains('skip=2') &&
+          player.state.position.inSeconds >= 3,
+    );
+    expect(player.state.playing, true);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(milliseconds: 500));
   });
