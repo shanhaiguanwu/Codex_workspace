@@ -59,3 +59,7 @@ covip 已从详情及解析入口移除；默认真实点播矩阵现为七个�
     flutter test integration_test/line_removal_test.dart integration_test/catalog_refresh_test.dart -d emulator-5554
 
 刷新测试由本机 HTTP 服务模拟上架新影片，确认原有下拉刷新请求后手机显示新片，追加页按 ID 去重；不新增刷新按钮。具体边界见 ACCEPTANCE-dev8.md。
+
+## dev.9 自动同片找源
+
+运行 `flutter test integration_test/source_recovery_test.dart integration_test/player_controls_test.dart -d emulator-5554`。需先启动现有 `verification/fixture-server.cjs`。模拟同片故障、真实 HTTP 媒体检查、原生解码、12 秒续播、集数重排后重新进入与全失败停止；见 [AUTO-SOURCE-dev9.md](AUTO-SOURCE-dev9.md)。

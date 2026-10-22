@@ -48,7 +48,9 @@
 
 ## 测试
 
-最新 dev.8 已停用 covip，按线路代码兼容旧记录，保留原有下拉刷新与分页，不新增刷新按钮。目录更新方式和本轮播放回归见 [verification/ACCEPTANCE-dev8.md](verification/ACCEPTANCE-dev8.md)。
+最新 dev.9 增加当前接口内的自动同片找源：所有现有线路失败后刷新详情、搜索同片、匹配同集并要求实际解码成功后续播；次数和时间有界。见 [verification/AUTO-SOURCE-dev9.md](verification/AUTO-SOURCE-dev9.md)。
+
+历史 dev.8 已停用 covip，按线路代码兼容旧记录，保留原有下拉刷新与分页，不新增刷新按钮。目录更新方式和本轮播放回归见 [verification/ACCEPTANCE-dev8.md](verification/ACCEPTANCE-dev8.md)。
 
 历史 dev.7 已确认 covip 403 的地区拒绝原因，并增加同影片有界自动换线与进度保留；没有将换线说成原 covip 恢复，详见 [verification/COVIP-403-dev7.md](verification/COVIP-403-dev7.md)。
 
@@ -58,7 +60,7 @@
 
 本轮完整记录、已知失败及复现方法见 [verification/ACCEPTANCE.md](verification/ACCEPTANCE.md)。已修复小窗详情栏残留与模拟器 EGL 黑屏；模拟器使用 MediaCodec 直接 Surface 输出，真机保留默认输出。
 
-52 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
+58 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
 
 - 测试目录 → 在线播放 → 收藏 → 历史。
 - MP4 原生下载 → 离线播放。

@@ -321,7 +321,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   });
 
-  testWidgets('初始线路媒体 403 时明确提示并切换到可用线路实际播放', (tester) async {
+  testWidgets('初始线路媒体 403 时自动找到可用线路实际播放', (tester) async {
     MediaKit.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     final app = AppState(
@@ -353,9 +353,8 @@ void main() {
     );
     await until(
       tester,
-      () => find.text('媒体服务器拒绝播放（HTTP 403），请切换线路').evaluate().isNotEmpty,
+      () => find.text('已找到可播同片资源，已保留集数和进度').evaluate().isNotEmpty,
     );
-    await click(tester, find.text('尝试其他线路'));
     await until(tester, () => find.byType(Video).evaluate().isNotEmpty);
     final player = tester
         .widget<Video>(find.byType(Video).first)
@@ -365,7 +364,7 @@ void main() {
     expect(player.state.playlist.medias.first.uri, contains('fallback=1'));
     expect(
       tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '可用线路'))
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '自动找源 · 可用线路'))
           .selected,
       true,
     );

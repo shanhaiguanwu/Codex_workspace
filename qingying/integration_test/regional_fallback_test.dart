@@ -66,7 +66,7 @@ void main() {
       title: '同影片地区限制恢复验收',
       lines: [
         PlayLine(
-          '受限 covip',
+          '受限线路',
           const [Episode('正片', 'same-film-id')],
           {'parse_api': '$base/blocked?url='},
         ),
@@ -95,14 +95,19 @@ void main() {
       );
       expect(
         tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '可用 NBY'))
+            .widget<ChoiceChip>(
+              find.widgetWithText(ChoiceChip, '自动找源 · 可用 NBY'),
+            )
             .selected,
         true,
       );
-      expect(find.text('原线路限制当前地区，已切换到 可用 NBY'), findsOneWidget);
+      await until(
+        tester,
+        () => find.text('已找到可播同片资源，已保留集数和进度').evaluate().isNotEmpty,
+      );
       expect(blockedRequests, 1, reason: '不应递归重试受限线路');
       final before = player.state.position;
-      final blockedChip = find.widgetWithText(ChoiceChip, '受限 covip');
+      final blockedChip = find.widgetWithText(ChoiceChip, '受限线路');
       await tester.ensureVisible(blockedChip);
       await tester.tap(blockedChip);
       await tester.pump(const Duration(milliseconds: 500));
@@ -112,7 +117,9 @@ void main() {
       );
       expect(
         tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '可用 NBY'))
+            .widget<ChoiceChip>(
+              find.widgetWithText(ChoiceChip, '自动找源 · 可用 NBY'),
+            )
             .selected,
         true,
       );
