@@ -1,0 +1,4 @@
+LIBRARY FileLensShell
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
