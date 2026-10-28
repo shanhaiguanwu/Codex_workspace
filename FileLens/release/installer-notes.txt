@@ -1,4 +1,4 @@
-﻿FileLens 1.1.0 — Windows 11 x64
+﻿FileLens 1.1.1 — Windows 11 x64
 
 安装后即可预览 Office、PDF、图片和文字，无需单独安装 Python 或 Microsoft Office。内置 OCR，识别过程在本机进行。
 
@@ -7,3 +7,5 @@
 安装到当前用户目录，不需要管理员权限。可选右键菜单位于 Windows 11“显示更多选项”；本安装包不注册需要开发证书的首层 MSIX 菜单，也不替换已有的 MSIX 安装。
 
 此安装包没有代码签名。下载和安装时 Windows 可能提示未知发布者，请核对发布地址和 SHA-256。
+
+1.1.1 仅优化无损打包：保留完整 Office、OCR、语言、字体、模板和格式支持。

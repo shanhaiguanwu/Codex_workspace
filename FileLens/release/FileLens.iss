@@ -4,7 +4,7 @@
 #ifndef OutputPath
   #error OutputPath must point to the output directory
 #endif
-#define AppVersion "1.1.0"
+#define AppVersion "1.1.1"
 [Setup]
 AppId={{691B2E61-FE55-46B7-8440-9B43237F86A9}
 AppName=FileLens
@@ -23,7 +23,11 @@ OutputDir={#OutputPath}
 OutputBaseFilename=FileLens-{#AppVersion}-win-x64-Setup
 SetupIconFile=..\Assets\FileLens.ico
 UninstallDisplayIcon={app}\FileLens.exe
-Compression=lzma2/normal
+Compression=lzma2/ultra64
+LZMADictionarySize=131072
+LZMANumFastBytes=128
+LZMANumBlockThreads=1
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
@@ -36,7 +40,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "contextmenu"; Description: "添加“使用 FileLens 预览”右键菜单（Windows 11 位于“显示更多选项”）"; GroupDescription: "集成选项："
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension
 [Icons]
 Name: "{userprograms}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"; Tasks: desktopicon
