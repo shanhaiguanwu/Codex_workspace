@@ -1,58 +1,73 @@
-"""Download a verified LibreOffice MSI and administratively extract it locally."""
+"""Prepare the unmodified AGPL community converter; downloads are build-time only."""
+import argparse
 import hashlib
-import sys
-import concurrent.futures
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import urllib.request
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-if (ROOT / "runtime/libreoffice/program/soffice.com").is_file():
-    print("Office runtime already ready")
-    sys.exit(0)
-URL = "https://mirrors.bfsu.edu.cn/libreoffice/libreoffice/stable/26.8.1/win/x86_64/LibreOffice_26.8.1_Win_x86-64.msi"
-SHA256 = "c6298b10cfa1748bcbedad94c62ce771e240e5021bfd6d7a967cd571b04b5312"
-SIZE = 374870016
-package = ROOT / "tools" / "LibreOffice_26.8.1_Win_x86-64.msi"
-if not package.exists() or package.stat().st_size != SIZE:
-    partial = package.with_suffix(".download")
-    with partial.open("wb") as output: output.truncate(SIZE)
-    chunk_size = 8 * 1024 * 1024
-    def fetch(start):
-        end = min(SIZE, start + chunk_size) - 1
-        for attempt in range(3):
-            try:
-                request = urllib.request.Request(URL, headers={"Range": f"bytes={start}-{end}"})
-                with urllib.request.urlopen(request, timeout=45) as response:
-                    if response.status != 206 or response.headers.get("Content-Range") != f"bytes {start}-{end}/{SIZE}":
-                        raise ValueError("Unexpected range response")
-                    data = response.read(end-start+2)
-                if len(data) != end-start+1: raise ValueError("Incomplete range")
-                with partial.open("r+b") as output:
-                    output.seek(start)
-                    output.write(data)
-                return len(data)
-            except Exception:
-                if attempt == 2: raise
-        return 0
-    total = 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        for amount in pool.map(fetch, range(0, SIZE, chunk_size)):
-            total += amount
-            if total % (32*1024*1024) < amount: print("Downloaded", total//1024//1024, "MiB", flush=True)
-    if total != SIZE: raise ValueError("Incomplete download")
-    partial.replace(package)
-with package.open("rb") as stream:
-    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-if digest != SHA256: raise ValueError("Official SHA-256 verification failed")
-print("Official SHA-256 verified", flush=True)
-target = ROOT / "runtime" / "libreoffice"
-target.mkdir(parents=True, exist_ok=True)
-log = ROOT / "tools" / "office-extract.log"
-command = f'msiexec.exe /a "{package}" /qn TARGETDIR="{target}" /l*v "{log}"'
-result = subprocess.run(command, timeout=300, creationflags=subprocess.CREATE_NO_WINDOW)
-print("Local extraction exit:", result.returncode, flush=True)
-if result.returncode not in (0, 3010): raise RuntimeError("MSI extraction failed; see office-extract.log")
-program = target / "program" / "soffice.com"
-if not program.is_file(): raise FileNotFoundError("Extracted soffice.com not found")
-print("Office runtime ready:", program, flush=True)
+PACKAGES = {
+    "DesktopEditors-10.0.0-x64.exe": ("https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v10.0.0/DesktopEditors_x64.exe", "e9f6df29bb09770cfc14c9ebb9bce881ff7ad9705d76b3faf038831fe248e46b"),
+    "DocumentServer-Community-10.0.0.exe": ("https://github.com/ONLYOFFICE/DocumentServer/releases/download/v10.0.0/onlyoffice-documentserver.exe", "5106656fe128828f17d636bd784c2a24ae1be5d95563635df7fcce1e531d1cc5"),
+    "innounp-current.zip": ("https://raw.githubusercontent.com/jrathlev/InnoUnpacker-Windows-GUI/refs/heads/master/innounp-2/bin/innounp-2.zip", "10fce27b6344b7674d5625cc34afca1c88c12183d957c6d93e401097fa2556cd")}
+
+
+def verified(cache, name):
+    url, expected = PACKAGES[name]
+    path = cache / name
+    if not path.is_file():
+        pending = path.with_suffix(".download")
+        urllib.request.urlretrieve(url, pending)
+        pending.replace(path)
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+            raise ValueError("SHA-256 mismatch: " + name)
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cache", type=Path, default=ROOT/".deps/office")
+    parser.add_argument("--vc-redist", type=Path, help="Visual Studio 2022 VC/Redist/MSVC/<version>/x64/Microsoft.VC143.CRT")
+    parser.add_argument("--font-source", type=Path, default=ROOT/"runtime/libreoffice/Fonts")
+    args = parser.parse_args()
+    target = ROOT/"runtime/office"
+    if (target/"SOURCES.txt").is_file() and (target/"converter/allfontsgen.exe").is_file():
+        print("Community Office runtime already ready")
+        return
+    if not args.vc_redist or not (args.vc_redist/"msvcp140.dll").is_file():
+        parser.error("--vc-redist must identify a licensed VC143 CRT redistributable directory")
+    if not args.font_source.is_dir():
+        parser.error("--font-source must identify the compatibility Fonts folder; tools/setup_legacy_office.py can prepare it for builds and fixture generation only")
+    cache = args.cache.resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    unpack_archive = verified(cache, "innounp-current.zip")
+    unpacker = cache/"innounp-current/innounp.exe"
+    if not unpacker.is_file():
+        with zipfile.ZipFile(unpack_archive) as archive:
+            archive.extractall(unpacker.parent)
+    desktop = verified(cache, "DesktopEditors-10.0.0-x64.exe")
+    server = verified(cache, "DocumentServer-Community-10.0.0.exe")
+    expanded = cache/"desktop-extracted"
+    fonttool = cache/"fonttool-extracted"
+    for archive, out, mask in [(desktop, expanded, []), (server, fonttool, ["{app}\\server\\tools\\allfontsgen.exe"])]:
+        subprocess.run([str(unpacker), "-x", "-b", "-y", "-d"+str(out), str(archive)] + mask, check=True)
+    source = expanded/"{app}"
+    for name in ["converter", "editors/sdkjs", "editors/web-apps/vendor/xregexp", "fonts", "dictionaries"]:
+        shutil.copytree(source/name, target/name, dirs_exist_ok=True)
+    shutil.copy2(fonttool/"{app}/server/tools/allfontsgen.exe", target/"converter/allfontsgen.exe")
+    for name in ["LICENSE.txt", "3DPARTYLICENSE.txt"]:
+        shutil.copy2(source/name, target/name)
+    shutil.copytree(args.font_source, target/"compat-fonts", dirs_exist_ok=True)
+    for name in ["LICENSE.html", "license.txt", "NOTICE"]:
+        shutil.copy2(args.font_source.parent/name, target/"compat-fonts"/name)
+    for library in args.vc_redist.glob("*.dll"):
+        shutil.copy2(library, target/"converter"/library.name)
+    shutil.copy2(ROOT/"release/office-SOURCES.txt", target/"SOURCES.txt")
+    print("Community Office runtime ready:", target)
+
+if __name__ == "__main__":
+    main()

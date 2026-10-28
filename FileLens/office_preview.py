@@ -1,6 +1,8 @@
-"""Local Office-to-PDF conversion with a private profile and bounded cache."""
+"""Offline Office-to-PDF conversion using the unmodified ONLYOFFICE community CLI."""
 import hashlib
 import os
+import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,31 +19,40 @@ class OfficeUnavailable(RuntimeError):
 
 
 def find_office():
-    root = Path(__file__).resolve().parent
-    configured = os.environ.get("FILELENS_SOFFICE")
-    candidates = [Path(configured)] if configured else []
-    candidates += [root / "runtime/libreoffice/program/soffice.com"]
-    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
-        if base: candidates.append(Path(base) / "LibreOffice/program/soffice.com")
-    executable = next((p for p in candidates if p.is_file()), None)
-    if executable is None:
+    executable = Path(__file__).resolve().parent / "runtime/office/converter/x2t.exe"
+    if not executable.is_file() or not executable.with_name("allfontsgen.exe").is_file():
         raise OfficeUnavailable("缺少 Office 排版预览引擎，请运行 tools/setup_office.py。")
     return executable
 
 
-def write_profile(profile):
-    user = profile / "user"
-    user.mkdir(parents=True)
-    (user / "registrymodifications.xcu").write_text('''<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting">
-<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>
-<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>
-<prop oor:name="SecureURL" oor:op="fuse"><value/></prop>
-</item>
-<item oor:path="/org.openoffice.Office.Writer/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
-<item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>1</value></prop></item>
-</oor:items>''', encoding="utf-8")
+def run_converter(command, cwd, deadline):
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, creationflags=flags)
+    try:
+        process.communicate(timeout=max(0.01, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+        else:
+            process.kill()
+        process.communicate()
+        raise TimeoutError("Office 排版转换超过 60 秒")
+    if process.returncode != 0:
+        raise ValueError("Office 转换失败：文件可能损坏、加密或格式不受支持。")
+
+
+def write_task(path, source, pdf, fonts, engine):
+    task = ET.Element("TaskQueueDataConvert")
+    fields = {"m_sFileFrom": source, "m_sFileTo": pdf, "m_nFormatTo": "513",
+              "m_sFontDir": fonts, "m_sAllFontsPath": fonts / "AllFonts.js",
+              "m_sThemeDir": engine / "editors/sdkjs/slide/themes",
+              "m_bDontSaveAdditional": "true",
+              "m_sJsonParams": json.dumps({"printOptions": {"printType": 1}})}
+    for key, value in fields.items():
+        ET.SubElement(task, key).text = str(value)
+    ET.ElementTree(task).write(path, encoding="utf-8", xml_declaration=True)
 
 
 def clean_cache():
@@ -84,24 +95,22 @@ def convert_office(stream, kind):
         if cached.is_file() and 0 < cached.stat().st_size <= MAX_OUTPUT:
             os.utime(cached, None)
             return cached
-        profile = job / "profile"
-        write_profile(profile)
-        command = [str(executable), "-env:UserInstallation=" + profile.as_uri(),
-                   "--headless", "--nologo", "--nodefault", "--norestore",
-                   "--convert-to", "pdf", "--outdir", str(job), str(source)]
-        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
-        try:
-            process.communicate(timeout=CONVERSION_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            if os.name == "nt":
-                subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
-            else:
-                process.kill()
-            process.communicate()
-            raise TimeoutError("Office 排版转换超过 60 秒")
+        engine = executable.parent.parent
+        deadline = time.monotonic() + CONVERSION_TIMEOUT
+        fonts = job / "fonts"
+        fonts.mkdir()
+        # Generate on this machine; never distribute a developer's absolute font paths.
+        run_converter([str(executable.with_name("allfontsgen.exe")),
+                       "--input=" + str(engine / "fonts") + ";" + str(engine / "compat-fonts"),
+                       "--use-system=true", "--allfonts=" + str(fonts / "AllFonts.js"),
+                       "--selection=" + str(fonts / "font_selection.bin")], executable.parent, deadline)
+        if not (fonts / "AllFonts.js").is_file() or not (fonts / "font_selection.bin").is_file():
+            raise ValueError("Office 字体索引生成失败")
         pdf = job / "document.pdf"
-        if process.returncode != 0 or not pdf.is_file():
+        task = job / "convert.xml"
+        write_task(task, source, pdf, fonts, engine)
+        run_converter([str(executable), str(task)], executable.parent, deadline)
+        if not pdf.is_file():
             raise ValueError("Office 转换失败：文件可能损坏、加密或格式不受支持。")
         if not 0 < pdf.stat().st_size <= MAX_OUTPUT:
             raise ValueError("Office 预览 PDF 超过 100 MiB 或为空")

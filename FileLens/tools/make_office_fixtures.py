@@ -5,7 +5,7 @@ import sys
 import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from office_preview import find_office, write_profile
+from legacy_office import find_office, write_profile
 from PIL import Image, ImageDraw
 from docx import Document
 from docx.shared import Inches, RGBColor

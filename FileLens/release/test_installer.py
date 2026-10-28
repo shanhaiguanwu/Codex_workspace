@@ -19,20 +19,9 @@ def main():
     python, worker = app/'runtime/python.exe', app/'worker.py'
     assert python.is_file() and worker.is_file() and (app/'FileLens.exe').is_file()
     component_report = {}
-    if args.baseline:
-        earlier = args.baseline.resolve()/'runtime'
-        current = app/'runtime'
-        old_files = {p.relative_to(earlier).as_posix():p for p in earlier.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in ('.pyc', '.pyo')}
-        new_files = {p.relative_to(current).as_posix():p for p in current.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in ('.pyc', '.pyo')}
-        assert old_files.keys() == new_files.keys(), 'Runtime component files added or removed'
-        for name in old_files:
-            if name == 'python312._pth':
-                assert old_files[name].read_text() == new_files[name].read_text(), name
-                continue
-            assert hashlib.sha256(old_files[name].read_bytes()).digest() == hashlib.sha256(new_files[name].read_bytes()).digest(), name
-        component_report['runtime_content'] = {'file_count':len(old_files), 'all_paths_identical':True, 'component_sha256_identical':True, 'generated_caches_excluded':True, 'equivalent_text_configuration':['python312._pth']}
-        component_report['office_content'] = {'file_count':sum(name.startswith('libreoffice/') for name in old_files), 'all_paths_identical':True, 'all_sha256_identical':True, 'generated_caches_excluded':True}
-        print(f'All runtime components unchanged: {len(old_files)} files', flush=True)
+    assert (app/'runtime/office/converter/x2t.exe').is_file()
+    assert not (app/'runtime/libreoffice/program/soffice.com').exists(), 'Old engine remains after upgrade'
+    component_report['office_engine'] = 'ONLYOFFICE Community 10.0.0'
     cases = [(f'office/{name}', text) for name, text in [
         ('layout.doc', '季度报告'), ('layout.docx', '季度报告'),
         ('workbook.xls', '项目'), ('workbook.xlsx', '项目'),
@@ -52,11 +41,20 @@ def main():
             assert result.get('preview'), (name, result.get('message'))
             assert expected in result.get('page_text', ''), (name, result.get('text_message'))
             assert result.get('reflow_blocks'), (name, result.get('reflow_message'))
+            if name.startswith('office/'):
+                assert result.get('pages') == 2, (name, result.get('pages'))
+                assert 'unregistered version' not in result['page_text'].lower()
+                second = subprocess.run([str(python), str(worker)], input=json.dumps({'path':str(source), 'page':1}), text=True, encoding='utf-8', capture_output=True, cwd=app, env=env, timeout=120)
+                assert second.returncode == 0, (name, second.stderr[-500:])
+                page = json.loads(second.stdout)
+                assert page.get('page') == 1 and page.get('page_text','').strip(), (name, page.get('message'))
+                if source.suffix in ('.xls', '.xlsx'):
+                    assert '第二个工作表' in page['page_text'], name
             assert hashlib.sha256(source.read_bytes()).hexdigest() == before, name
             results.append({'fixture':name, 'preview':True, 'text':True, 'responsive_layout':True,
                             'source_unchanged':True, 'text_source':result.get('text_source','native')})
             print('Installed runtime passed: '+name, flush=True)
-    report = {'version':'1.1.1', 'platform':'Windows x64', 'tests':results}
+    report = {'version':'1.2.0', 'platform':'Windows x64', 'tests':results}
     report.update(component_report)
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
 

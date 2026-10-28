@@ -79,10 +79,12 @@ def main():
     shutil.copy2(ROOT / 'office_preview.py', stage / 'office_preview.py')
     shutil.copy2(ROOT / 'ocr_preview.py', stage / 'ocr_preview.py')
     shutil.copy2(ROOT / 'reflow_preview.py', stage / 'reflow_preview.py')
-    office = ROOT / 'runtime' / 'libreoffice'
-    if not (office / 'program' / 'soffice.com').is_file():
+    office = ROOT / 'runtime' / 'office'
+    if not (office / 'converter' / 'x2t.exe').is_file():
         raise RuntimeError('Office runtime missing; run tools/setup_office.py first')
-    shutil.copytree(office, runtime / 'libreoffice', ignore=shutil.ignore_patterns('*.msi', '__pycache__'))
+    shutil.copytree(office, runtime / 'office', ignore=shutil.ignore_patterns('*.msi', '__pycache__'))
+    for name in ['cleanup_legacy.py', 'legacy-office-manifest.json.gz']:
+        shutil.copy2(ROOT / 'release' / name, stage / name)
     shutil.copytree(ROOT / 'modern-menu' / 'Assets', stage / 'Assets')
     text = (ROOT / 'modern-menu' / 'AppxManifest.xml').read_text(encoding='utf-8')
     ns = {'f': 'http://schemas.microsoft.com/appx/manifest/foundation/windows10'}
@@ -97,7 +99,7 @@ def main():
     if args.payload_only:
         (stage / 'AppxManifest.xml').unlink()
         shutil.copy2(ROOT / 'release' / 'installer-notes.txt', stage / '使用说明.txt')
-        notices = ('FileLens bundled components\n\nPython license: runtime/LICENSE.txt\nPython package licenses: runtime/Lib/site-packages/*dist-info/\nLibreOffice licenses: runtime/libreoffice/LICENSE.html, license.txt, NOTICE\nLibreOffice 26.8.1 source: https://download.documentfoundation.org/libreoffice/src/26.8.1/\n\n' + (out / 'dependencies.txt').read_text(encoding='utf-8'))
+        notices = ('FileLens bundled components\n\nPython license: runtime/LICENSE.txt\nPython package licenses: runtime/Lib/site-packages/*dist-info/\nONLYOFFICE Community licenses and corresponding source: runtime/office/SOURCES.txt, LICENSE.txt, 3DPARTYLICENSE.txt\nCompatibility font licenses: runtime/office/compat-fonts/LICENSE.html, license.txt, NOTICE\n\n' + (out / 'dependencies.txt').read_text(encoding='utf-8'))
         (stage / 'THIRD-PARTY-NOTICES.txt').write_text(notices, encoding='utf-8')
         csc = Path(os.environ['WINDIR'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
         run([csc, '/nologo', '/target:winexe', '/win32icon:'+str(ROOT/'Assets'/'FileLens.ico'), '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/out:'+str(stage/'FileLens.exe'), ROOT/'FileLens.cs'])

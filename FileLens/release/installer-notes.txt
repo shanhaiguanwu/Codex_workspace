@@ -1,4 +1,4 @@
-﻿FileLens 1.1.1 — Windows 11 x64
+﻿FileLens 1.2.0 — Windows 11 x64
 
 安装后即可预览 Office、PDF、图片和文字，无需单独安装 Python 或 Microsoft Office。内置 OCR，识别过程在本机进行。
 
@@ -8,4 +8,4 @@
 
 此安装包没有代码签名。下载和安装时 Windows 可能提示未知发布者，请核对发布地址和 SHA-256。
 
-1.1.1 仅优化无损打包：保留完整 Office、OCR、语言、字体、模板和格式支持。
+1.2.0 使用 ONLYOFFICE 社区版离线转换器替代 LibreOffice，保留 DOC/DOCX、XLS/XLSX、PPT/PPTX、图片、图表、复制与 OCR。升级完成后，仅清理与旧组件清单及哈希一致的 LibreOffice 文件。第三方许可及对应源码下载说明见 runtime/office/SOURCES.txt。

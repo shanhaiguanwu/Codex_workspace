@@ -36,7 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
 
 ## 分发候选包
 
-完整 MSIX 的本地构建和验证状态见 [release 说明](release/README.md)。候选包尚未签名，也尚未完成安装及升级验证。
+完整 MSIX 的本地构建和验证状态见 [release 说明](release/README.md)。EXE 安装包通过 GitHub Release 分发；未进行代码签名。MSIX 构建另见 release 说明。
 
 ## 笔记式阅读界面
 
@@ -50,11 +50,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
 
 ## Office 排版预览
 
-本项目已在 runtime/libreoffice 配置 LibreOffice 26.8.1。新环境先运行 `.\.venv\Scripts\python.exe tools\setup_office.py`，从官方列出的镜像下载、核对官方 SHA-256 后解压到项目目录，不修改系统文件关联。也可用 FILELENS_SOFFICE 指向已有的 soffice.com。
+1.2.0 改用 runtime/office 中未修改的 ONLYOFFICE Community 10.0.0 独立转换器，不再分发 LibreOffice 程序。转换在本机离线执行，无需 Microsoft Office，无水印或页数限制。Office 转换接口继续返回临时 PDF，原页面选择、默认自适应排版和 OCR 流程保持一致。
+
+新环境使用 `tools/setup_office.py --vc-redist <VC143-CRT可再发行目录> --font-source <兼容字体Fonts目录>`；脚本核对固定 SHA-256 后从官方社区发行包提取转换器及字体工具。也可传 `--cache <下载缓存目录>`。构建时为提取字体工具需要下载社区服务器安装包，但不会安装服务器或将其完整打包。兼容字体可通过 `tools/setup_legacy_office.py` 准备，LibreOffice 仅用于开发字体来源及旧格式样本生成，不进入新版安装包。安装包已包含所需组件，最终用户不需要运行这些脚本。
+
+社区组件的 AGPL、第三方许可、准确源码版本和构建说明位于 `release/office-SOURCES.txt` 及安装目录 runtime/office。字体、所有转换器库、SDK 排版资源和语言字典保留。
 
 支持 DOC、DOCX、XLS、XLSX、PPT、PPTX；原文件保持不变。Word 保留图片、表格、页眉和分页，Excel 按原打印设置分页，PPT 每张幻灯片作为一页。字体、复杂效果或缺失资源可能导致外观差异；PPT 动画和视频不播放。Office 文件最大 50 MiB，转换最多 60 秒；首次转换后复用本地 PDF 缓存，文件内容变化自动重新转换。缓存位于系统临时目录 FileLensOfficePreview，下次使用时清理超过 24 小时、16 份或 512 MiB 的旧缓存。
 
-Office 测试样本生成：使用内置文档 Python 运行 tools/make_office_fixtures.py（仅测试需要 python-docx、openpyxl 和 python-pptx）。这些库不是应用运行依赖。
+Office 测试样本生成（需开发环境中的 LibreOffice，见 tools/setup_legacy_office.py）：使用内置文档 Python 运行 tools/make_office_fixtures.py（仅测试需要 python-docx、openpyxl 和 python-pptx）。这些库不是应用运行依赖。
 
 ## 复制预览内容
 

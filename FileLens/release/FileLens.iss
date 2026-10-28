@@ -4,7 +4,7 @@
 #ifndef OutputPath
   #error OutputPath must point to the output directory
 #endif
-#define AppVersion "1.1.1"
+#define AppVersion "1.2.0"
 [Setup]
 AppId={{691B2E61-FE55-46B7-8440-9B43237F86A9}
 AppName=FileLens
@@ -50,4 +50,5 @@ Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview"; ValueType: strin
 Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FileLens.exe"" ""%1"""; Tasks: contextmenu
 [Run]
+Filename: "{app}\runtime\python.exe"; Parameters: "-B ""{app}\cleanup_legacy.py"""; Flags: runhidden waituntilterminated
 Filename: "{app}\FileLens.exe"; Description: "启动 FileLens"; Flags: nowait postinstall skipifsilent

@@ -1,0 +1,21 @@
+ONLYOFFICE Community conversion components 10.0.0
+Unmodified executables/libraries from DesktopEditors v10.0.0; allfontsgen.exe from DocumentServer Community v10.0.0.
+This is the AGPL community converter, not the commercial Document Builder SDK.
+License: LICENSE.txt; additional component notices: 3DPARTYLICENSE.txt.
+
+Corresponding source (free download, including build instructions and submodules):
+https://github.com/ONLYOFFICE/DesktopEditors/tree/v10.0.0
+https://github.com/ONLYOFFICE/DocumentServer/tree/v10.0.0
+core (both releases): https://github.com/ONLYOFFICE/core/tree/ed63e94de814ff1d4ea28cddfaba6939bc9df9ed
+sdkjs: https://github.com/ONLYOFFICE/sdkjs/tree/9d2138866d929be32f1d107e8b5bfae36156e097
+web-apps: https://github.com/ONLYOFFICE/web-apps/tree/f79972a400c3a696490094961772d1f86fac1b82
+dictionaries: https://github.com/ONLYOFFICE/dictionaries/tree/d3223bbb777883db66ac3cd249f71c6ebdc992c7
+Build tooling: https://github.com/ONLYOFFICE/build_tools
+Use git clone --recursive, checkout v10.0.0, and git submodule update --init --recursive for the complete matching source.
+No ONLYOFFICE code or watermark logic has been modified.
+
+Compatibility fonts retained from LibreOffice 26.8.1; font licenses are in compat-fonts/LICENSE.html, license.txt and NOTICE.
+LibreOffice source: https://download.documentfoundation.org/libreoffice/src/26.8.1/
+No LibreOffice program binaries are included in this installation.
+Microsoft Visual C++ runtime files are redistributed from the Visual Studio 2022 Build Tools VC143 CRT redistributable directory.
+Microsoft runtime terms: https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/

@@ -73,14 +73,16 @@ class OfficeTests(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     office_preview.convert_office(io.BytesIO(b"timeout-test"), "doc")
                 self.assertEqual(kill.call_args.args[0], ["taskkill.exe", "/PID", "12345", "/T", "/F"])
-    def test_profile_disables_macros_and_link_updates(self):
+    def test_task_escapes_paths_and_exports_entire_workbook(self):
+        import xml.etree.ElementTree as ET
+        import json
         with tempfile.TemporaryDirectory() as temporary:
-            profile = Path(temporary) / "profile"
-            office_preview.write_profile(profile)
-            config = (profile/"user/registrymodifications.xcu").read_text()
-            self.assertIn('DisableMacrosExecution', config)
-            self.assertIn('<value>true</value>', config)
-            self.assertIn('Office.Writer/Update', config)
-            self.assertIn('Office.Calc/Content/Update', config)
+            task = Path(temporary) / "task.xml"
+            source = Path(temporary) / "中文 & 文件.xlsx"
+            office_preview.write_task(task, source, Path(temporary)/"out.pdf", Path(temporary)/"fonts", Path(temporary))
+            config = ET.parse(task).getroot()
+            self.assertEqual(config.findtext("m_sFileFrom"), str(source))
+            self.assertEqual(json.loads(config.findtext("m_sJsonParams"))["printOptions"]["printType"], 1)
+            self.assertEqual(config.findtext("m_nFormatTo"), "513")
 
 if __name__ == "__main__": unittest.main()
