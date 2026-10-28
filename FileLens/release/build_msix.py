@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--publisher', default='CN=FileLens Development')
     parser.add_argument('--version', default='1.0.2.0')
     parser.add_argument('--output', required=True, type=Path, help='new empty output directory')
+    parser.add_argument('--payload-only', action='store_true', help='stage self-contained app for the EXE installer without compiling an MSIX')
     args = parser.parse_args()
     if sys.platform != 'win32' or sys.version_info[:2] != (3, 12) or sys.maxsize < 2**32:
         raise RuntimeError('Requires 64-bit Windows Python 3.12 with the release dependencies installed')
@@ -55,6 +56,7 @@ def main():
         shutil.copy2(base / name, runtime / name)
     shutil.copytree(base / 'DLLs', runtime / 'DLLs')
     shutil.copytree(base / 'Lib', runtime / 'Lib', ignore=shutil.ignore_patterns('site-packages', '__pycache__', 'test', 'tests'))
+    (runtime / 'python312._pth').write_text('..\n.\nLib\nDLLs\nLib/site-packages\nimport site\n', encoding='ascii')
     site = runtime / 'Lib' / 'site-packages'
     site.mkdir()
     for dist in distros.values():
@@ -92,6 +94,15 @@ def main():
     text = text.replace('uap10:RuntimeBehavior="win32App"', 'uap10:RuntimeBehavior="packagedClassicApp"')
     ET.fromstring(text)
     (stage / 'AppxManifest.xml').write_text(text, encoding='utf-8')
+    if args.payload_only:
+        (stage / 'AppxManifest.xml').unlink()
+        shutil.copy2(ROOT / 'release' / 'installer-notes.txt', stage / '使用说明.txt')
+        notices = ('FileLens bundled components\n\nPython license: runtime/LICENSE.txt\nPython package licenses: runtime/Lib/site-packages/*dist-info/\nLibreOffice licenses: runtime/libreoffice/LICENSE.html, license.txt, NOTICE\nLibreOffice 26.8.1 source: https://download.documentfoundation.org/libreoffice/src/26.8.1/\n\n' + (out / 'dependencies.txt').read_text(encoding='utf-8'))
+        (stage / 'THIRD-PARTY-NOTICES.txt').write_text(notices, encoding='utf-8')
+        csc = Path(os.environ['WINDIR'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
+        run([csc, '/nologo', '/target:winexe', '/win32icon:'+str(ROOT/'Assets'/'FileLens.ico'), '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/out:'+str(stage/'FileLens.exe'), ROOT/'FileLens.cs'])
+        print('Self-contained installer payload:', stage)
+        return
     sdkver = args.sdk_version
     env = os.environ.copy()
     env['INCLUDE'] = ';'.join(str(p) for p in [args.vc/'include', args.sdk/'Include'/sdkver/'ucrt', args.sdk/'Include'/sdkver/'shared', args.sdk/'Include'/sdkver/'um', args.sdk/'Include'/sdkver/'winrt'])
