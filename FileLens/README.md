@@ -1,31 +1,85 @@
-# FileLens
+# FileLens 基础版
 
-Windows 本地只读文件识别和预览原型，使用 Magika 识别内容，支持文本、PNG/JPEG/GIF/WebP、PDF 分页及有限十六进制视图。
+Windows 本地只读文件识别和预览原型。通过 Magika 识别内容，支持 UTF-8 文本、PNG/JPEG/GIF/WebP 图片、PDF 分页预览和 DOC/DOCX、XLS/XLSX、PPT/PPTX 排版分页预览，其他文件显示前 64 KiB 十六进制。识别仅供参考，不代表文件安全或完整。
 
-## 新电脑开发
+## 配置和启动
 
-需要 Windows x64、Python 3.12（含 py 启动器）和 .NET Framework 4.x。在 PowerShell 中：
+需要 Windows、.NET Framework 4.x 和可通过 `py -3` 启动的 Python 3。首次在项目目录的 Windows PowerShell 中运行：
 
 ```powershell
-cd Codex_workspace\FileLens
-py -3.12 -m venv .venv
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 .\FileLens.exe
 ```
 
-安装依赖需要网络或本地 wheel；不要复制旧电脑的虚拟环境。完成后使用本地模型。
+setup.ps1 在项目目录创建 .venv 并安装 requirements.txt 中的 Magika、Pillow 和 pypdfium2，需要能访问包源；也可通过 pip 配置本地 wheel 源。安装完成后运行不需要联网。高级用法：设置 FILELENS_PYTHON 为已安装上述依赖的 Python 可执行文件绝对路径。
+
+若 Magika 不可用，界面明确提示并退回有限的签名识别；如果渲染库不可用，保留十六进制视图并提示失败。现有 .venv 可能使用本机已有 Python 包，不是可分发的独立安装包。
+
+## 右键菜单
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_worker test_real_model
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-context-menu.ps1
 ```
 
-运行 `install-context-menu.ps1` 注册当前用户的经典右键入口；Windows 11 通常在“显示更多选项”。运行 `uninstall-context-menu.ps1` 移除。
+右键文件选择“使用 FileLens 预览”；Windows 11 通常位于“显示更多选项”。菜单仅注册到当前用户，只支持选中一个文件；移动目录后需重新安装。卸载：
 
-Windows 11 第一层菜单使用原生 COM 和 MSIX，源码与构建说明见 [modern-menu](modern-menu/README.md)。已在原电脑验证第一层菜单的 PDF 识别、预览、翻页，及稀疏包和完整包间的升级与主动恢复。新电脑须重新构建、签名和验证；仓库不含可直接安装的已签名发行包。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
+```
 
-图片最大 50 MiB、4000 万像素，动画显示首帧；PDF 最大 100 MiB，不支持加密文件；文本最多 5 MiB，其他文件显示前 64 KiB。解析进程尚无 Windows 沙箱、网络隔离或内存配额，识别不代表文件安全。
+## 限制和验证
 
-完整 MSIX 构建原型见 [release](release/README.md)。正式分发仍需可信签名或 Store 身份、许可证审查及其他设备的安装测试。注册中途失败后的自动回滚尚未在修复后验证。
+图片最大 50 MiB、4,000 万像素，仅显示动画首帧；PDF 最大 100 MiB，分页渲染为图片，不执行脚本或打开外部链接，无法预览需要密码的文件。渲染最长 30 秒，失败回退十六进制。文本最多读取 5 MiB，超过上限时以十六进制显示。识别和预览使用独立进程，但目前没有 Windows 沙箱、网络隔离或内存配额，不能视为安全隔离。
 
-不上传虚拟环境、可执行文件、MSIX、证书和私钥、机器专用注册表备份或测试数据。历史诊断记录留在原电脑；不要在其他机器直接套用原电脑的注册表修复。设计文档是草案，当前行为以代码为准。
+运行测试：`.\.venv\Scripts\python.exe -m unittest -v test_worker test_real_model`。已在 Windows 11 的“显示更多选项”中验证图片和 PDF 的右键启动、Magika 识别和预览，PDF 翻页正常。Windows 11 第一层菜单的开发版已在本机安装，并确认通过该入口打开 PDF 时识别、预览和翻页正常，详情见 modern-menu。右键注册需要当前用户注册表写入权限。
+
+## 分发候选包
+
+完整 MSIX 的本地构建和验证状态见 [release 说明](release/README.md)。候选包尚未签名，也尚未完成安装及升级验证。
+
+## 笔记式阅读界面
+
+纯黑白笔记工作台，包含本次打开的最近 8 个文件、只读阅读区和文档信息栏。按 Ctrl+O 打开文件；窗口缩窄时自动隐藏右侧信息栏。内容分布图按字节值每 32 个一组统计采样占比，最多采样 5 MiB + 1 字节，不表示文件安全性。
+
+界面回归检查：编译 FileLens.cs 和 Tests.UI.cs，指定 `/main:UIReview` 后运行；检查图表分组、重置、文本加载和窄窗口布局，并输出 Assets/ui-notebook*.png。
+
+## 格式支持与本次校验
+
+详细矩阵见 [FORMAT-SUPPORT.md](FORMAT-SUPPORT.md)。Office 文件优先转换为本地临时 PDF，再分页预览，保留排版和图片；DOCX 在转换失败时回退文字预览。无须安装 Microsoft Office。测试：`.\.venv\Scripts\python.exe -m unittest -v test_worker test_real_model test_formats test_office test_ocr test_text_layer`。界面检查前运行 `.\.venv\Scripts\python.exe Assets\make_preview_fixtures.py` 生成样本，再编译运行 Tests.UI.cs。
+
+## Office 排版预览
+
+本项目已在 runtime/libreoffice 配置 LibreOffice 26.8.1。新环境先运行 `.\.venv\Scripts\python.exe tools\setup_office.py`，从官方列出的镜像下载、核对官方 SHA-256 后解压到项目目录，不修改系统文件关联。也可用 FILELENS_SOFFICE 指向已有的 soffice.com。
+
+支持 DOC、DOCX、XLS、XLSX、PPT、PPTX；原文件保持不变。Word 保留图片、表格、页眉和分页，Excel 按原打印设置分页，PPT 每张幻灯片作为一页。字体、复杂效果或缺失资源可能导致外观差异；PPT 动画和视频不播放。Office 文件最大 50 MiB，转换最多 60 秒；首次转换后复用本地 PDF 缓存，文件内容变化自动重新转换。缓存位于系统临时目录 FileLensOfficePreview，下次使用时清理超过 24 小时、16 份或 512 MiB 的旧缓存。
+
+Office 测试样本生成：使用内置文档 Python 运行 tools/make_office_fixtures.py（仅测试需要 python-docx、openpyxl 和 python-pptx）。这些库不是应用运行依赖。
+
+## 复制预览内容
+
+Office、PDF 和图片原页面可直接拖选文字后 Ctrl+C；默认内容预览自动换行并重新对齐，包含图片与表格，无需进入文字视图。点击“原始版式”可查看纸面位置。“复制本页”复制当前页全部提取文字，默认预览有选区时复制选区。图片和没有文字层的扫描页自动进行 OCR，识别后支持选择和复制文字，也可单独“复制图片”。原文文本继续支持选中复制。文字提取每页最多 500,000 字符；PDF 字体映射和复杂表格可能影响文字顺序，扫描图片会自动进行本地 OCR，识别结果可能有误，请核对。
+
+## 图片与扫描 PDF 的 OCR
+
+已配置 RapidOCR 1.4.4 及随包中文/英文模型。首次在新环境运行 setup.ps1 或安装 requirements.txt；模型随 Python 包一起安装，识别时不上传文件，也不需要联网下载模型。图片自动 OCR；PDF 当前页没有文字层时自动 OCR，不覆盖已有文字层。直接在图片或 PDF 原页拖选后按 Ctrl+C，也可点击“复制选中”；无选区时“复制文字”/“复制本页”复制全部提取文字。“复制图片”独立保留。
+
+透明图片先合成为白底，按 EXIF 方向校正，识别输入最长边 2400 像素。扫描 PDF 为 OCR 单独渲染到最长边 2400 像素。识别过程独立运行，25 秒超时后保留图片预览和图片复制；输出最多 500,000 字符。模糊、手写、复杂表格和特殊方向文字可能识别不准，需核对结果。混合页面若已有文字层，当前优先复制其文字层，不自动补识别其中的图片。
+
+OCR 结果缓存位于系统临时目录 FileLensOCRPreview，按图像内容复用。使用时清理超过 24 小时、64 项或 64 MiB 的旧缓存。原图和原 PDF 不变。测试样本可用 `.\.venv\Scripts\python.exe tools\make_ocr_fixtures.py` 生成。
+
+## 原页面直接拖选
+
+在图片、PDF（包括扫描页）及 Office 原排版预览上直接按住鼠标左键拖选，按 Ctrl+C 或点击“复制选中”；支持反向和跨行选择。Ctrl+A 选择本页文字层，Esc 清除选区。默认预览可直接复制，不必切换视图。选区采用黑白反色反馈，不修改原图。
+
+PDF 使用原生字符框，扫描页和图片使用 OCR 逐字框；相对坐标跟随图片居中缩放，翻页/换文件清空选区。已核对带 90/180/270 度旋转、裁剪的 PDF 与真实像素对齐。拖选层最多 20,000 个字符框，超密页面其余文字可通过默认内容预览或整页复制获取。OCR 定位、复杂分栏和竖排可能有误，复制后请核对。
+
+复验：Python 回归含 test_text_layer；C# 控件检查入口 /main:SelectionTests（FileLens.cs + Tests.Selection.cs），窗口检查入口 /main:UIReview。
+
+## 默认页面自动排版
+
+Office、PDF、图片及扫描页在打开后默认显示自适应内容预览。按当前页文字位置重建段落、标题、表格和插图；正文随窗口宽度自动换行、两端对齐，表格列宽和插图尺寸同步适配。文字可直接拖选后 Ctrl+C，不需要切换到文字视图。窗口缩窄不会给复制内容增加软换行。没有可提取文字或重建失败时保留原页面。
+
+“原始版式”用于按原来的纸面位置查看和拖选。自适应排版会改变纸面位置，复杂分栏、合并单元格、字体及 OCR 误差可能影响重建效果，原文件不变。纯文本使用中文阅读字体与软换行；十六进制保持等宽固定列。
+
+回归：Python 增加 test_reflow；将 FileLens.cs 和 Tests.Responsive.cs 编译为 /main:ResponsiveTests，覆盖默认页面打开、宽窄窗口换行、图片实际绘制、表格、选区复制及复制内容稳定性。Tests.TextLayout.cs 检查纯文本排版，Tests.UI.cs 检查六种 Office、PDF 翻页和原图拖选。

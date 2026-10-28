@@ -6,10 +6,228 @@ import math
 import os
 import sys
 import warnings
+import zipfile
+import xml.etree.ElementTree as ET
 
 MAX_IMAGE = 50 * 1024 * 1024
 MAX_PDF = 100 * 1024 * 1024
 MAX_PIXELS = 40_000_000
+MAX_DOCX = 50 * 1024 * 1024
+MAX_DOCX_XML = 8 * 1024 * 1024
+MAX_DOCX_TEXT = 500_000
+WORD_NAMESPACES = {
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "http://purl.oclc.org/ooxml/wordprocessingml/main",
+}
+
+def add_reflow(image, result, page=None, bitmap=None):
+    try:
+        from reflow_preview import build_blocks, pdf_figures
+        figures = pdf_figures(page, bitmap) if page is not None else None
+        result["reflow_blocks"] = build_blocks(image, result["text_spans"], figures, result.get("text_source") == "ocr")
+    except Exception:
+        # Preserve the original page and its selectable text if reconstruction fails.
+        result["reflow_message"] = "本页无法自动重排，已保留原始版式。"
+
+
+def read_docx(archive):
+    infos = archive.infolist()
+    names = [info.filename for info in infos]
+    if len(infos) > 4096 or sum(i.file_size for i in infos) > 100 * 1024 * 1024:
+        raise ValueError("DOCX 解压大小或条目数超过预览上限")
+    if len(names) != len(set(names)):
+        raise ValueError("DOCX 包含重复条目")
+    info = archive.getinfo("word/document.xml")
+    if info.file_size > MAX_DOCX_XML or info.flag_bits & 1:
+        raise ValueError("DOCX 正文过大或已加密")
+    with archive.open(info) as entry:
+        xml = entry.read(MAX_DOCX_XML + 1)
+    if len(xml) > MAX_DOCX_XML:
+        raise ValueError("DOCX 正文超过预览上限")
+    # Do not expand document-defined entities, or access relationships/remote resources.
+    declarations = xml.replace(b"\x00", b"").upper()
+    if b"<!DOCTYPE" in declarations or b"<!ENTITY" in declarations:
+        raise ValueError("DOCX 正文包含不支持的 XML 声明")
+    document = ET.fromstring(xml)
+    namespace = document.tag.split("}")[0].lstrip("{")
+    if namespace not in WORD_NAMESPACES or document.tag != "{" + namespace + "}document":
+        raise ValueError("不是有效的 Word 正文")
+    prefix = "{" + namespace + "}"
+    body = document.find(prefix + "body")
+    if body is None:
+        raise ValueError("DOCX 缺少正文")
+    parts, length = [], 0
+    truncated = False
+    cell_depth = 0
+    for event, element in ET.iterparse(io.BytesIO(xml), events=("start", "end")):
+        if not element.tag.startswith(prefix):
+            continue
+        tag = element.tag[len(prefix):]
+        if event == "start":
+            if tag == "tc": cell_depth += 1
+            continue
+        value = (element.text or "") if tag == "t" else {"tab": "\t", "br": "\n", "cr": "\n", "p": " " if cell_depth else "\n", "tc": "\t", "tr": "\n"}.get(tag, "")
+        if tag == "tc": cell_depth -= 1
+        if value:
+            remaining = MAX_DOCX_TEXT - length
+            parts.append(value[:remaining])
+            length += len(value[:remaining])
+            if len(value) > remaining:
+                truncated = True
+                break
+    text = "".join(parts).strip()
+    if truncated:
+        text += "\n[正文已截断：最多 500,000 字符]"
+    return text or "[文档没有可提取的正文文字，可能仅包含图片。]"
+
+
+def correct_cjk_order(textpage, text, limit):
+    """Repair horizontal CJK runs emitted out of visual order by some PDF exporters."""
+    if not any("\u3400" <= char <= "\u9fff" for char in text):
+        return text
+    from pypdfium2 import raw
+    lines, line = [], []
+    for index in range(min(textpage.count_chars(), limit)):
+        code = raw.FPDFText_GetUnicode(textpage, index)
+        if not code or code > 0x10ffff or 0xd800 <= code <= 0xdfff:
+            continue
+        char = chr(code)
+        if char in "\r\n":
+            if line: lines.append(line); line = []
+        else:
+            line.append((index, char))
+    if line: lines.append(line)
+    for line in lines:
+        if not any("\u3400" <= char <= "\u9fff" for _, char in line):
+            continue
+        original = "".join(char for _, char in line)
+        glyphs = [(textpage.get_charbox(index), char) for index, char in line if not char.isspace()]
+        if len(glyphs) < 2 or not any(b[0][0] < a[0][0] - 1 for a, b in zip(glyphs, glyphs[1:])):
+            continue
+        heights = [box[3]-box[1] for box, _ in glyphs]
+        height = max(1, sum(heights)/len(heights))
+        centers = [(box[1]+box[3])/2 for box, _ in glyphs]
+        # Leave rotated text, multiple lines and complex vertical layouts to PDFium.
+        if max(centers)-min(centers) > height * .6:
+            continue
+        glyphs.sort(key=lambda item: item[0][0])
+        parts = []
+        previous = None
+        for box, char in glyphs:
+            if previous is not None:
+                gap = box[0]-previous[2]
+                if gap > height * 2: parts.append("\t")
+                elif gap > height * .3: parts.append(" ")
+            parts.append(char)
+            previous = box
+        text = text.replace(original, "".join(parts), 1)
+    return text
+
+
+def apply_ocr(image, result):
+    try:
+        from ocr_preview import recognize
+        layout = recognize(image, with_layout=True)
+        text = layout["text"]
+        result["page_text"] = text[:MAX_DOCX_TEXT]
+        result["text_spans"] = layout["spans"]
+        result["text_source"] = "ocr"
+        result["text_message"] = "OCR 文字已就绪，可在原图拖选复制；识别结果可能有误，请核对。" if text.strip() else "OCR 未识别到文字，可复制图片。"
+    except Exception as exc:
+        result["page_text"] = ""
+        result["text_source"] = "ocr_failed"
+        result["text_message"] = str(exc) if isinstance(exc, RuntimeError) else "OCR 暂不可用，仍可查看和复制图片。"
+
+
+def pdf_text_spans(textpage, page, bitmap):
+    from pypdfium2 import raw
+    converter = bitmap.get_posconv(page)
+    glyphs = []
+    # shortcut: cap the original-page layer at 20,000 glyphs; the text view retains the larger text limit.
+    for index in range(min(textpage.count_chars(), 20000)):
+        code = raw.FPDFText_GetUnicode(textpage, index)
+        if not code or code > 0x10ffff or 0xd800 <= code <= 0xdfff: continue
+        char = chr(code)
+        if char.isspace(): continue
+        left, bottom, right, top = textpage.get_charbox(index)
+        points = [converter.to_bitmap(x,y) for x,y in ((left,bottom),(left,top),(right,bottom),(right,top))]
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        x0,y0,x1,y1 = max(0,min(xs)),max(0,min(ys)),min(bitmap.width,max(xs)),min(bitmap.height,max(ys))
+        if x1>x0 and y1>y0: glyphs.append((x0,y0,x1,y1,char))
+    glyphs.sort(key=lambda g: ((g[1]+g[3])/2,g[0]))
+    lines = []
+    for glyph in glyphs:
+        center, height = (glyph[1]+glyph[3])/2, glyph[3]-glyph[1]
+        if not lines or abs(center-lines[-1][0]) > min(height,lines[-1][1])*.5:
+            lines.append([center,height,[glyph]])
+        else:
+            lines[-1][2].append(glyph)
+    spans = []
+    for line, (_,height,items) in enumerate(lines):
+        items.sort(key=lambda g:g[0])
+        previous = None
+        for x0,y0,x1,y1,char in items:
+            gap = x0-previous if previous is not None else 0
+            before = "\t" if gap>height*2 else " " if gap>height*.3 else ""
+            spans.append({"text":char,"before":before,"line":line,
+                          "box":[round(x0/bitmap.width,7),round(y0/bitmap.height,7),round((x1-x0)/bitmap.width,7),round((y1-y0)/bitmap.height,7)]})
+            previous=x1
+    return spans
+
+
+def render_pdf(stream, page_number, result):
+    import pypdfium2 as pdfium
+    # Parsing/rendering only: no form environment, script, external links or attachments.
+    doc = pdfium.PdfDocument(stream)
+    try:
+        count = len(doc)
+        if count == 0 or page_number < 0 or page_number >= count:
+            raise ValueError("PDF 页码无效")
+        page = doc[page_number]
+        try:
+            width, height = page.get_size()
+            if not (math.isfinite(width) and math.isfinite(height) and width > 0 and height > 0):
+                raise ValueError("PDF 页面尺寸无效")
+            textpage = page.get_textpage()
+            try:
+                if textpage.count_chars() > MAX_DOCX_TEXT:
+                    text = textpage.get_text_range(0, MAX_DOCX_TEXT)
+                    result["text_message"] = "本页文字已截断：最多 500,000 字符。"
+                else:
+                    text = textpage.get_text_bounded()
+                result["page_text"] = correct_cjk_order(textpage, text, MAX_DOCX_TEXT).replace("\x00", "")[:MAX_DOCX_TEXT]
+            finally:
+                textpage.close()
+            scale = min(2.0, 1600.0 / max(width, height))
+            bitmap = page.render(scale=scale, draw_annots=False)
+            try:
+                if result.get("page_text", "").strip():
+                    textpage = page.get_textpage()
+                    try:
+                        result["text_spans"] = pdf_text_spans(textpage, page, bitmap)
+                    finally:
+                        textpage.close()
+                out = io.BytesIO()
+                with bitmap.to_pil() as image:
+                    image.save(out, format="PNG")
+                    result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
+                    if not result.get("page_text", "").strip():
+                        ocr_bitmap = page.render(scale=min(3.0, 2400.0/max(width, height)), draw_annots=False)
+                        try:
+                            with ocr_bitmap.to_pil() as ocr_image:
+                                apply_ocr(ocr_image, result)
+                        finally:
+                            ocr_bitmap.close()
+                    if result.get("text_spans"):
+                        add_reflow(image, result, page, bitmap)
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+        result["page"], result["pages"] = page_number, count
+    finally:
+        doc.close()
+
 
 def run(request):
     path = request["path"]
@@ -31,6 +249,23 @@ def run(request):
             kind = "webp"
         else:
             kind = ""
+        if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+            if size > MAX_DOCX:
+                result["message"] = "ZIP / Office 容器超过 50 MiB，保留十六进制预览。"
+                return result
+            with zipfile.ZipFile(stream) as archive:
+                if "word/document.xml" in archive.namelist() and "[Content_Types].xml" in archive.namelist():
+                    kind = "docx"
+                    result.update(engine="基础结构", label="docx", description="Word 文档", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", extensions=["docx"])
+                elif "xl/workbook.xml" in archive.namelist() and "[Content_Types].xml" in archive.namelist():
+                    kind = "xlsx"
+                    result.update(engine="基础结构", label=kind, description="Excel 工作簿", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", extensions=[kind])
+                elif "ppt/presentation.xml" in archive.namelist() and "[Content_Types].xml" in archive.namelist():
+                    kind = "pptx"
+                    result.update(engine="基础结构", label=kind, description="PowerPoint 演示文稿", mime="application/vnd.openxmlformats-officedocument.presentationml.presentation", extensions=[kind])
+                if len(archive.infolist()) > 4096 or sum(i.file_size for i in archive.infolist()) > 100 * 1024 * 1024:
+                    raise ValueError("Office / ZIP 解压大小或条目数超过预览上限")
+            stream.seek(0)
         try:
             from magika import Magika
             prediction = Magika().identify_stream(stream)
@@ -38,6 +273,8 @@ def run(request):
             result.update(engine="Magika", label=str(output.label),
                           description=str(output.description), mime=str(output.mime_type),
                           extensions=list(output.extensions or []))
+            if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") and str(output.label).lower() in ("doc", "xls", "ppt"):
+                kind = str(output.label).lower()
             # Use the engine's final label, not the raw prediction, for routing.
             if kind and str(output.label).lower() not in (kind, "jpg" if kind == "jpeg" else kind):
                 result["message"] = "识别结果与文件签名不一致，已停止可视化预览。"
@@ -49,7 +286,7 @@ def run(request):
             if size > MAX_IMAGE:
                 result["message"] = "图片超过 50 MiB，无法预览。"
                 return result
-            from PIL import Image
+            from PIL import Image, ImageOps
             Image.MAX_IMAGE_PIXELS = MAX_PIXELS
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -57,39 +294,38 @@ def run(request):
                     if image.format not in ("PNG", "JPEG", "GIF", "WEBP") or image.width * image.height > MAX_PIXELS:
                         raise ValueError("图片类型或尺寸不受支持")
                     image.seek(0)
-                    image.thumbnail((1600, 1600))
-                    out = io.BytesIO()
-                    image.save(out, format="PNG")
-                    result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
+                    apply_ocr(image, result)
+                    with ImageOps.exif_transpose(image) as displayed:
+                        displayed.thumbnail((1600, 1600))
+                        out = io.BytesIO()
+                        displayed.save(out, format="PNG")
+                        result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
+                        if result.get("text_spans"):
+                            add_reflow(displayed, result)
+        elif kind in ("doc", "docx", "xls", "xlsx", "ppt", "pptx"):
+            from office_preview import convert_office
+            if kind == "docx":
+                with zipfile.ZipFile(stream) as archive:
+                    fallback_text = read_docx(archive)
+                stream.seek(0)
+            try:
+                pdf = convert_office(stream, kind)
+                with pdf.open("rb") as rendered:
+                    render_pdf(rendered, page_number, result)
+                result["message"] = "Office 内容预览 · 自动换行、对齐，图片与表格随页面排版。"
+            except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
+                if kind == "docx":
+                    result["text_preview"] = fallback_text
+                    result["message"] = str(exc) + " 已回退 DOCX 文字预览。"
+                else:
+                    result["message"] = str(exc) + " 保留十六进制预览。"
         elif kind == "pdf":
             if size > MAX_PDF:
                 result["message"] = "PDF 超过 100 MiB，无法预览。"
                 return result
-            import pypdfium2 as pdfium
-            # Parsing/rendering only: no form environment, script, external links or attachments.
-            doc = pdfium.PdfDocument(stream)
-            try:
-                count = len(doc)
-                if count == 0 or page_number < 0 or page_number >= count:
-                    raise ValueError("PDF 页码无效")
-                page = doc[page_number]
-                try:
-                    width, height = page.get_size()
-                    if not (math.isfinite(width) and math.isfinite(height) and width > 0 and height > 0):
-                        raise ValueError("PDF 页面尺寸无效")
-                    scale = min(2.0, 1600.0 / max(width, height))
-                    bitmap = page.render(scale=scale, draw_annots=False)
-                    try:
-                        out = io.BytesIO()
-                        bitmap.to_pil().save(out, format="PNG")
-                        result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
-                    finally:
-                        bitmap.close()
-                finally:
-                    page.close()
-                result["page"], result["pages"] = page_number, count
-            finally:
-                doc.close()
+            render_pdf(stream, page_number, result)
+        elif not kind:
+            result["message"] = "此格式未提供图像预览：文本显示原文，其他格式显示十六进制。"
         if os.fstat(stream.fileno()).st_size != size:
             raise ValueError("文件读取期间发生变化")
     return result

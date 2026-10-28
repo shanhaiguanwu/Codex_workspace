@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED = {'magika': '0.6.3', 'pypdfium2': '5.14.0', 'pillow': '12.3.0'}
+EXPECTED = {'magika': '0.6.3', 'pypdfium2': '5.14.0', 'pillow': '12.3.0', 'rapidocr-onnxruntime': '1.4.4'}
 
 def run(args, env=None):
     subprocess.run([str(x) for x in args], check=True, env=env)
@@ -20,7 +20,7 @@ def dependencies():
     found = {}
     while pending:
         dist = metadata.distribution(pending.pop())
-        name = dist.metadata['Name'].lower()
+        name = dist.metadata['Name'].lower().replace('_', '-')
         if name in found:
             continue
         if name in EXPECTED and dist.version != EXPECTED[name]:
@@ -74,6 +74,13 @@ def main():
             shutil.copy2(src, dest)
     (out / 'dependencies.txt').write_text('\n'.join(f'{n}=={d.version}' for n, d in sorted(distros.items())) + '\n', encoding='utf-8')
     shutil.copy2(ROOT / 'worker.py', stage / 'worker.py')
+    shutil.copy2(ROOT / 'office_preview.py', stage / 'office_preview.py')
+    shutil.copy2(ROOT / 'ocr_preview.py', stage / 'ocr_preview.py')
+    shutil.copy2(ROOT / 'reflow_preview.py', stage / 'reflow_preview.py')
+    office = ROOT / 'runtime' / 'libreoffice'
+    if not (office / 'program' / 'soffice.com').is_file():
+        raise RuntimeError('Office runtime missing; run tools/setup_office.py first')
+    shutil.copytree(office, runtime / 'libreoffice', ignore=shutil.ignore_patterns('*.msi', '__pycache__'))
     shutil.copytree(ROOT / 'modern-menu' / 'Assets', stage / 'Assets')
     text = (ROOT / 'modern-menu' / 'AppxManifest.xml').read_text(encoding='utf-8')
     ns = {'f': 'http://schemas.microsoft.com/appx/manifest/foundation/windows10'}
@@ -92,8 +99,11 @@ def main():
     env['PATH'] = str(args.vc/'bin'/'Hostx64'/'x64') + os.pathsep + env.get('PATH', '')
     compiler = args.vc/'bin'/'Hostx64'/'x64'/'cl.exe'
     csc = Path(os.environ['WINDIR'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
-    run([compiler, '/nologo', '/utf-8', '/std:c++17', '/EHsc', '/MT', '/LD', '/DFILELENS_PACKAGED', str(ROOT/'modern-menu'/'FileLensShell.cpp'), '/Fo'+str(out/'FileLensShell.obj'), '/Fe'+str(stage/'FileLensShell.dll'), '/link', '/IMPLIB:'+str(out/'FileLensShell.lib'), '/DEF:'+str(ROOT/'modern-menu'/'FileLensShell.def'), 'ole32.lib', 'shell32.lib', 'shlwapi.lib', 'advapi32.lib', 'uuid.lib'], env)
-    run([csc, '/nologo', '/target:winexe', '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/out:'+str(stage/'FileLens.exe'), ROOT/'FileLens.cs'])
+    resource = out / 'FileLensShell.rc'
+    resource.write_text('101 ICON \"' + str(ROOT / 'Assets' / 'FileLens.ico').replace('\\', '\\\\') + '\"\n', encoding='utf-8')
+    run([args.sdk/'bin'/sdkver/'x64'/'rc.exe', '/nologo', '/fo'+str(out/'FileLensShell.res'), resource], env)
+    run([compiler, '/nologo', '/utf-8', '/std:c++17', '/EHsc', '/MT', '/LD', '/DFILELENS_PACKAGED', str(ROOT/'modern-menu'/'FileLensShell.cpp'), '/Fo'+str(out/'FileLensShell.obj'), '/Fe'+str(stage/'FileLensShell.dll'), '/link', str(out/'FileLensShell.res'), '/IMPLIB:'+str(out/'FileLensShell.lib'), '/DEF:'+str(ROOT/'modern-menu'/'FileLensShell.def'), 'ole32.lib', 'shell32.lib', 'shlwapi.lib', 'advapi32.lib', 'uuid.lib'], env)
+    run([csc, '/nologo', '/target:winexe', '/win32icon:'+str(ROOT/'Assets'/'FileLens.ico'), '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/out:'+str(stage/'FileLens.exe'), ROOT/'FileLens.cs'])
     run([args.sdk/'bin'/sdkver/'x64'/'makeappx.exe', 'pack', '/o', '/d', stage, '/p', out/'FileLens.unsigned.msix'])
     print('Unsigned candidate:', out/'FileLens.unsigned.msix')
     print('Sign with a trusted code-signing certificate matching the manifest publisher before distribution.')

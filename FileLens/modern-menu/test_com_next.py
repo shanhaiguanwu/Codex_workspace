@@ -13,7 +13,7 @@ def method(obj, index, restype, *args):
     table = c.cast(obj, c.POINTER(c.POINTER(c.c_void_p))).contents
     return c.WINFUNCTYPE(restype, c.c_void_p, *args)(table[index])
 
-dll_path = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else pathlib.Path(__file__).parent / "build/package/FileLensShell.dll"
+dll_path = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else pathlib.Path(__file__).parent / "build-next/FileLensShell.dll"
 dll = c.WinDLL(str(dll_path))
 get_factory = dll.DllGetClassObject
 get_factory.argtypes = [c.POINTER(GUID), c.POINTER(GUID), c.POINTER(c.c_void_p)]

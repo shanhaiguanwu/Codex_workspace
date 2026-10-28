@@ -31,6 +31,7 @@ class WorkerTests(unittest.TestCase):
         r = worker.run({"path": self.pdf, "page": 1})
         self.assertEqual((r["page"], r["pages"]), (1, 2))
         self.assertTrue(base64.b64decode(r["preview"]).startswith(b"\x89PNG"))
+        self.assertEqual(r["page_text"], "")
         with self.assertRaises(ValueError):
             worker.run({"path": self.pdf, "page": 2})
     def test_magika_and_mismatch(self):

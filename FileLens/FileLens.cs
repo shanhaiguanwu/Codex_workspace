@@ -63,40 +63,465 @@ namespace FileLens {
             Application.Run(new MainWindow(args.Length == 1 ? args[0] : null));
         }
     }
+    public class ByteChart : Control {
+        readonly int[] bins = new int[8];
+        int sampleSize;
+        public ByteChart() { DoubleBuffered = true; BackColor = Color.White; AccessibleName = "文件字节分布图"; }
+        public void SetData(byte[] data) {
+            Array.Clear(bins, 0, bins.Length); sampleSize = data.Length;
+            foreach (byte b in data) bins[b / 32]++;
+            AccessibleDescription = sampleSize == 0 ? "无采样数据" : "采样 " + sampleSize + " 字节，按字节值分为八组";
+            Invalidate();
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var font = new Font("Microsoft YaHei UI", 9))
+            using (var small = new Font("Microsoft YaHei UI", 7))
+            using (var ink = new SolidBrush(Color.Black))
+            using (var muted = new SolidBrush(Color.Black))
+            using (var bar = new SolidBrush(Color.Black))
+            using (var line = new Pen(Color.Black)) {
+                g.DrawString("内容分布", font, ink, 0, 4);
+                g.DrawString("按字节值分组 · 占采样比例", small, muted, 0, 30);
+                float left = 30, top = 65, bottom = 153, step = Math.Max(10, (Width - 40) / 8f);
+                for (int tick = 0; tick <= 2; tick++) {
+                    float y = bottom - tick * (bottom - top) / 2;
+                    g.DrawLine(line, left, y, Width - 5, y);
+                    g.DrawString((tick * 50) + "%", small, muted, 0, y - 7);
+                }
+                for (int i = 0; i < bins.Length; i++) {
+                    float h = sampleSize == 0 ? 0 : (bottom - top) * bins[i] / sampleSize;
+                    g.FillRectangle(bar, left + i * step + 3, bottom - h, Math.Max(2, step - 7), h);
+                }
+                g.DrawString("00", small, muted, left, 161);
+                g.DrawString("字节值", small, muted, Width / 2 - 15, 161);
+                g.DrawString("FF", small, muted, Width - 22, 161);
+                if (sampleSize == 0) g.DrawString("打开文件后生成", small, muted, left + 18, 104);
+                g.DrawString("采样上限 5 MiB + 1 字节", small, muted, 0, 187);
+            }
+        }
+    }
+    public class ReadingSheet : Panel {
+        public ReadingSheet() {
+            // Repaint the old border area as well as newly exposed pixels on resize.
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            if (ClientSize.Width > 0 && ClientSize.Height > 0)
+                e.Graphics.DrawRectangle(Pens.Black, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        }
+    }
+    public class PageTextSpan {
+        public string Text, Before;
+        public int Line;
+        public RectangleF Box;
+    }
+    public class SelectablePictureBox : PictureBox {
+        readonly List<PageTextSpan> spans = new List<PageTextSpan>();
+        int anchor = -1, head = -1;
+        bool dragging;
+        Point dragStart;
+        public event EventHandler SelectionChanged;
+        public IList<PageTextSpan> TextLayer { get { return spans.AsReadOnly(); } }
+        public bool HasSelection { get { return anchor >= 0 && head >= 0; } }
+        public SelectablePictureBox() {
+            SetStyle(ControlStyles.Selectable | ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
+            TabStop = true;
+            AccessibleName = "原页面，可拖选文字后复制";
+        }
+        public RectangleF ImageBounds {
+            get {
+                if (Image == null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return RectangleF.Empty;
+                float ratio = Math.Min((float)ClientSize.Width / Image.Width, (float)ClientSize.Height / Image.Height);
+                int width = (int)(Image.Width * ratio), height = (int)(Image.Height * ratio);
+                return new RectangleF((ClientSize.Width-width)/2, (ClientSize.Height-height)/2, width, height);
+            }
+        }
+        public RectangleF ScreenBox(PageTextSpan span) {
+            RectangleF image = ImageBounds;
+            return new RectangleF(image.Left+span.Box.X*image.Width, image.Top+span.Box.Y*image.Height,
+                                  span.Box.Width*image.Width, span.Box.Height*image.Height);
+        }
+        public string SelectedText {
+            get {
+                if (!HasSelection) return "";
+                var text = new StringBuilder();
+                int first = Math.Min(anchor,head), last = Math.Max(anchor,head);
+                for (int i=first; i<=last; i++) {
+                    if (i>first) text.Append(spans[i].Line != spans[i-1].Line ? "\r\n" : spans[i].Before);
+                    text.Append(spans[i].Text);
+                }
+                return text.ToString();
+            }
+        }
+        void Changed() { Invalidate(); if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty); }
+        public void ClearSelection() { anchor = head = -1; dragging = false; Capture = false; Changed(); }
+        public void SelectAllText() { if (spans.Count > 0) { anchor=0; head=spans.Count-1; Changed(); } }
+        public void SetTextLayer(object data) {
+            ClearSelection(); spans.Clear();
+            var rows = data as System.Collections.IEnumerable;
+            if (rows != null) foreach (object row in rows) {
+                if (spans.Count >= 20000) break;
+                var item = row as Dictionary<string,object>;
+                if (item == null || !item.ContainsKey("box") || !item.ContainsKey("text") || !item.ContainsKey("line")) continue;
+                var box = item["box"] as System.Collections.IList;
+                if (box == null || box.Count != 4) continue;
+                try {
+                    float x=Convert.ToSingle(box[0]), y=Convert.ToSingle(box[1]), w=Convert.ToSingle(box[2]), h=Convert.ToSingle(box[3]);
+                    if (Single.IsNaN(x+y+w+h) || Single.IsInfinity(x+y+w+h) || w<=0 || h<=0) continue;
+                    RectangleF bounds=RectangleF.Intersect(new RectangleF(0,0,1,1),new RectangleF(x,y,w,h));
+                    string text=Convert.ToString(item["text"]);
+                    if (bounds.Width<=0 || bounds.Height<=0 || String.IsNullOrEmpty(text)) continue;
+                    int line=Convert.ToInt32(item["line"]);
+                    if (line<0) continue;
+                    spans.Add(new PageTextSpan { Text=text, Before=item.ContainsKey("before") ? Convert.ToString(item["before"]) : "",
+                                                Line=line, Box=bounds });
+                } catch (FormatException) {} catch (InvalidCastException) {} catch (OverflowException) {}
+            }
+            Invalidate();
+        }
+        int Nearest(Point point) {
+            RectangleF image=ImageBounds;
+            if (image.IsEmpty || spans.Count==0) return -1;
+            double best=Double.MaxValue; int found=-1;
+            for (int i=0; i<spans.Count; i++) {
+                RectangleF normalized=spans[i].Box;
+                RectangleF box=new RectangleF(image.Left+normalized.X*image.Width,image.Top+normalized.Y*image.Height,normalized.Width*image.Width,normalized.Height*image.Height);
+                double dx=Math.Max(Math.Max(box.Left-point.X,0),point.X-box.Right);
+                double dy=Math.Max(Math.Max(box.Top-point.Y,0),point.Y-box.Bottom);
+                double distance=dx*dx+dy*dy;
+                if (distance<best) { best=distance; found=i; }
+            }
+            return found;
+        }
+        protected override void OnMouseDown(MouseEventArgs e) {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus(); ClearSelection();
+            if (!ImageBounds.Contains(e.Location)) return;
+            anchor=head=Nearest(e.Location);
+            if (anchor<0) return;
+            dragStart=e.Location; dragging=true; Capture=true; Changed();
+        }
+        protected override void OnMouseMove(MouseEventArgs e) {
+            base.OnMouseMove(e);
+            if (dragging) {
+                int next=Nearest(e.Location);
+                if (next>=0 && next!=head) { head=next; Changed(); }
+            } else {
+                int nearest=Nearest(e.Location);
+                Cursor=nearest>=0 && ScreenBox(spans[nearest]).Contains(e.Location) ? Cursors.IBeam : Cursors.Default;
+            }
+        }
+        protected override void OnMouseUp(MouseEventArgs e) {
+            base.OnMouseUp(e);
+            if (e.Button!=MouseButtons.Left || !dragging) return;
+            head=Nearest(e.Location); dragging=false; Capture=false;
+            if (Math.Abs(e.X-dragStart.X)+Math.Abs(e.Y-dragStart.Y)<3) anchor=head=-1;
+            Changed();
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) dragging=false; }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            if (!HasSelection || Image==null) return;
+            var rectangles=new List<RectangleF>();
+            int first=Math.Min(anchor,head), last=Math.Max(anchor,head), line=-1;
+            for (int i=first; i<=last; i++) {
+                if (spans[i].Line!=line) { rectangles.Add(spans[i].Box); line=spans[i].Line; }
+                else rectangles[rectangles.Count-1]=RectangleF.Union(rectangles[rectangles.Count-1],spans[i].Box);
+            }
+            using (var attributes=new System.Drawing.Imaging.ImageAttributes()) {
+                // Invert the selected image area to keep the black/white selection legible.
+                attributes.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix(new float[][] {
+                    new float[]{-1,0,0,0,0}, new float[]{0,-1,0,0,0}, new float[]{0,0,-1,0,0},
+                    new float[]{0,0,0,1,0}, new float[]{1,1,1,0,1} }));
+                RectangleF image=ImageBounds;
+                foreach (RectangleF box in rectangles) {
+                    var target=Rectangle.Round(new RectangleF(image.X+box.X*image.Width,image.Y+box.Y*image.Height,box.Width*image.Width,box.Height*image.Height));
+                    if (target.Width<=0 || target.Height<=0) continue;
+                    e.Graphics.DrawImage(Image,target,box.X*Image.Width,box.Y*Image.Height,box.Width*Image.Width,box.Height*Image.Height,GraphicsUnit.Pixel,attributes);
+                    e.Graphics.DrawRectangle(Pens.Black,target.X,target.Y,Math.Max(0,target.Width-1),Math.Max(0,target.Height-1));
+                }
+            }
+        }
+    }
+    public class ReflowDocument {
+        class Block {
+            public string Kind, Text, PictureHex;
+            public int Size, Width, Height;
+            public List<List<string>> Rows = new List<List<string>>();
+        }
+        readonly List<Block> blocks = new List<Block>();
+        static string Escape(string text) {
+            var escaped = new StringBuilder();
+            foreach(char c in text ?? "") {
+                if(c=='\\' || c=='{' || c=='}') escaped.Append('\\').Append(c);
+                else if(c=='\n') escaped.Append(@"\line ");
+                else if(c=='\r') {}
+                else if(c=='\t') escaped.Append(@"\tab ");
+                else if(c>127) escaped.Append(@"\u").Append((int)(short)c).Append('?');
+                else escaped.Append(c);
+            }
+            return escaped.ToString();
+        }
+        public ReflowDocument(object data, Image page) {
+            var rows=data as System.Collections.IEnumerable;
+            if(rows==null)return;
+            foreach(object row in rows) {
+                var item=row as Dictionary<string,object>;
+                if(item==null || !item.ContainsKey("kind"))continue;
+                var block=new Block {Kind=Convert.ToString(item["kind"]),Text=item.ContainsKey("text")?Convert.ToString(item["text"]):"",Size=item.ContainsKey("size")?Math.Max(10,Math.Min(34,Convert.ToInt32(item["size"]))):11};
+                if(block.Kind=="image" && page!=null && item.ContainsKey("box")) {
+                    var box=item["box"] as System.Collections.IList;
+                    if(box==null || box.Count!=4)continue;
+                    float x=Convert.ToSingle(box[0]),y=Convert.ToSingle(box[1]),w=Convert.ToSingle(box[2]),h=Convert.ToSingle(box[3]);
+                    if(Single.IsNaN(x+y+w+h) || Single.IsInfinity(x+y+w+h))continue;
+                    Rectangle crop=Rectangle.Intersect(new Rectangle(Point.Empty,page.Size),Rectangle.Round(new RectangleF(x*page.Width,y*page.Height,w*page.Width,h*page.Height)));
+                    if(crop.Width<=0 || crop.Height<=0)continue;
+                    double ratio=Math.Min(1,1000.0/Math.Max(crop.Width,crop.Height));
+                    block.Width=Math.Max(1,(int)(crop.Width*ratio));block.Height=Math.Max(1,(int)(crop.Height*ratio));
+                    using(var image=new Bitmap(block.Width,block.Height,System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+                        using(var graphics=Graphics.FromImage(image)) {graphics.Clear(Color.White);graphics.DrawImage(page,new Rectangle(0,0,image.Width,image.Height),crop,GraphicsUnit.Pixel);}
+                        using(var stream=new MemoryStream()){image.Save(stream,System.Drawing.Imaging.ImageFormat.Bmp);var bytes=stream.ToArray();block.PictureHex=BitConverter.ToString(bytes,14).Replace("-","");}
+                    }
+                }
+                if(block.Kind=="table" && item.ContainsKey("rows")) {
+                    var table=item["rows"] as System.Collections.IEnumerable;
+                    if(table!=null)foreach(object record in table){
+                        var cells=record as System.Collections.IEnumerable;var values=new List<string>();
+                        if(cells!=null)foreach(object cell in cells)values.Add(Convert.ToString(cell));
+                        if(values.Count>0)block.Rows.Add(values);
+                    }
+                }
+                blocks.Add(block);
+            }
+        }
+        public bool HasContent { get { return blocks.Count>0; } }
+        public string Build(int widthTwips) {
+            widthTwips=Math.Max(1800,widthTwips);
+            var rtf=new StringBuilder(@"{\rtf1\ansi\deff0{\fonttbl{\f0 Microsoft YaHei UI;}}\viewkind4\uc1\f0\fs22 ");
+            foreach(var block in blocks) {
+                if(block.Kind=="image" && !String.IsNullOrEmpty(block.PictureHex)) {
+                    int width=Math.Min(widthTwips,block.Width*15),height=Math.Max(1,(int)((double)width*block.Height/block.Width));
+                    rtf.Append(@"\pard\qc\sa160 {\pict\dibitmap0\wbmbitspixel24\wbmplanes1\wbmwidthbytes"+(((block.Width*3+3)/4)*4)+@"\picw").Append(block.Width).Append(@"\pich").Append(block.Height).Append(@"\picwgoal").Append(width).Append(@"\pichgoal").Append(height).Append(' ').Append(block.PictureHex).Append(@"}\par ");
+                } else if(block.Kind=="table") {
+                    int columns=0;foreach(var row in block.Rows)columns=Math.Max(columns,row.Count);
+                    columns=Math.Min(12,columns);if(columns==0)continue;
+                    for(int row=0;row<block.Rows.Count;row++) {
+                        rtf.Append(@"\trowd\trgaph90\trleft0 ");
+                        for(int col=1;col<=columns;col++)rtf.Append(@"\clbrdrt\brdrs\brdrw10\clbrdrl\brdrs\brdrw10\clbrdrb\brdrs\brdrw10\clbrdrr\brdrs\brdrw10\cellx").Append(widthTwips*col/columns);
+                        for(int col=0;col<columns;col++)rtf.Append(@"\pard\intbl\ql\fs20 ").Append(row==0?@"\b ":@"\b0 ").Append(Escape(col<block.Rows[row].Count?block.Rows[row][col]:"")).Append(@"\cell ");
+                        rtf.Append(@"\row ");
+                    }
+                    rtf.Append(@"\pard\b0\fs22\sa120\par ");
+                } else if(!String.IsNullOrWhiteSpace(block.Text)) {
+                    rtf.Append(block.Kind=="heading"?@"\pard\ql\sb160\sa120\b ":@"\pard\qj\sa140\b0 ");
+                    rtf.Append(@"\fs").Append(block.Size*2).Append(' ').Append(Escape(block.Text)).Append(@"\par ");
+                }
+            }
+            return rtf.Append('}').ToString();
+        }
+    }
     public class MainWindow : Form {
         const int Limit = 5 * 1024 * 1024;
         Label details = new Label();
-        TextBox preview = new TextBox();
-        PictureBox picture = new PictureBox();
+        RichTextBox preview = new RichTextBox();
+        readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
+        SelectablePictureBox picture = new SelectablePictureBox();
         Panel navigation = new Panel();
         Button previous = new Button(), next = new Button();
         Label pageLabel = new Label();
         string currentPath;
+        string pageText = "";
+        bool showOriginalLayout;
+        ReflowDocument currentFlow;
+        int flowWidth = -1;
+        Timer flowResize = new Timer { Interval = 150 };
+        Button copyContent, selectText, copyImage;
         int currentPage, pageCount, generation;
+        readonly Color ink = Color.Black, muted = Color.Black, paper = Color.White, accent = Color.Black;
+        Label documentTitle = new Label(), documentMeta = new Label(), fileStats = new Label();
+        FlowLayoutPanel recentFiles = new FlowLayoutPanel();
+        ByteChart chart = new ByteChart();
+        Panel inspector = new Panel();
+        readonly List<string> recentPaths = new List<string>();
+        Label Caption(string text, int size, Color color) {
+            return new Label { Text = text, AutoSize = false, ForeColor = color, Font = new Font("Microsoft YaHei UI", size), BackColor = Color.Transparent };
+        }
+        Button ActionButton(string text) {
+            var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, Height = 36, BackColor = paper, ForeColor = ink, Cursor = Cursors.Hand };
+            b.FlatAppearance.BorderSize = 1; b.FlatAppearance.BorderColor = Color.Black;
+            b.FlatAppearance.MouseOverBackColor = Color.White;
+            b.FlatAppearance.MouseDownBackColor = Color.White;
+            return b;
+        }
         public MainWindow(string file) {
-            Text = "FileLens — 文件预览"; Width = 900; Height = 650; MinimumSize = new Size(480, 360);
-            Button open = new Button { Text = "选择文件", Dock = DockStyle.Top, Height = 38 };
-            details.Dock = DockStyle.Top; details.Height = 105; details.Padding = new Padding(8);
-            preview.Dock = DockStyle.Fill; preview.Multiline = true; preview.ReadOnly = true;
-            preview.ScrollBars = ScrollBars.Both; preview.WordWrap = false; preview.Font = new Font("Consolas", 10);
-            picture.Dock = DockStyle.Fill; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.Visible = false;
-            navigation.Dock = DockStyle.Bottom; navigation.Height = 36; navigation.Visible = false;
-            previous.Text = "上一页"; previous.SetBounds(5, 3, 80, 28);
-            next.Text = "下一页"; next.SetBounds(90, 3, 80, 28);
-            pageLabel.SetBounds(180, 8, 180, 22);
+            Text = "FileLens · 文件笔记"; Size = new Size(1180, 800); MinimumSize = new Size(760, 560);
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            StartPosition = FormStartPosition.CenterScreen; BackColor = paper;
+            Font = new Font("Microsoft YaHei UI", 9); ForeColor = ink; AutoScaleMode = AutoScaleMode.Dpi;
+            var sidebar = new Panel { Dock = DockStyle.Left, Width = 222, BackColor = Color.White, Padding = new Padding(20) };
+            var brand = Caption("▣  FileLens", 19, accent); brand.SetBounds(22, 28, 180, 38); sidebar.Controls.Add(brand);
+            var subtitle = Caption("你的文件，安静有序", 9, muted); subtitle.SetBounds(25, 73, 176, 24); sidebar.Controls.Add(subtitle);
+            var open = ActionButton("＋   打开文件     Ctrl+O"); open.SetBounds(20, 120, 182, 42); open.BackColor = Color.Black; open.ForeColor = Color.White; open.FlatAppearance.MouseOverBackColor = Color.Black; open.FlatAppearance.MouseDownBackColor = Color.Black; sidebar.Controls.Add(open);
+            var section = Caption("工 作 台", 8, muted); section.SetBounds(25, 193, 172, 22); sidebar.Controls.Add(section);
+            var reading = Caption("▤   文件阅读", 10, accent); reading.SetBounds(25, 228, 170, 30); sidebar.Controls.Add(reading);
+            var recent = Caption("本 次 打 开", 8, muted); recent.SetBounds(25, 293, 170, 24); sidebar.Controls.Add(recent);
+            recentFiles.SetBounds(14, 328, 200, 300); recentFiles.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom;
+            recentFiles.FlowDirection = FlowDirection.TopDown; recentFiles.WrapContents = false; recentFiles.AutoScroll = true; sidebar.Controls.Add(recentFiles);
+            var local = Caption("●  本地阅读 · 只读预览", 8, muted); local.SetBounds(25, 680, 180, 26); local.Anchor = AnchorStyles.Left | AnchorStyles.Bottom; sidebar.Controls.Add(local);
+            var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(30, 0, 30, 20) };
+            var top = new Panel { Dock = DockStyle.Top, Height = 62 };
+            var breadcrumb = Caption("工作台    /    文件阅读", 9, muted); breadcrumb.SetBounds(0, 22, 320, 25); top.Controls.Add(breadcrumb);
+            var badge = Caption("READ ONLY", 8, accent); badge.Dock = DockStyle.Right; badge.Width = 95; badge.TextAlign = ContentAlignment.MiddleRight; top.Controls.Add(badge);
+            var heading = new Panel { Dock = DockStyle.Top, Height = 114 };
+            documentTitle = Caption("每个文件，都有一页自己的空间", 21, ink); documentTitle.Dock = DockStyle.Top; documentTitle.Height = 56; documentTitle.AutoEllipsis = true;
+            documentMeta = Caption("打开一份文档，开始专注阅读。", 9, muted); documentMeta.Dock = DockStyle.Bottom; documentMeta.Height = 46;
+            heading.Controls.Add(documentTitle); heading.Controls.Add(documentMeta);
+            inspector.Dock = DockStyle.Right; inspector.Width = 236; inspector.Padding = new Padding(20, 0, 0, 0);
+            var infoTitle = Caption("文档信息", 11, ink); infoTitle.Dock = DockStyle.Top; infoTitle.Height = 39;
+            details.Dock = DockStyle.Top; details.Height = 170; details.ForeColor = muted; details.Font = new Font("Microsoft YaHei UI", 9); details.Padding = new Padding(0, 6, 0, 4);
+            fileStats = Caption("尚未选择文件", 9, accent); fileStats.Dock = DockStyle.Top; fileStats.Height = 42;
+            chart.Dock = DockStyle.Top; chart.Height = 210;
+            var hint = Caption("阅读提示\r\n\r\n默认页面自动换行、对齐并保留图片，直接拖选后 Ctrl+C；「原始版式」可查看纸面排版。图片可直接复制；图片与扫描 PDF 自动识别文字，识别结果请核对。\r\n\r\n文件识别仅供参考，不代表文件安全。", 9, muted); hint.Dock = DockStyle.Fill;
+            inspector.Controls.Add(hint); inspector.Controls.Add(chart); inspector.Controls.Add(fileStats); inspector.Controls.Add(details); inspector.Controls.Add(infoTitle);
+            var sheet = new ReadingSheet { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(22), BorderStyle = BorderStyle.None };
+            preview.Dock = DockStyle.Fill; preview.Multiline = true; preview.ReadOnly = true; preview.BorderStyle = BorderStyle.None;
+            preview.BackColor = Color.White; preview.ForeColor = ink; preview.DetectUrls = false;
+            preview.ScrollBars = RichTextBoxScrollBars.Vertical; preview.WordWrap = true; preview.Font = readingFont;
+            preview.RightMargin = 0;
+            SetPreviewText("欢迎来到 FileLens\r\n\r\n把文件放进阅读的空间。\r\n\r\n点击左侧「打开文件」，或按 Ctrl+O。\r\n\r\n支持文本、图片、PDF 和 Office 文件预览。", false);
+            picture.Dock = DockStyle.Fill; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.BackColor = Color.White; picture.Visible = false;
+            navigation.Dock = DockStyle.Bottom; navigation.Height = 47; navigation.Visible = false;
+            previous.Text = "← 上一页"; next.Text = "下一页 →";
+            foreach (Button b in new Button[] { previous, next }) { b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.ForeColor = accent; b.Cursor = Cursors.Hand; }
+            previous.SetBounds(0, 10, 88, 30); next.SetBounds(93, 10, 88, 30); pageLabel.SetBounds(193, 16, 180, 25); pageLabel.ForeColor = muted;
             navigation.Controls.Add(previous); navigation.Controls.Add(next); navigation.Controls.Add(pageLabel);
             previous.Click += delegate { if (currentPage > 0) StartWorker(currentPage - 1); };
             next.Click += delegate { if (currentPage + 1 < pageCount) StartWorker(currentPage + 1); };
-            Controls.Add(picture); Controls.Add(preview); Controls.Add(navigation); Controls.Add(details); Controls.Add(open);
-            FormClosed += delegate { generation++; if (picture.Image != null) picture.Image.Dispose(); };
-            open.Click += delegate { using (OpenFileDialog dialog = new OpenFileDialog()) if (dialog.ShowDialog(this) == DialogResult.OK) LoadFile(dialog.FileName); };
-            details.Text = "请选择文件。识别结果仅供参考，不代表文件安全。";
+            var readingTools = new Panel { Dock = DockStyle.Top, Height = 44 };
+            selectText = ActionButton("原始版式"); selectText.SetBounds(0, 0, 100, 32); selectText.Enabled = false;
+            copyContent = ActionButton("复制内容"); copyContent.SetBounds(112, 0, 100, 32); copyContent.Enabled = false;
+            selectText.Click += delegate { showOriginalLayout = !showOriginalLayout; ApplyPageView(); if (!showOriginalLayout) preview.Focus(); };
+            copyContent.Click += delegate { CopyContent(); };
+            preview.SelectionChanged += delegate { UpdateCopyTools(); };
+            preview.Resize += delegate { if(currentFlow!=null && !showOriginalLayout) {flowResize.Stop();flowResize.Start();} };
+            flowResize.Tick += delegate {flowResize.Stop();if(currentFlow!=null && !showOriginalLayout) RenderFlow(false);};
+            picture.SelectionChanged += delegate { UpdateCopyTools(); };
+            copyImage = ActionButton("复制图片"); copyImage.SetBounds(224, 0, 100, 32); copyImage.Enabled = false;
+            copyImage.Click += delegate { CopyImage(); };
+            readingTools.Controls.Add(selectText); readingTools.Controls.Add(copyContent); readingTools.Controls.Add(copyImage);
+            sheet.Controls.Add(picture); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(readingTools);
+            workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(top);
+            Controls.Add(workspace); Controls.Add(sidebar);
+            Resize += delegate { inspector.Visible = ClientSize.Width >= 1000; };
+            FormClosed += delegate { generation++; flowResize.Stop(); flowResize.Dispose(); if (picture.Image != null) picture.Image.Dispose(); readingFont.Dispose(); columnsFont.Dispose(); };
+            open.Click += delegate { ChooseFile(); };
+            Shown += delegate { preview.Select(0, 0); open.Focus(); };
+            details.Text = "格式、内容识别与扩展名比较将在打开文件后显示。";
             if (!String.IsNullOrEmpty(file)) Shown += delegate { LoadFile(file); };
         }
+        void ChooseFile() {
+            using (OpenFileDialog dialog = new OpenFileDialog()) if (dialog.ShowDialog(this) == DialogResult.OK) LoadFile(dialog.FileName);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (keyData == (Keys.Control | Keys.O)) { ChooseFile(); return true; }
+            if (keyData == (Keys.Control | Keys.C) && picture.Visible) { if (copyContent.Enabled) CopyContent(); else CopyImage(); return true; }
+            if (keyData == (Keys.Control | Keys.A) && picture.Visible) { picture.SelectAllText(); return true; }
+            if (keyData == Keys.Escape && picture.Visible && picture.HasSelection) { picture.ClearSelection(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+        void SetPreviewText(string text, bool fixedColumns) {
+            bool tabular = text.IndexOf('\t') >= 0;
+            preview.WordWrap = !fixedColumns;
+            preview.ScrollBars = fixedColumns ? RichTextBoxScrollBars.Both : RichTextBoxScrollBars.Vertical;
+            preview.Font = fixedColumns ? columnsFont : readingFont;
+            preview.Text = text;
+            preview.SelectAll();
+            preview.SelectionAlignment = HorizontalAlignment.Left;
+            preview.SelectionIndent = preview.SelectionHangingIndent = preview.SelectionRightIndent = 0;
+            if (tabular && !fixedColumns) {
+                int[] widths = new int[12];
+                using (var rows = new StringReader(text)) {
+                    string row; int count = 0;
+                    // Sample visible-size tables; avoid measuring an entire multi-megabyte file on the UI thread.
+                    while (count++ < 200 && (row = rows.ReadLine()) != null) {
+                        string[] cells = row.Split('\t');
+                        if (cells.Length < 2) continue;
+                        for (int i=0; i<Math.Min(widths.Length,cells.Length); i++)
+                            widths[i] = Math.Max(widths[i],Math.Min(320,TextRenderer.MeasureText(cells[i].Length > 128 ? cells[i].Substring(0,128) : cells[i],preview.Font,new Size(Int32.MaxValue,Int32.MaxValue),TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width+24));
+                    }
+                }
+                int[] tabs = new int[widths.Length]; int position = 0;
+                for (int i=0; i<tabs.Length; i++) { position += Math.Max(64,widths[i]); tabs[i]=position; }
+                preview.SelectionTabs = tabs;
+            } else preview.SelectionTabs = new int[0];
+            preview.Select(0,0);
+        }
+        string ContentToCopy() {
+            if(preview.Visible && currentFlow!=null) return (preview.SelectionLength>0?preview.SelectedText:preview.Text).Replace("\ufffc", "");
+            if (picture.Visible && picture.HasSelection) return picture.SelectedText;
+            if (picture.Image != null) return preview.Visible && preview.SelectionLength > 0 ? preview.SelectedText : (String.IsNullOrWhiteSpace(pageText) ? "" : pageText);
+            return preview.SelectionLength > 0 ? preview.SelectedText : preview.Text;
+        }
+        void UpdateCopyTools() {
+            selectText.Enabled = picture.Image != null && !String.IsNullOrWhiteSpace(pageText);
+            copyImage.Enabled = picture.Image != null;
+            copyContent.Enabled = !String.IsNullOrEmpty(ContentToCopy());
+            copyContent.Text = (picture.Visible && picture.HasSelection) || (preview.Visible && preview.SelectionLength>0) ? "复制选中" : picture.Image != null ? (pageCount > 0 ? "复制本页" : "复制文字") : "复制内容";
+        }
+        void RenderFlow(bool force) {
+            if(currentFlow==null || (!force && flowWidth==preview.Width))return;
+            int start=preview.SelectionStart,length=preview.SelectionLength;
+            preview.WordWrap=true;preview.ScrollBars=RichTextBoxScrollBars.Vertical;preview.Font=readingFont;preview.RightMargin=0;
+            int width;using(var graphics=preview.CreateGraphics())width=(int)(Math.Max(120,preview.Width-SystemInformation.VerticalScrollBarWidth-14)*1440/graphics.DpiX);
+            preview.Rtf=currentFlow.Build(width);
+            flowWidth=preview.Width;
+            start=Math.Min(start,preview.TextLength);preview.Select(start,Math.Min(length,preview.TextLength-start));
+        }
+        void ApplyPageView() {
+            bool responsive=!showOriginalLayout && currentFlow!=null && currentFlow.HasContent && !String.IsNullOrWhiteSpace(pageText);
+            if(responsive) RenderFlow(true);
+            preview.Visible=responsive;picture.Visible=!responsive;
+            selectText.Text=showOriginalLayout ? "自适应预览" : "原始版式";
+            UpdateCopyTools();
+        }
+        void CopyImage() {
+            if (picture.Image == null) return;
+            try { Clipboard.SetImage(picture.Image); documentMeta.Text = "已复制图片"; }
+            catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
+        }
+        void CopyContent() {
+            if (!copyContent.Enabled) return;
+            try {
+                string text = ContentToCopy();
+                if (!String.IsNullOrEmpty(text)) { Clipboard.SetText(text); documentMeta.Text = "已复制" + (pageCount > 0 ? "本页文字" : "预览内容"); }
+            } catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
+        }
+        void UpdateDocument(string path, long length, byte[] data) {
+            documentTitle.Text = Path.GetFileName(path);
+            documentMeta.Text = "文件阅读  ·  " + File.GetLastWriteTime(path).ToString("yyyy.MM.dd HH:mm") + "  ·  只读";
+            fileStats.Text = length.ToString("N0") + " 字节  /  " + data.Length.ToString("N0") + " 字节采样";
+            chart.SetData(data);
+            recentPaths.RemoveAll(delegate(string p) { return String.Equals(p, path, StringComparison.OrdinalIgnoreCase); });
+            recentPaths.Insert(0, path); if (recentPaths.Count > 8) recentPaths.RemoveAt(8);
+            while (recentFiles.Controls.Count > 0) recentFiles.Controls[0].Dispose();
+            foreach (string p in recentPaths) {
+                string target = p; var item = ActionButton("▤  " + Path.GetFileName(p)); item.Width = 174; item.Height = 36;
+                item.AutoEllipsis = true; item.TextAlign = ContentAlignment.MiddleLeft;
+                if (p == path) { item.BackColor = Color.Black; item.ForeColor = Color.White; item.FlatAppearance.MouseOverBackColor = Color.Black; item.FlatAppearance.MouseDownBackColor = Color.Black; }
+                item.Click += delegate { LoadFile(target); }; recentFiles.Controls.Add(item);
+            }
+        }
         void LoadFile(string path) {
+            flowResize.Stop(); currentFlow=null; flowWidth=-1;
+            picture.SetTextLayer(null);
+            pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
             generation++; currentPath = path; currentPage = 0; pageCount = 0; navigation.Visible = false;
             picture.Visible = false; if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
-            preview.Visible = true; preview.Text = ""; details.Text = "正在读取…"; Refresh();
+            preview.Visible = true; preview.Text = ""; chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
             try {
                 FileAttributes attrs = File.GetAttributes(path);
                 if ((attrs & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) != 0) throw new IOException("仅支持普通文件，不支持目录或链接。");
@@ -109,16 +534,17 @@ namespace FileLens {
                     if (n != count) throw new IOException("文件读取期间发生变化。");
                     if (stream.Length != length) throw new IOException("文件读取期间发生变化。");
                 }
+                UpdateDocument(path, length, data);
                 bool complete = length <= Limit;
                 Detection result = Detector.Identify(data, complete);
-                details.Text = "文件：" + Path.GetFileName(path) + "    大小：" + length + " 字节\r\n扩展名：" + (Path.GetExtension(path) == "" ? "（无）" : Path.GetExtension(path)) +
-                    "    内容识别：" + result.Name + "    MIME：" + result.Mime + "\r\n比较：" + Detector.Match(result, Path.GetExtension(path)) + "    识别结果不代表文件安全。";
+                details.Text = "扩展名：" + (Path.GetExtension(path) == "" ? "（无）" : Path.GetExtension(path)) +
+                    "\r\n内容识别：" + result.Name + "\r\nMIME：" + result.Mime + "\r\n比较：" + Detector.Match(result, Path.GetExtension(path)) + "";
                 if (result.Text) {
                     string s = new UTF8Encoding(false,true).GetString(data);
                     if (s.Length > 0 && s[0] == '\ufeff') s = s.Substring(1);
                     string[] lines = s.Split('\n');
                     if (lines.Length > 100000) { s = String.Join("\n", lines, 0, 100000) + "\r\n[已截断：最多 100,000 行]"; }
-                    preview.Text = s.Replace("\r\n","\n").Replace("\n","\r\n");
+                    SetPreviewText(s.Replace("\r\n","\n").Replace("\n","\r\n"), false);
                 } else {
                     int n = Math.Min(data.Length, 65536); StringBuilder hex = new StringBuilder();
                     for (int i = 0; i < n; i += 16) {
@@ -129,8 +555,9 @@ namespace FileLens {
                         hex.AppendLine();
                     }
                     if (length > n) hex.AppendLine("[仅显示前 64 KiB]");
-                    preview.Text = hex.ToString();
+                    SetPreviewText(hex.ToString(), true);
                 }
+                UpdateCopyTools();
                 StartWorker(0);
             } catch (Exception e) { whenAllowed(e); }
         }
@@ -148,33 +575,51 @@ namespace FileLens {
                 details.Text += "\r\nMagika 和可视化预览不可用：请先运行 setup.ps1。";
                 return;
             }
-            previous.Enabled = false; next.Enabled = false;
+            picture.ClearSelection();
+            previous.Enabled = false; next.Enabled = false; copyContent.Enabled = false; selectText.Enabled = false; copyImage.Enabled = false;
             Task.Factory.StartNew(delegate { return RunWorker(python, script, file, page); }).ContinueWith(task => {
                 if (ticket != generation || IsDisposed) return;
-                previous.Enabled = true; next.Enabled = true;
+                previous.Enabled = currentPage > 0; next.Enabled = currentPage + 1 < pageCount;
+                UpdateCopyTools();
                 if (task.IsFaulted) { details.Text += "\r\n本地识别进程失败或超时。"; return; }
                 var r = task.Result;
-                if (r.ContainsKey("error")) { details.Text += "\r\n" + r["error"]; return; }
+                if (r.ContainsKey("error")) { details.Text += "\r\n" + r["error"]; documentMeta.Text = Convert.ToString(r["error"]); return; }
                 if (r.ContainsKey("label")) {
                     var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
                     string compare = "无法比较";
                     if (ext.Length > 0 && r.ContainsKey("extensions")) {
                         compare = Detector.MatchExtensions(r["extensions"], ext);
                     }
-                    details.Text = "文件：" + Path.GetFileName(file) + "\r\nMagika 识别：" + r["description"] + " (" + r["label"] + ")    MIME：" + r["mime"] +
-                        "\r\n扩展名：" + (ext.Length == 0 ? "（无）" : "." + ext) + "    比较：" + compare + "    识别结果不代表文件安全。";
+                    details.Text = Convert.ToString(r["engine"]) + " 识别：" + r["description"] + " (" + r["label"] + ")    MIME：" + r["mime"] +
+                        "\r\n扩展名：" + (ext.Length == 0 ? "（无）" : "." + ext) + "\r\n比较：" + compare + "    识别结果不代表文件安全。";
                 }
-                if (r.ContainsKey("message")) details.Text += "\r\n" + r["message"];
+                if (r.ContainsKey("message")) { details.Text += "\r\n" + r["message"]; documentMeta.Text = Convert.ToString(r["message"]); }
+                if (r.ContainsKey("text_preview")) {
+                    if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
+                    flowResize.Stop(); currentFlow=null; flowWidth=-1;
+                    pageCount = 0; pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式";
+                    SetPreviewText(Convert.ToString(r["text_preview"]).Replace("\r\n", "\n").Replace("\n", "\r\n"), false);
+                    preview.Select(0, 0); preview.Visible = true; picture.Visible = false; navigation.Visible = false;
+                    UpdateCopyTools();
+                }
                 if (r.ContainsKey("preview") && Convert.ToString(r["preview"]).Length > 0) {
                     byte[] bytes = Convert.FromBase64String(Convert.ToString(r["preview"]));
                     using (var stream = new MemoryStream(bytes)) using (var img = Image.FromStream(stream)) {
                         var old = picture.Image; picture.Image = new Bitmap(img); if (old != null) old.Dispose();
                     }
                     preview.Visible = false; picture.Visible = true;
+                    picture.SetTextLayer(r.ContainsKey("text_spans") ? r["text_spans"] : null);
                     currentPage = Convert.ToInt32(r["page"]); pageCount = Convert.ToInt32(r["pages"]);
                     navigation.Visible = pageCount > 0;
                     pageLabel.Text = "第 " + (currentPage + 1) + " / " + pageCount + " 页";
                     previous.Enabled = currentPage > 0; next.Enabled = currentPage + 1 < pageCount;
+                    pageText = r.ContainsKey("page_text") ? Convert.ToString(r["page_text"]).Replace("\r\n", "\n").Replace("\n", "\r\n") : "";
+                    currentFlow=r.ContainsKey("reflow_blocks") ? new ReflowDocument(r["reflow_blocks"],picture.Image) : null;
+                    flowWidth=-1;
+                    ApplyPageView();
+                    if (r.ContainsKey("reflow_message")) documentMeta.Text = Convert.ToString(r["reflow_message"]);
+                    else if (r.ContainsKey("text_message")) documentMeta.Text = Convert.ToString(r["text_message"]);
+                    else if (pageCount > 0 && String.IsNullOrWhiteSpace(pageText)) documentMeta.Text = "本页没有可提取文字，可复制图片。";
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -190,7 +635,7 @@ namespace FileLens {
                 var errors = process.StandardError.ReadToEndAsync();
                 process.StandardInput.Write(serializer.Serialize(new Dictionary<string, object> { { "path", file }, { "page", page } }));
                 process.StandardInput.Close();
-                if (!process.WaitForExit(30000)) { process.Kill(); throw new TimeoutException(); }
+                if (!process.WaitForExit(105000)) { process.Kill(); throw new TimeoutException(); }
                 string json = output.Result; string ignored = errors.Result;
                 if (process.ExitCode != 0 || json.Length > 20 * 1024 * 1024) throw new IOException("Worker failed");
                 return serializer.Deserialize<Dictionary<string, object>>(json);

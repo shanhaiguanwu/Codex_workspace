@@ -11,9 +11,7 @@ static const CLSID CLSID_FileLensCommand =
 {0x950bf11a,0x8710,0x4830,{0x87,0xc6,0xcf,0x81,0x71,0xe6,0x30,0x71}};
 static volatile long objects = 0;
 static volatile long locks = 0;
-#ifdef FILELENS_PACKAGED
 static int moduleMarker = 0;
-#endif
 
 class FileLensCommand final : public IExplorerCommand {
     volatile long refs = 1;
@@ -36,7 +34,19 @@ public:
         return title ? SHStrDupW(L"使用 FileLens 预览", title) : E_POINTER;
     }
     HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, LPWSTR* icon) override {
-        if (!icon) return E_POINTER; *icon = nullptr; return E_NOTIMPL;
+        if (!icon) return E_POINTER;
+        *icon = nullptr;
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(&moduleMarker), &module))
+            return HRESULT_FROM_WIN32(GetLastError());
+        std::vector<wchar_t> location(32768);
+        DWORD length = GetModuleFileNameW(module, location.data(), static_cast<DWORD>(location.size()));
+        if (!length) return HRESULT_FROM_WIN32(GetLastError());
+        if (length >= location.size()) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        std::wstring resource(location.data(), length);
+        resource += L",-101";
+        return SHStrDupW(resource.c_str(), icon);
     }
     HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, LPWSTR* tip) override {
         if (!tip) return E_POINTER; *tip = nullptr; return E_NOTIMPL;

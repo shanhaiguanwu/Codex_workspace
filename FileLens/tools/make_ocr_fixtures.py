@@ -1,0 +1,26 @@
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+ROOT = Path(__file__).resolve().parent.parent
+out = ROOT / "Assets/test-fixtures/ocr"
+out.mkdir(parents=True, exist_ok=True)
+font = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 58)
+small = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 44)
+first = Image.new("RGB", (1400, 900), "white")
+draw = ImageDraw.Draw(first)
+draw.text((85, 100), "图片文字识别", font=font, fill="black")
+draw.text((85, 240), "中文内容可以选择复制", font=font, fill="black")
+draw.text((85, 400), "FileLens OCR 2026", font=small, fill="black")
+draw.text((85, 540), "Order number 12345", font=small, fill="black")
+first.save(out / "中文图片.png")
+second = Image.new("RGB", (1400, 900), "white")
+draw = ImageDraw.Draw(second)
+draw.text((85, 100), "扫描文件第二页", font=font, fill="black")
+draw.text((85, 280), "Second page text 67890", font=small, fill="black")
+second.save(out / "second.png")
+first.save(out / "扫描文件.pdf", "PDF", resolution=150, save_all=True, append_images=[second])
+transparent = Image.new("RGBA", first.size, (255, 255, 255, 0))
+ImageDraw.Draw(transparent).text((85, 240), "透明图片也能识别", font=font, fill=(0, 0, 0, 255))
+transparent.save(out / "transparent.png")
+blank = Image.new("RGB", (640, 480), "white")
+blank.save(out / "blank.png")
+print("OCR fixtures created: Chinese/English PNG, transparent PNG, two-page scanned PDF, blank image")

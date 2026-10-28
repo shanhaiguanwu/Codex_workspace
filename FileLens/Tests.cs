@@ -16,6 +16,11 @@ class Tests {
   var obj = json.Deserialize<System.Collections.Generic.Dictionary<string, object>>("{\"extensions\":[\"png\"]}");
   Check(Detector.MatchExtensions(obj["extensions"], "jpg") == "不一致", "Magika JSON mismatch");
   Check(Detector.MatchExtensions(obj["extensions"], "PNG") == "一致", "Magika JSON match");
+  foreach (string text in new string[] { "# Markdown\n中文正文", "{\"key\":42}", "a,b\n1,2", "<html><body>预览</body></html>", "print('hello')" }) {
+   Check(Detector.Identify(Encoding.UTF8.GetBytes(text), true).Text, "UTF-8 structured text");
+  }
+  Check(Detector.Identify(new byte[0], true).Name == "空文件", "empty file");
+  Check(!Detector.Identify(new byte[]{0xff,0xfe,0x41,0x00}, true).Text, "UTF-16 remains unsupported");
   Console.WriteLine("Detector tests passed.");
  }
 }
