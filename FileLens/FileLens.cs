@@ -113,6 +113,14 @@ namespace FileLens {
                 e.Graphics.DrawRectangle(Pens.Black, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
         }
     }
+    public class PageViewport : Panel {
+        public event MouseEventHandler ReadingWheel;
+        protected override void OnMouseWheel(MouseEventArgs e) {
+            if(ReadingWheel==null){base.OnMouseWheel(e);return;}
+            var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
+            ReadingWheel(this,e);
+        }
+    }
     public class PageTextSpan {
         public string Text, Before;
         public int Line;
@@ -132,6 +140,7 @@ namespace FileLens {
         public event MouseEventHandler ZoomWheel;
         protected override void OnMouseWheel(MouseEventArgs e) {
             if ((ModifierKeys & Keys.Control) != 0) {
+                var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
                 if (ZoomWheel != null) ZoomWheel(this, e);
                 return;
             }
@@ -142,7 +151,7 @@ namespace FileLens {
         public SelectablePictureBox() {
             SetStyle(ControlStyles.Selectable | ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             TabStop = true;
-            AccessibleName = "原页面，可选文字；中键或空格加左键拖动页面";
+            AccessibleName = "原页面，可选文字；滚轮阅读及翻页，Ctrl 加滚轮缩放；中键或空格加左键拖动页面";
         }
         public RectangleF ImageBounds {
             get {
@@ -441,10 +450,15 @@ namespace FileLens {
         RichTextBox preview = new RichTextBox();
         readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
         SelectablePictureBox picture = new SelectablePictureBox();
-        Panel pageViewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
+        PageViewport pageViewport = new PageViewport { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
         FlowLayoutPanel zoomTools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, MinimumSize=new Size(0,38), WrapContents=true, Visible = false };
         Label zoomLabel = new Label { AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
         double pageZoom = 1;
+        double wheelPixels;
+        int wheelEdgeDelta, wheelLandingPage=-1;
+        bool wheelLandAtBottom;
+        readonly Stopwatch wheelClock=Stopwatch.StartNew();
+        long wheelNextFlip;
         bool fitPage = true, fitWidth, layingOutPage, closing, loadingPage;
         readonly List<string> directoryFiles = new List<string>();
         Button previousFile, nextFile, openDefault, locateSource, jumpPage;
@@ -536,6 +550,11 @@ namespace FileLens {
             picture.Dock = DockStyle.None; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.BackColor = Color.White; picture.Visible = false;
             pageViewport.Controls.Add(picture);
             pageViewport.Resize += delegate { LayoutPageImage(); };
+            pageViewport.ReadingWheel+=delegate(object sender,MouseEventArgs e){ReadPageWheel(e.Delta,ModifierKeys,e.Location);};
+            picture.MouseWheel+=delegate(object sender,MouseEventArgs e){
+                var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
+                ReadPageWheel(e.Delta,ModifierKeys,pageViewport.PointToClient(picture.PointToScreen(e.Location)));
+            };
             var zoomOut = ActionButton("−"); zoomOut.Width = 36; zoomOut.Height = 30;
             var zoomIn = ActionButton("＋"); zoomIn.Width = 36; zoomIn.Height = 30;
             var actualSize = ActionButton("100%"); actualSize.Width = 60; actualSize.Height = 30;
@@ -548,7 +567,7 @@ namespace FileLens {
             zoomIn.Click += delegate { ZoomPage(pageZoom * 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
             actualSize.Click += delegate { ZoomPage(1, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
             fit.Click += delegate { fitWidth=false; fitPage = true; pageViewport.AutoScrollPosition = Point.Empty; LayoutPageImage(); };
-            picture.ZoomWheel += delegate(object sender, MouseEventArgs e) { ZoomPage(pageZoom * (e.Delta > 0 ? 1.25 : .8), pageViewport.PointToClient(picture.PointToScreen(e.Location))); };
+            picture.ZoomWheel += delegate(object sender, MouseEventArgs e) { ReadPageWheel(e.Delta,Keys.Control,pageViewport.PointToClient(picture.PointToScreen(e.Location))); };
             var widthFit=ActionButton("适应宽度");widthFit.Width=86;widthFit.Height=30;
             widthFit.Click+=delegate{fitWidth=true;fitPage=false;pageViewport.AutoScrollPosition=Point.Empty;LayoutPageImage();};
             zoomTools.Controls.AddRange(new Control[] { zoomOut, zoomIn, actualSize, fit, widthFit, pan, zoomLabel });
@@ -685,6 +704,14 @@ namespace FileLens {
             try { Clipboard.SetText(DiagnosticText()); documentMeta.Text = "诊断信息已复制。"; }
             catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
         }
+        protected override void OnMouseWheel(MouseEventArgs e) {
+            Point point=pageViewport.PointToClient(PointToScreen(e.Location));
+            if(pageViewport.Visible&&picture.Image!=null&&pageViewport.ClientRectangle.Contains(point)){
+                var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
+                ReadPageWheel(e.Delta,ModifierKeys,point);return;
+            }
+            base.OnMouseWheel(e);
+        }
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
             if(keyData==(Keys.Alt|Keys.Left)){NavigateFile(-1);return true;}
             if(keyData==(Keys.Alt|Keys.Right)){NavigateFile(1);return true;}
@@ -792,6 +819,41 @@ namespace FileLens {
             LayoutPageImage();
             pageViewport.AutoScrollPosition = new Point(Math.Max(0,(int)Math.Round(x*picture.Width-anchor.X)),Math.Max(0,(int)Math.Round(y*picture.Height-anchor.Y)));
         }
+        void ResetPageWheel() {wheelPixels=0;wheelEdgeDelta=0;wheelLandingPage=-1;}
+        void ReadPageWheel(int delta,Keys modifiers,Point anchor) {
+            if(delta==0||closing||picture.Image==null||!pageViewport.Visible||!picture.Visible)return;
+            if((modifiers&Keys.Control)!=0){wheelPixels=0;wheelEdgeDelta=0;ZoomPage(pageZoom*(delta>0?1.25:.8),anchor);return;}
+            if(loadingPage||picture.Capture)return;
+            int lines=SystemInformation.MouseWheelScrollLines;if(lines==0)return;
+            bool horizontal=(modifiers&Keys.Shift)!=0;
+            int x=-pageViewport.AutoScrollPosition.X,y=-pageViewport.AutoScrollPosition.Y;
+            int maxY=Math.Max(0,pageViewport.DisplayRectangle.Height-pageViewport.ClientSize.Height);
+            int maxX=Math.Max(0,pageViewport.DisplayRectangle.Width-pageViewport.ClientSize.Width);
+            double amount=-delta/120.0*(lines<0?Math.Max(1,(horizontal?pageViewport.ClientSize.Width:pageViewport.ClientSize.Height)-32):lines*Math.Max(16,Font.Height));
+            if(wheelPixels*amount<0)wheelPixels=0;
+            wheelPixels+=amount;int pixels=(int)wheelPixels;wheelPixels-=pixels;
+            if(horizontal){wheelEdgeDelta=0;pageViewport.AutoScrollPosition=new Point(Math.Max(0,Math.Min(maxX,x+pixels)),y);return;}
+            if((delta<0&&y<maxY)||(delta>0&&y>0)){
+                pageViewport.AutoScrollPosition=new Point(x,Math.Max(0,Math.Min(maxY,y+pixels)));wheelEdgeDelta=0;return;
+            }
+            // Stop at the page edge before a later wheel event requests the adjacent page.
+            if(wheelClock.ElapsedMilliseconds<wheelNextFlip){wheelEdgeDelta=0;return;}
+            if((wheelEdgeDelta<0)!=(delta<0))wheelEdgeDelta=0;
+            wheelEdgeDelta+=delta;
+            if(Math.Abs((long)wheelEdgeDelta)<120)return;
+            int target=currentPage+(delta<0?1:-1);wheelEdgeDelta=0;
+            if(target<0||target>=pageCount)return;
+            RequestPage(target);
+            if(loadingPage){wheelLandingPage=target;wheelLandAtBottom=delta>0;wheelNextFlip=wheelClock.ElapsedMilliseconds+300;documentMeta.Text="正在加载第 "+(target+1)+" / "+pageCount+" 页…";}
+        }
+        void FinishWheelLanding() {
+            if(wheelLandingPage==currentPage&&pageViewport.Visible&&picture.Image!=null){
+                int bottom=Math.Max(0,pageViewport.DisplayRectangle.Height-pageViewport.ClientSize.Height);
+                pageViewport.AutoScrollPosition=new Point(-pageViewport.AutoScrollPosition.X,wheelLandAtBottom?bottom:0);
+                wheelNextFlip=wheelClock.ElapsedMilliseconds+300;
+            }
+            ResetPageWheel();
+        }
         void ApplyPageView() {
             ResetFind();
             bool responsive=!showOriginalLayout && currentFlow!=null && currentFlow.HasContent && !String.IsNullOrWhiteSpace(pageText);
@@ -835,11 +897,13 @@ namespace FileLens {
         }
         void RequestPage(int page) {
             if(page<0 || page>=pageCount)return;
+            ResetPageWheel();
             ResetFind();
             retryTimer.Stop(); retryAttempts = 0; showingCached = false; cacheBanner.Visible = false;
             StartWorker(page);
         }
         void LoadFileAttempt(string path, int page) {
+            ResetPageWheel();wheelNextFlip=0;
             retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
             try { path = Path.GetFullPath(path); } catch (ArgumentException e) { whenAllowed(e); return; }
             sourceIsText = false; fallbackText = ""; loadingPage=false;
@@ -920,7 +984,7 @@ namespace FileLens {
                 loadingPage=false;UpdatePageNavigation();
                 previous.Enabled = currentPage > 0; next.Enabled = currentPage + 1 < pageCount;
                 UpdateCopyTools();
-                if (task.IsFaulted) { details.Text += "\r\n本地识别进程失败或超时。"; documentMeta.Text="本地识别进程失败或超时。"; return; }
+                if (task.IsFaulted) { ResetPageWheel(); details.Text += "\r\n本地识别进程失败或超时。"; documentMeta.Text="本地识别进程失败或超时。"; return; }
                 var r = task.Result;
                 if (r.ContainsKey("error")) {
                     int code = r.ContainsKey("winerror") ? Convert.ToInt32(r["winerror"]) : 0;
@@ -932,6 +996,7 @@ namespace FileLens {
                     }
                     if (retryable) HandleLocked(page);
                     else {
+                        ResetPageWheel();
                         string reason = r.ContainsKey("reason") ? Convert.ToString(r["reason"]) : "";
                         details.Text += "\r\n" + r["error"] + (reason.Length > 0 ? "\r\n原因：" + reason : "");
                         documentMeta.Text = Convert.ToString(r["error"]) + (reason.Length > 0 ? "\r\n" + reason : "");
@@ -940,6 +1005,7 @@ namespace FileLens {
                 }
                 ApplyWorkerResult(r);
                 retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
+                FinishWheelLanding();
                 bool visual = r.ContainsKey("preview") && !String.IsNullOrEmpty(Convert.ToString(r["preview"]));
                 if (visual || r.ContainsKey("text_preview") || sourceIsText) SavePreview(r,page);
                 })); } catch (InvalidOperationException) {
@@ -1022,6 +1088,7 @@ namespace FileLens {
                 retryTimer.Start();
             } else cacheBanner.Text += "已重试 " + MaxRetries + " 次，自动重试已停止。保存或释放文件后重新打开。";
             cacheBanner.Visible = true;
+            FinishWheelLanding();
             previous.Enabled = pageCount>0 && currentPage>0; next.Enabled=pageCount>0 && currentPage+1<pageCount;
             UpdateCopyTools();
         }
