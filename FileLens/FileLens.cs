@@ -115,12 +115,57 @@ namespace FileLens {
         }
     }
     public class PageViewport : Panel {
+        class PageView {public Bitmap Image;public Dictionary<string,object> Result;}
+        readonly Dictionary<int,PageView> pages=new Dictionary<int,PageView>();
+        readonly Dictionary<int,Size> sizes=new Dictionary<int,Size>();
+        readonly Dictionary<int,string> failures=new Dictionary<int,string>();
+        int[] tops=new int[0],heights=new int[0];
+        double zoom=1,anchorFraction;
+        int anchorPage;
+        bool updatingLayout;
+        public int DocumentPages {get;private set;}
+        public int ViewPage {get;private set;}
+        public int ActivePage {get;set;}
+        public Size ReferenceSize {get;private set;}
+        public int MaxPageWidth {get {int width=ReferenceSize.Width;foreach(var size in sizes.Values)width=Math.Max(width,size.Width);return width;}}
+        public bool Continuous {get{return DocumentPages>1;}}
         public event MouseEventHandler ReadingWheel;
-        protected override void OnMouseWheel(MouseEventArgs e) {
-            if(ReadingWheel==null){base.OnMouseWheel(e);return;}
-            var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
-            ReadingWheel(this,e);
+        public event Action<int> PageInView;
+        public PageViewport(){DoubleBuffered=true;}
+        public void ClearPageData(){foreach(var page in pages.Values)page.Image.Dispose();pages.Clear();failures.Clear();Invalidate();}
+        public void SetPageError(int page,string message){failures[page]=message;Invalidate();}
+        public void ResetDocument(){ClearPageData();sizes.Clear();DocumentPages=0;anchorPage=0;anchorFraction=0;tops=heights=new int[0];BackColor=Color.White;Invalidate();}
+        public bool Configure(int count,Size reference){if(DocumentPages==count&&Continuous)return false;ResetDocument();DocumentPages=count;ReferenceSize=reference;BackColor=Color.FromArgb(238,238,238);return true;}
+        public void StorePage(int index,Dictionary<string,object> result,Image image){
+            if(index<0||index>=DocumentPages)return;
+            PageView old;if(pages.TryGetValue(index,out old)&&Object.ReferenceEquals(old.Result,result))return;
+            int anchor=anchorPage;int offset=heights.Length>anchor?(int)Math.Round(anchorFraction*heights[anchor]):0;
+            failures.Remove(index);if(old!=null)old.Image.Dispose();pages[index]=new PageView{Image=new Bitmap(image),Result=result};sizes[index]=image.Size;
+            updatingLayout=true;Rebuild(zoom);if(tops.Length>anchor)AutoScrollPosition=new Point(-AutoScrollPosition.X,Math.Max(0,tops[anchor]+Math.Min(offset,heights[anchor]-1)));
+            updatingLayout=false;CaptureAnchor();Invalidate();
         }
+        void CaptureAnchor(){if(!Continuous||tops.Length==0)return;anchorPage=PageAt(-AutoScrollPosition.Y);anchorFraction=(double)(-AutoScrollPosition.Y-tops[anchorPage])/Math.Max(1,heights[anchorPage]);}
+        public void TrimPages(){var remove=new List<int>();foreach(int index in pages.Keys)if(Math.Abs(index-ViewPage)>1&&index!=ActivePage)remove.Add(index);foreach(int index in remove){pages[index].Image.Dispose();pages.Remove(index);}}
+        public int PageAt(int y){if(tops.Length==0)return 0;int low=0,high=DocumentPages-1;while(low<high){int mid=(low+high+1)/2;if(tops[mid]<=y)low=mid;else high=mid-1;}return low;}
+        public Rectangle PageBounds(int page){if(page<0||page>=DocumentPages||tops.Length==0)return Rectangle.Empty;Size size;sizes.TryGetValue(page,out size);if(size.IsEmpty)size=ReferenceSize;int width=Math.Max(1,(int)Math.Round(size.Width*zoom));int content=Math.Max(ClientSize.Width,AutoScrollMinSize.Width);return new Rectangle((content-width)/2+AutoScrollPosition.X,tops[page]+AutoScrollPosition.Y,width,heights[page]);}
+        void Rebuild(double scale){
+            if(!Continuous)return;zoom=scale;tops=new int[DocumentPages];heights=new int[DocumentPages];long top=12;
+            for(int index=0;index<DocumentPages;index++){Size size;if(!sizes.TryGetValue(index,out size))size=ReferenceSize;tops[index]=(int)Math.Min(Int32.MaxValue-10000,top);heights[index]=Math.Max(1,(int)Math.Round(size.Height*scale));top+=heights[index]+18;}
+            top+=Math.Max(0,ClientSize.Height-heights[DocumentPages-1]-18)+64;
+            AutoScrollMinSize=new Size(Math.Max(1,(int)Math.Round(MaxPageWidth*scale))+24,(int)Math.Min(Int32.MaxValue-10000,top));
+        }
+        public void LayoutPages(double scale,Control active){
+            int anchor=anchorPage;double fraction=anchorFraction;
+            updatingLayout=true;Rebuild(scale);AutoScrollPosition=new Point(-AutoScrollPosition.X,Math.Max(0,tops[anchor]+(int)(fraction*heights[anchor])));PositionActive(active);PerformLayout();updatingLayout=false;Invalidate();
+        }
+        public void PositionActive(Control active){if(Continuous)active.Bounds=PageBounds(ActivePage);}
+        public void ScrollToPage(int page,Control active){if(!Continuous)return;AutoScrollPosition=new Point(-AutoScrollPosition.X,tops[page]);ViewPage=page;CaptureAnchor();PositionActive(active);Invalidate();}
+        public void Moved(Control active){if(!Continuous)return;CaptureAnchor();PositionActive(active);int page=PageAt(-AutoScrollPosition.Y+1);if(page!=ViewPage||page!=ActivePage){ViewPage=page;if(PageInView!=null)PageInView(page);}TrimPages();Invalidate();}
+        protected override Point ScrollToControl(Control activeControl){return Continuous?DisplayRectangle.Location:base.ScrollToControl(activeControl);}
+        protected override void OnScroll(ScrollEventArgs e){base.OnScroll(e);if(Continuous&&!updatingLayout){CaptureAnchor();Invalidate();int page=PageAt(-AutoScrollPosition.Y+1);if(page!=ViewPage){ViewPage=page;if(PageInView!=null)PageInView(page);}}}
+        protected override void OnMouseWheel(MouseEventArgs e){if(ReadingWheel==null){base.OnMouseWheel(e);return;}var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;ReadingWheel(this,e);}
+        protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);if(!Continuous)return;int first=Math.Max(0,PageAt(-AutoScrollPosition.Y)-1);for(int index=first;index<DocumentPages;index++){Rectangle rect=PageBounds(index);if(rect.Top>ClientSize.Height)break;if(rect.Bottom<0)continue;e.Graphics.FillRectangle(Brushes.White,rect);PageView page;if(index!=ActivePage&&pages.TryGetValue(index,out page))e.Graphics.DrawImage(page.Image,rect);else if(index!=ActivePage)TextRenderer.DrawText(e.Graphics,"第 "+(index+1)+" 页 · "+(failures.ContainsKey(index)?failures[index]:"正在加载…"),Font,rect,Color.Gray,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);e.Graphics.DrawRectangle(Pens.LightGray,rect.X-1,rect.Y-1,rect.Width+1,rect.Height+1);}}
+        protected override void Dispose(bool disposing){if(disposing)ResetDocument();base.Dispose(disposing);}
     }
     public class PageTextSpan {
         public string Text, Before;
@@ -137,6 +182,7 @@ namespace FileLens {
         public bool PanMode { get { return panMode; } set { panMode=value; Cursor=value||panKey ? Cursors.SizeAll : Cursors.Default; } }
         public void SetPanKey(bool pressed) { panKey=pressed; if(!panning)Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default; }
         public void CancelPan() { panning=false; dragging=false; panKey=false; Capture=false; Cursor=panMode ? Cursors.SizeAll : Cursors.Default; }
+        public void BeginPointer(MouseEventArgs e){OnMouseDown(e);}
         public event EventHandler SelectionChanged;
         public event MouseEventHandler ZoomWheel;
         protected override void OnMouseWheel(MouseEventArgs e) {
@@ -261,7 +307,7 @@ namespace FileLens {
                 Point point=PointToScreen(e.Location);
                 int x=Math.Max(0,Math.Min(Math.Max(0,viewport.DisplayRectangle.Width-viewport.ClientSize.Width),panScroll.X+panStart.X-point.X));
                 int y=Math.Max(0,Math.Min(Math.Max(0,viewport.DisplayRectangle.Height-viewport.ClientSize.Height),panScroll.Y+panStart.Y-point.Y));
-                viewport.AutoScrollPosition=new Point(x,y); return;
+                viewport.AutoScrollPosition=new Point(x,y);var continuous=viewport as PageViewport;if(continuous!=null)continuous.Moved(this);return;
             }
             if (dragging) {
                 int next=Nearest(e.Location);
@@ -273,7 +319,7 @@ namespace FileLens {
         }
         protected override void OnMouseUp(MouseEventArgs e) {
             base.OnMouseUp(e);
-            if (panning && e.Button==panButton) { panning=false; Capture=false; Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default; return; }
+            if (panning && e.Button==panButton) { panning=false; Capture=false; Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default;var continuous=Parent as PageViewport;if(continuous!=null)continuous.Moved(this);return; }
             if (e.Button!=MouseButtons.Left || !dragging) return;
             head=Nearest(e.Location); dragging=false; Capture=false;
             if (Math.Abs(e.X-dragStart.X)+Math.Abs(e.Y-dragStart.Y)<3) anchor=head=-1;
@@ -466,10 +512,7 @@ namespace FileLens {
         Task pendingPrefetch;
         double pageZoom = 1;
         double wheelPixels;
-        int wheelEdgeDelta, wheelLandingPage=-1;
-        bool wheelLandAtBottom;
-        readonly Stopwatch wheelClock=Stopwatch.StartNew();
-        long wheelNextFlip;
+
         bool fitPage = true, fitWidth, layingOutPage, closing, loadingPage;
         readonly List<string> directoryFiles = new List<string>();
         Button previousFile, nextFile, openDefault, locateSource, jumpPage;
@@ -487,7 +530,9 @@ namespace FileLens {
         Label pageLabel = new Label();
         string currentPath;
         string pageText = "";
-        bool showOriginalLayout;
+        bool showOriginalLayout=true;
+        int requestedPage=-1, documentEpoch;
+        Dictionary<string,object> currentPageResult;
         ReflowDocument currentFlow;
         int flowWidth = -1;
         Timer flowResize = new Timer { Interval = 150 };
@@ -550,7 +595,7 @@ namespace FileLens {
             details.Dock = DockStyle.Top; details.Height = 170; details.ForeColor = muted; details.Font = new Font("Microsoft YaHei UI", 9); details.Padding = new Padding(0, 6, 0, 4);
             fileStats = Caption("尚未选择文件", 9, accent); fileStats.Dock = DockStyle.Top; fileStats.Height = 42;
             chart.Dock = DockStyle.Top; chart.Height = 210;
-            var hint = Caption("阅读提示\r\n\r\n默认页面自动换行、对齐并保留图片，直接拖选后 Ctrl+C；「原始版式」可查看纸面排版。图片可直接复制；图片与扫描 PDF 自动识别文字，识别结果请核对。\r\n\r\n文件识别仅供参考，不代表文件安全。", 9, muted); hint.Dock = DockStyle.Fill;
+            var hint = Caption("阅读提示\r\n\r\n默认保留原始版式，滚轮连续阅读相邻页面；可切换到「自适应预览」换行、对齐并直接复制文字。图片可直接复制；图片与扫描 PDF 自动识别文字，识别结果请核对。\r\n\r\n文件识别仅供参考，不代表文件安全。", 9, muted); hint.Dock = DockStyle.Fill;
             inspector.Controls.Add(hint); inspector.Controls.Add(chart); inspector.Controls.Add(fileStats); inspector.Controls.Add(details); inspector.Controls.Add(infoTitle);
             var sheet = new ReadingSheet { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(22), BorderStyle = BorderStyle.None };
             preview.Dock = DockStyle.Fill; preview.Multiline = true; preview.ReadOnly = true; preview.HideSelection=false; preview.BorderStyle = BorderStyle.None;
@@ -561,6 +606,12 @@ namespace FileLens {
             picture.Dock = DockStyle.None; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.BackColor = Color.White; picture.Visible = false;
             pageViewport.Controls.Add(picture);
             pageViewport.Resize += delegate { LayoutPageImage(); };
+            pageViewport.PageInView+=delegate(int page){if(!layingOutPage&&!closing&&!picture.Capture&&page!=currentPage&&!(loadingPage&&requestedPage==page))StartWorker(page);};
+            pageViewport.MouseDown+=delegate(object sender,MouseEventArgs e){
+                if(!pageViewport.Continuous)return;int page=pageViewport.PageAt(-pageViewport.AutoScrollPosition.Y+e.Y);PreviewJob job;
+                if(page==currentPage||!pageViewport.PageBounds(page).Contains(e.Location)||!pageJobs.TryGetValue(page,out job)||!job.Work.IsCompleted||job.Work.IsFaulted||job.Work.IsCanceled||job.Work.Result.ContainsKey("error")||PreviewVersion(currentPath)!=pageJobsVersion)return;
+                Point screen=pageViewport.PointToScreen(e.Location);generation++;loadingPage=false;showOriginalLayout=true;ApplyWorkerResult(job.Work.Result);UpdatePageNavigation();SavePreviewAt(job.Work.Result,page,job.RenderedUtc);Point point=picture.PointToClient(screen);picture.BeginPointer(new MouseEventArgs(e.Button,e.Clicks,point.X,point.Y,e.Delta));
+            };
             pageViewport.ReadingWheel+=delegate(object sender,MouseEventArgs e){ReadPageWheel(e.Delta,ModifierKeys,e.Location);};
             picture.MouseWheel+=delegate(object sender,MouseEventArgs e){
                 var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;
@@ -577,10 +628,10 @@ namespace FileLens {
             zoomOut.Click += delegate { ZoomPage(pageZoom / 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
             zoomIn.Click += delegate { ZoomPage(pageZoom * 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
             actualSize.Click += delegate { ZoomPage(1, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
-            fit.Click += delegate { fitWidth=false; fitPage = true; pageViewport.AutoScrollPosition = Point.Empty; LayoutPageImage(); };
+            fit.Click += delegate { fitWidth=false; fitPage = true; ResetViewPosition(); LayoutPageImage(); };
             picture.ZoomWheel += delegate(object sender, MouseEventArgs e) { ReadPageWheel(e.Delta,Keys.Control,pageViewport.PointToClient(picture.PointToScreen(e.Location))); };
             var widthFit=ActionButton("适应宽度");widthFit.Width=86;widthFit.Height=30;
-            widthFit.Click+=delegate{fitWidth=true;fitPage=false;pageViewport.AutoScrollPosition=Point.Empty;LayoutPageImage();};
+            widthFit.Click+=delegate{fitWidth=true;fitPage=false;ResetViewPosition();LayoutPageImage();};
             zoomTools.Controls.AddRange(new Control[] { zoomOut, zoomIn, actualSize, fit, widthFit, pan, zoomLabel });
             navigation.Dock = DockStyle.Bottom; navigation.Height = 47; navigation.Visible = false;
             previous.Text = "← 上一页"; next.Text = "下一页 →";
@@ -739,7 +790,7 @@ namespace FileLens {
                 Point center = new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2);
                 if (keyData == (Keys.Control | Keys.Add) || keyData == (Keys.Control | Keys.Oemplus) || keyData == (Keys.Control | Keys.Shift | Keys.Oemplus)) { ZoomPage(pageZoom*1.25, center); return true; }
                 if (keyData == (Keys.Control | Keys.Subtract) || keyData == (Keys.Control | Keys.OemMinus)) { ZoomPage(pageZoom/1.25, center); return true; }
-                if (keyData == (Keys.Control | Keys.D0)) { fitWidth=false; fitPage=true; pageViewport.AutoScrollPosition=Point.Empty; LayoutPageImage(); return true; }
+                if (keyData == (Keys.Control | Keys.D0)) { fitWidth=false; fitPage=true; ResetViewPosition(); LayoutPageImage(); return true; }
             }
             if (keyData == (Keys.Control | Keys.O)) { ChooseFile(); return true; }
             if (keyData == (Keys.Control | Keys.C) && picture.Visible) { if (copyContent.Enabled) CopyContent(); else CopyImage(); return true; }
@@ -806,6 +857,12 @@ namespace FileLens {
             if (closing || Disposing || IsDisposed || pageViewport.Disposing || pageViewport.IsDisposed || picture.Disposing || picture.IsDisposed || layingOutPage || picture.Image == null || !pageViewport.Visible) return;
             layingOutPage = true;
             try {
+                if(pageViewport.Continuous){
+                    Size reference=pageViewport.ReferenceSize;int width=pageViewport.ClientSize.Width+(pageViewport.VerticalScroll.Visible?SystemInformation.VerticalScrollBarWidth:0)-SystemInformation.VerticalScrollBarWidth-26;
+                    if(fitPage)pageZoom=Math.Min((double)Math.Max(1,width)/reference.Width,(double)Math.Max(1,pageViewport.ClientSize.Height-2)/reference.Height);
+                    if(fitWidth)pageZoom=(double)Math.Max(1,width)/pageViewport.MaxPageWidth;
+                    pageViewport.LayoutPages(pageZoom,picture);zoomLabel.Text=Math.Round(pageZoom*100)+"%"+(fitPage?" · 适应":fitWidth?" · 宽度":"");return;
+                }
                 if (fitPage) {
                     pageViewport.AutoScrollPosition = Point.Empty;
                     pageViewport.AutoScrollMinSize = Size.Empty;
@@ -833,6 +890,7 @@ namespace FileLens {
         void ZoomPage(double zoom, Point anchor) {
             if (picture.Image == null) return;
             picture.CancelPan();
+            if(pageViewport.Continuous){int index=pageViewport.PageAt(-pageViewport.AutoScrollPosition.Y+anchor.Y);Rectangle old=pageViewport.PageBounds(index);double px=(double)(anchor.X-old.Left)/Math.Max(1,old.Width),py=(double)(anchor.Y-old.Top)/Math.Max(1,old.Height);fitWidth=fitPage=false;pageZoom=Math.Max(.1,Math.Min(4,zoom));LayoutPageImage();Rectangle updated=pageViewport.PageBounds(index);Point scroll=pageViewport.AutoScrollPosition;pageViewport.AutoScrollPosition=new Point(Math.Max(0,-scroll.X+updated.Left+(int)(px*updated.Width)-anchor.X),Math.Max(0,-scroll.Y+updated.Top+(int)(py*updated.Height)-anchor.Y));pageViewport.Moved(picture);return;}
             double x = (double)(anchor.X-picture.Left)/Math.Max(1,picture.Width);
             double y = (double)(anchor.Y-picture.Top)/Math.Max(1,picture.Height);
             fitWidth=false; fitPage = false; pageZoom = Math.Max(.1,Math.Min(4,zoom));
@@ -840,47 +898,33 @@ namespace FileLens {
             LayoutPageImage();
             pageViewport.AutoScrollPosition = new Point(Math.Max(0,(int)Math.Round(x*picture.Width-anchor.X)),Math.Max(0,(int)Math.Round(y*picture.Height-anchor.Y)));
         }
-        void ResetPageWheel() {wheelPixels=0;wheelEdgeDelta=0;wheelLandingPage=-1;}
-        void ReadPageWheel(int delta,Keys modifiers,Point anchor) {
-            if(delta==0||closing||picture.Image==null||!pageViewport.Visible||!picture.Visible)return;
-            if((modifiers&Keys.Control)!=0){wheelPixels=0;wheelEdgeDelta=0;ZoomPage(pageZoom*(delta>0?1.25:.8),anchor);return;}
-            if(loadingPage||picture.Capture)return;
+        void ResetPageWheel(){wheelPixels=0;}
+        void ReadPageWheel(int delta,Keys modifiers,Point anchor){
+            if(delta==0||closing||picture.Image==null||!pageViewport.Visible)return;
+            if((modifiers&Keys.Control)!=0){wheelPixels=0;ZoomPage(pageZoom*(delta>0?1.25:.8),anchor);return;}
+            if((loadingPage&&!pageViewport.Continuous)||picture.Capture)return;
             int lines=SystemInformation.MouseWheelScrollLines;if(lines==0)return;
-            bool horizontal=(modifiers&Keys.Shift)!=0;
-            int x=-pageViewport.AutoScrollPosition.X,y=-pageViewport.AutoScrollPosition.Y;
-            int maxY=Math.Max(0,pageViewport.DisplayRectangle.Height-pageViewport.ClientSize.Height);
-            int maxX=Math.Max(0,pageViewport.DisplayRectangle.Width-pageViewport.ClientSize.Width);
-            double amount=-delta/120.0*(lines<0?Math.Max(1,(horizontal?pageViewport.ClientSize.Width:pageViewport.ClientSize.Height)-32):lines*Math.Max(16,Font.Height));
-            if(wheelPixels*amount<0)wheelPixels=0;
-            wheelPixels+=amount;int pixels=(int)wheelPixels;wheelPixels-=pixels;
-            if(horizontal){wheelEdgeDelta=0;pageViewport.AutoScrollPosition=new Point(Math.Max(0,Math.Min(maxX,x+pixels)),y);return;}
-            if((delta<0&&y<maxY)||(delta>0&&y>0)){
-                pageViewport.AutoScrollPosition=new Point(x,Math.Max(0,Math.Min(maxY,y+pixels)));wheelEdgeDelta=0;return;
-            }
-            // Stop at the page edge before a later wheel event requests the adjacent page.
-            if(wheelClock.ElapsedMilliseconds<wheelNextFlip){wheelEdgeDelta=0;return;}
-            if((wheelEdgeDelta<0)!=(delta<0))wheelEdgeDelta=0;
-            wheelEdgeDelta+=delta;
-            if(Math.Abs((long)wheelEdgeDelta)<120)return;
-            int target=currentPage+(delta<0?1:-1);wheelEdgeDelta=0;
-            if(target<0||target>=pageCount)return;
-            RequestPage(target);
-            if(loadingPage){wheelLandingPage=target;wheelLandAtBottom=delta>0;wheelNextFlip=wheelClock.ElapsedMilliseconds+300;documentMeta.Text="正在加载第 "+(target+1)+" / "+pageCount+" 页…";}
+            bool horizontal=(modifiers&Keys.Shift)!=0;int x=-pageViewport.AutoScrollPosition.X,y=-pageViewport.AutoScrollPosition.Y;
+            double amount=-delta/120.0*(lines<0?Math.Max(1,(horizontal?pageViewport.ClientSize.Width:pageViewport.ClientSize.Height)-32):lines*Math.Max(16,Font.Height));if(wheelPixels*amount<0)wheelPixels=0;wheelPixels+=amount;int pixels=(int)wheelPixels;wheelPixels-=pixels;
+            int maxX=Math.Max(0,pageViewport.DisplayRectangle.Width-pageViewport.ClientSize.Width),maxY=Math.Max(0,pageViewport.DisplayRectangle.Height-pageViewport.ClientSize.Height);
+            pageViewport.AutoScrollPosition=new Point(Math.Max(0,Math.Min(maxX,x+(horizontal?pixels:0))),Math.Max(0,Math.Min(maxY,y+(horizontal?0:pixels))));pageViewport.Moved(picture);
         }
-        void FinishWheelLanding() {
-            if(wheelLandingPage==currentPage&&pageViewport.Visible&&picture.Image!=null){
-                int bottom=Math.Max(0,pageViewport.DisplayRectangle.Height-pageViewport.ClientSize.Height);
-                pageViewport.AutoScrollPosition=new Point(-pageViewport.AutoScrollPosition.X,wheelLandAtBottom?bottom:0);
-                wheelNextFlip=wheelClock.ElapsedMilliseconds+300;
-            }
-            ResetPageWheel();
-        }
+        void ResetViewPosition(){if(pageViewport.Continuous)pageViewport.ScrollToPage(currentPage,picture);else pageViewport.AutoScrollPosition=Point.Empty;}
         void ApplyPageView() {
             ResetFind();
             bool responsive=!showOriginalLayout && currentFlow!=null && currentFlow.HasContent && !String.IsNullOrWhiteSpace(pageText);
-            if(responsive) RenderFlow(true);
+            if(responsive){pageViewport.ResetDocument();RenderFlow(true);}
+            else if(pageCount>1&&picture.Image!=null){bool first=pageViewport.Configure(pageCount,picture.Image.Size);pageViewport.ActivePage=currentPage;if(currentPageResult!=null)pageViewport.StorePage(currentPage,currentPageResult,picture.Image);if(first)pageViewport.ScrollToPage(currentPage,picture);}
             preview.Visible=responsive;pageViewport.Visible=!responsive;picture.Visible=!responsive;zoomTools.Visible=!responsive;
+            if(pageViewport.Continuous&&!showingCached&&PreviewVersion(currentPath)==pageJobsVersion){
+                for(int index=Math.Max(0,currentPage-1);index<=Math.Min(pageCount-1,currentPage+1);index++){
+                    PreviewJob job;if(index==currentPage||!pageJobs.TryGetValue(index,out job)||!job.Work.IsCompleted||job.Work.IsFaulted||job.Work.IsCanceled||job.Work.Result.ContainsKey("error"))continue;
+                    var result=job.Work.Result;if(!result.ContainsKey("preview")||String.IsNullOrEmpty(Convert.ToString(result["preview"])))continue;
+                    using(var stream=new MemoryStream(Convert.FromBase64String(Convert.ToString(result["preview"]))))using(var image=Image.FromStream(stream))pageViewport.StorePage(index,result,image);
+                }
+            }
             LayoutPageImage();
+            if(pageViewport.Continuous)pageViewport.TrimPages();
             selectText.Text=showOriginalLayout ? "自适应预览" : "原始版式";
             UpdateCopyTools();
         }
@@ -919,20 +963,21 @@ namespace FileLens {
         }
         void RequestPage(int page) {
             if(page<0 || page>=pageCount)return;
+            if(pageViewport.Continuous)pageViewport.ScrollToPage(page,picture);
             ResetPageWheel();
             ResetFind();
             retryTimer.Stop(); retryAttempts = 0; showingCached = false; cacheBanner.Visible = false;
             StartWorker(page);
         }
         void LoadFileAttempt(string path, int page) {
-            ResetPageWheel();wheelNextFlip=0;
+            ResetPageWheel();documentEpoch++;pageViewport.ResetDocument();currentPageResult=null;requestedPage=-1;
             retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
             try { path = Path.GetFullPath(path); } catch (ArgumentException e) { whenAllowed(e); return; }
             sourceIsText = false; fallbackText = "";fallbackFixed=false;hexAvailable=hexExpanded=false;hexToggle.Visible=false; loadingPage=false;
             flowResize.Stop(); currentFlow=null; flowWidth=-1;
             fitWidth=false; fitPage=true; pageZoom=1; pageViewport.AutoScrollPosition=Point.Empty; pageViewport.Visible=false; zoomTools.Visible=false;
             picture.SetTextLayer(null);
-            pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
+            pageText = ""; showOriginalLayout = true; selectText.Text = "自适应预览"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
             generation++; currentPath = path; currentPage = page; pageCount = 0; navigation.Visible = false;ResetFind();UpdatePageNavigation();
             picture.Visible = false; if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
             preview.Visible = true; SetPreviewText("正在读取文件，请稍候…",false); chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
@@ -993,7 +1038,7 @@ namespace FileLens {
         }
         PreviewJob GetPageJob(string python,string script,string file,int page) {
             string version=PreviewVersion(file);
-            if(version!=pageJobsVersion){pageJobs.Clear();pageJobOrder.Clear();pageJobsVersion=version;}
+            if(version!=pageJobsVersion){pageJobs.Clear();pageJobOrder.Clear();pageJobsVersion=version;pageViewport.ClearPageData();}
             PreviewJob job;
             if(version!=null&&pageJobs.TryGetValue(page,out job)){
                 if(!job.Work.IsFaulted&&!job.Work.IsCanceled&&(!job.Work.IsCompleted||!job.Work.Result.ContainsKey("error"))){pageJobOrder.Remove(page);pageJobOrder.Add(page);return job;}
@@ -1013,10 +1058,21 @@ namespace FileLens {
             int target=page+direction;if(target<0||target>=pageCount)target=page-direction;
             if(target<0||target>=pageCount||PreviewVersion(file)==null)return;
             var job=GetPageJob(python,script,file,target);
-            pendingPrefetch=job.Work.ContinueWith(t=>{if(t.IsFaulted){var ignored=t.Exception;}},TaskScheduler.Default);
+            string version=pageJobsVersion;int epoch=documentEpoch;
+            pendingPrefetch=job.Work.ContinueWith(t=>{
+                if(t.IsFaulted){var ignored=t.Exception;return;}
+                if(t.IsCanceled||t.Result.ContainsKey("error")||closing||IsDisposed)return;
+                try{BeginInvoke(new MethodInvoker(delegate{
+                    if(closing||IsDisposed||file!=currentPath||epoch!=documentEpoch||version!=pageJobsVersion||!pageViewport.Continuous||showingCached)return;
+                    var result=t.Result;if(!result.ContainsKey("preview")||String.IsNullOrEmpty(Convert.ToString(result["preview"])))return;
+                    using(var stream=new MemoryStream(Convert.FromBase64String(Convert.ToString(result["preview"]))))using(var image=Image.FromStream(stream))pageViewport.StorePage(target,result,image);
+                    LayoutPageImage();pageViewport.Moved(picture);
+                }));}catch(InvalidOperationException){if(!closing&&!IsDisposed)throw;}
+            },TaskScheduler.Default);
         }
         void StartWorker(int page) {
             loadingPage=true;hexAvailable=hexExpanded=false;hexToggle.Visible=false;pageNumber.Enabled=false;jumpPage.Enabled=false;
+            requestedPage=page;
             int ticket = ++generation;
             string file = currentPath;
             int direction=page<currentPage?-1:1;
@@ -1043,7 +1099,7 @@ namespace FileLens {
                 loadingPage=false;UpdatePageNavigation();
                 previous.Enabled = currentPage > 0; next.Enabled = currentPage + 1 < pageCount;
                 UpdateCopyTools();
-                if (task.IsFaulted) { ResetPageWheel(); details.Text += "\r\n本地识别进程失败或超时。"; documentMeta.Text="本地识别进程失败或超时。";ShowPreviewNotice(documentMeta.Text); return; }
+                if (task.IsFaulted) { ResetPageWheel(); details.Text += "\r\n本地识别进程失败或超时。"; documentMeta.Text="本地识别进程失败或超时。";ShowPreviewNotice(documentMeta.Text);pageViewport.SetPageError(page,documentMeta.Text); return; }
                 var r = task.Result;
                 if (r.ContainsKey("error")) {
                     int code = r.ContainsKey("winerror") ? Convert.ToInt32(r["winerror"]) : 0;
@@ -1059,14 +1115,13 @@ namespace FileLens {
                         string reason = r.ContainsKey("reason") ? Convert.ToString(r["reason"]) : "";
                         details.Text += "\r\n" + r["error"] + (reason.Length > 0 ? "\r\n原因：" + reason : "");
                         documentMeta.Text = Convert.ToString(r["error"]) + (reason.Length > 0 ? "\r\n" + reason : "");
-                        ShowPreviewNotice(documentMeta.Text);
+                        ShowPreviewNotice(documentMeta.Text);pageViewport.SetPageError(page,documentMeta.Text);
                     }
                     return;
                 }
                 ApplyWorkerResult(r);
                 if(picture.Image==null&&!sourceIsText)ShowPreviewNotice("此文件暂不支持正文预览。"+(r.ContainsKey("message")?"\r\n"+Convert.ToString(r["message"]):""));
                 retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
-                FinishWheelLanding();
                 bool visual = r.ContainsKey("preview") && !String.IsNullOrEmpty(Convert.ToString(r["preview"]));
                 if (visual || r.ContainsKey("text_preview") || sourceIsText) SavePreviewAt(r,page,job.RenderedUtc);
                 if(visual)PrefetchPage(python,script,file,page,direction);
@@ -1105,6 +1160,7 @@ namespace FileLens {
                     }
                     preview.Visible = false; picture.Visible = true;
                     picture.SetTextLayer(r.ContainsKey("text_spans") ? r["text_spans"] : null);
+                    currentPageResult=r;
                     currentPage = Convert.ToInt32(r["page"]); pageCount = Convert.ToInt32(r["pages"]);
                     navigation.Visible = pageCount > 0;
                     UpdatePageNavigation();
@@ -1113,6 +1169,7 @@ namespace FileLens {
                     currentFlow=r.ContainsKey("reflow_blocks") ? new ReflowDocument(r["reflow_blocks"],picture.Image) : null;
                     flowWidth=-1;
                     ApplyPageView();
+                    if(pageViewport.Continuous)documentMeta.Text="原始版式 · 连续阅读 · 第 "+(currentPage+1)+" / "+pageCount+" 页"+(r.ContainsKey("message")?" · "+Convert.ToString(r["message"]):"");
                     if (r.ContainsKey("reflow_message")) documentMeta.Text = Convert.ToString(r["reflow_message"]);
                     else if (r.ContainsKey("text_message")) documentMeta.Text = Convert.ToString(r["text_message"]);
                     else if (pageCount > 0 && String.IsNullOrWhiteSpace(pageText)) documentMeta.Text = "本页没有可提取文字，可复制图片。";
@@ -1125,6 +1182,7 @@ namespace FileLens {
                 Text=fallbackText, FixedColumns=fallbackFixed, Details=details.Text, Stats=fileStats.Text, Result=result });
         }
         void HandleLocked(int page) {
+            pageViewport.ClearPageData();
             retryPage = page;
             bool loaded = false;
             var cached = previewCache.Get(currentPath,page);
@@ -1153,7 +1211,6 @@ namespace FileLens {
                 retryTimer.Start();
             } else cacheBanner.Text += "已重试 " + MaxRetries + " 次，自动重试已停止。保存或释放文件后重新打开。";
             cacheBanner.Visible = true;
-            FinishWheelLanding();
             previous.Enabled = pageCount>0 && currentPage>0; next.Enabled=pageCount>0 && currentPage+1<pageCount;
             UpdateCopyTools();
         }

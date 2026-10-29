@@ -64,11 +64,11 @@ class NavigationTests {
   number.Text="1";Check((bool)Call(w,"JumpToPage")&&(int)Get(w,"generation")==generation,"Jumping to current page avoids reload");
   var tools=(Control)Get(w,"zoomTools");Button width=null;foreach(Control child in tools.Controls)if(child.Text=="适应宽度")width=(Button)child;
   Check(width!=null,"Fit-width control exists");width.PerformClick();Pump();var viewport=(Panel)Get(w,"pageViewport");
-  Check((bool)Get(w,"fitWidth")&&Math.Abs(pic.Width-viewport.ClientSize.Width)<=3&&!viewport.HorizontalScroll.Visible,"Fit width fills available width without horizontal scrollbar");
+  Check((bool)Get(w,"fitWidth")&&Math.Abs(pic.Width-viewport.ClientSize.Width)<=28&&!viewport.HorizontalScroll.Visible,"Fit width fills available width without horizontal scrollbar");
   w.Key(Keys.Control|Keys.F);input.Text="alpha";Call(w,"FindMatch",1);Check(pic.SelectedText=="alpha","Image search highlights first text span");
   Call(w,"FindMatch",1);Check(pic.SelectedText=="alpha"&&viewport.AutoScrollPosition.Y<0,"Image search scrolls lower match into view");
   input.Text="beta\r\nalpha";Call(w,"FindMatch",1);Check(pic.SelectedText=="beta\r\nalpha","Search maps spaces and line breaks to character boxes");
-  w.Size=new Size(760,560);Pump();Check(Math.Abs(pic.Width-viewport.ClientSize.Width)<=3,"Fit width tracks window resize");
+  w.Size=new Size(760,560);Pump();Check(Math.Abs(pic.Width-viewport.ClientSize.Width)<=28,"Fit width tracks window resize");
   foreach(Control child in tools.Controls)Check(child.Right<=tools.ClientSize.Width&&child.Bottom<=tools.ClientSize.Height,"Narrow zoom toolbar does not clip: "+child.Text);
   var navigation=(Control)Get(w,"navigation");foreach(Control child in navigation.Controls)Check(child.Right<=navigation.ClientSize.Width&&child.Bottom<=navigation.ClientSize.Height,"Narrow pager does not clip");
   var find=(Control)Get(w,"findBar");foreach(Control child in find.Controls)Check(child.Right<=find.ClientSize.Width&&child.Bottom<=find.ClientSize.Height,"Narrow search does not clip");
@@ -76,8 +76,8 @@ class NavigationTests {
   using(var capture=new Bitmap(w.Width,w.Height)){w.DrawToBitmap(capture,new Rectangle(Point.Empty,w.Size));capture.Save("Assets/ui-navigation-narrow.png");}
   w.Key(Keys.Control|Keys.D0);Check((bool)Get(w,"fitPage")&&!(bool)Get(w,"fitWidth"),"Fit-window shortcut clears fit-width mode");
   width.PerformClick();Call(w,"ZoomPage",1.0,new Point(20,20));Check(!(bool)Get(w,"fitWidth"),"Manual zoom exits fit-width mode");
-  var oldImage=pic.Image;pic.Image=new Bitmap(800,100);oldImage.Dispose();width.PerformClick();Pump();Check(Math.Abs(pic.Width-viewport.ClientSize.Width)<=3&&!viewport.HorizontalScroll.Visible,"Short landscape fills width after portrait scrolling");
-  Call(w,"ZoomPage",4.0,new Point(20,20));width.PerformClick();Pump();Check(Math.Abs(pic.Width-viewport.ClientSize.Width)<=3&&!viewport.HorizontalScroll.Visible,"Fit width removes stale horizontal scrolling");
+  var oldImage=pic.Image;pic.Image=new Bitmap(800,100);oldImage.Dispose();width.PerformClick();Pump();Check(Math.Abs(pic.Width-viewport.ClientSize.Width)<=28&&!viewport.HorizontalScroll.Visible,"Short landscape fills width after portrait scrolling");
+  Call(w,"ZoomPage",4.0,new Point(20,20));width.PerformClick();Pump();Check(Math.Abs(pic.Width-viewport.ClientSize.Width)<=28&&!viewport.HorizontalScroll.Visible,"Fit width removes stale horizontal scrolling");
   pic.SetTextLayer(null);input.Text="alpha";Check(!(bool)Call(w,"FindMatch",1),"Image without text has no fake matches");Check(!pic.SelectTextRange(-1,3)&&!pic.SelectTextRange(0,0),"Invalid text range is rejected");w.Key(Keys.Escape);
  }
  static void RealPdfTests(FeatureWindow w,string path){

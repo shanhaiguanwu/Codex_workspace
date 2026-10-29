@@ -20,7 +20,7 @@ class UIReview {
             typeof(SelectablePictureBox).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(picture,new object[]{new MouseEventArgs(MouseButtons.Left,1,point.X,point.Y,0)});
         }
     }
-    [STAThread] static void Main() {
+    [STAThread] static void Run() {
         Application.EnableVisualStyles();
         using (var chart = new ByteChart()) {
             chart.SetData(new byte[] { 0, 31, 32, 255 });
@@ -64,9 +64,8 @@ class UIReview {
             var meta = (Label)typeof(MainWindow).GetField("documentMeta", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
             foreach (string office in new string[] { "layout.docx", "layout.doc", "workbook.xlsx", "workbook.xls", "slides.pptx", "slides.ppt" }) {
                 method.Invoke(window, new object[] { "Assets/test-fixtures/office/" + office });
-                WaitFor(delegate { return preview.Visible && !picture.Visible && picture.Image != null && meta.Text.Contains("Office 内容预览") && select.Enabled && copy.Enabled; });
-                Check(preview.WordWrap && preview.Visible && !picture.Visible,"Default Office page reflows without switching");
-                select.PerformClick();
+                WaitFor(delegate { return picture.Visible && picture.Image != null && meta.Text.Contains("Office 内容预览") && select.Enabled && copy.Enabled; });
+                Check(picture.Visible&&!preview.Visible,"Office defaults to original continuous layout");
                 Check(!preview.Visible, "Original layout remains available: " + office);
                 var layer=(SelectablePictureBox)picture;
                 Check(layer.TextLayer.Count>5,"Office has native character boxes");
@@ -102,11 +101,10 @@ class UIReview {
             WaitFor(delegate { return (int)currentPage.GetValue(window) == 1 && !next.Enabled; });
             Check(!next.Enabled, "PDF last page disables next");
             method.Invoke(window, new object[] { "Assets/test-fixtures/ocr/中文图片.png" });
-            WaitFor(delegate { return preview.Visible && !picture.Visible && select.Enabled && copy.Enabled && meta.Text.Contains("OCR"); });
+            WaitFor(delegate { return picture.Visible && select.Enabled && copy.Enabled && meta.Text.Contains("OCR"); });
             Check(((string)contentToCopy.Invoke(window, null)).Contains("中文内容可以选择复制"), "Image OCR text available for copy");
             Check(copy.Text == "复制文字" && copyImage.Enabled, "Image supports both text and image copy");
-            Check(preview.WordWrap && preview.Visible,"OCR image opens in responsive layout by default");
-            select.PerformClick();
+            Check(picture.Visible&&!preview.Visible,"OCR image opens in original layout by default");
             DragOnPage(picture,1,3);
             Check(picture.Visible && !preview.Visible && (string)contentToCopy.Invoke(window,null)=="片文字","Image supports partial drag on original pixels");
             using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,new Rectangle(0,0,window.Width,window.Height));image.Save("Assets/ui-drag-image.png");}
@@ -130,9 +128,8 @@ class UIReview {
             preview.Select(0, Math.Min(5, preview.TextLength));
             Check((string)contentToCopy.Invoke(window, null) == preview.SelectedText, "Image OCR selection copy");
             method.Invoke(window, new object[] { "Assets/test-fixtures/ocr/扫描文件.pdf" });
-            WaitFor(delegate { return preview.Visible && !picture.Visible && navigation.Visible && select.Enabled && copy.Enabled && meta.Text.Contains("OCR"); });
+            WaitFor(delegate { return picture.Visible && navigation.Visible && select.Enabled && copy.Enabled && meta.Text.Contains("OCR"); });
             Check(((string)contentToCopy.Invoke(window, null)).Contains("12345"), "Scanned PDF first page copy");
-            select.PerformClick();
             DragOnPage(picture,1,3);
             next.PerformClick();
             Check(!((SelectablePictureBox)picture).HasSelection,"Page change immediately clears drag selection");
@@ -151,4 +148,5 @@ class UIReview {
         }
         Console.WriteLine("UI checks passed: chart boundaries/reset, document loading, compact layout, border redraw, repeated resizing, six Office format integration, image switch, PDF paging, Chinese/English image OCR, scanned PDF OCR selection and page copy, original-page drag selection.");
     }
+[STAThread] static int Main(){try{Control.CheckForIllegalCrossThreadCalls=true;Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Run();return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}}
 }

@@ -35,7 +35,7 @@ class PreviewFixTests {
      }
      Check(Convert.ToBase64String(before)==Convert.ToBase64String(File.ReadAllBytes(path)),"Original file unchanged");
     }
-    ((Button)Field(window,"selectText")).PerformClick();Application.DoEvents();
+    if(!viewport.Visible)((Button)Field(window,"selectText")).PerformClick();Application.DoEvents();
     Check(viewport.Visible&&picture.Visible&&!preview.Visible,"Original layout visible");
     picture.SelectAllText();string selected=picture.SelectedText;Check(selected.Length>0,"Original text selection");
     Point center=new Point(viewport.ClientSize.Width/2,viewport.ClientSize.Height/2);
@@ -51,14 +51,14 @@ class PreviewFixTests {
     Call(window,"ZoomPage",.01,center);Check((double)Field(window,"pageZoom")==.1,"Zoom minimum");
     typeof(MainWindow).GetField("fitPage",Flags).SetValue(window,true);Call(window,"LayoutPageImage");Application.DoEvents();
     Check(picture.Width<=viewport.ClientSize.Width&&picture.Height<=viewport.ClientSize.Height,"Fit removes clipping after zoom");
-    Check(!viewport.HorizontalScroll.Visible&&!viewport.VerticalScroll.Visible,"Fit removes scrollbars");
+    Check(!viewport.HorizontalScroll.Visible&&(((PageViewport)viewport).Continuous||!viewport.VerticalScroll.Visible),"Fit removes horizontal clipping while continuous document retains vertical scroll");
     using(var capture=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(capture,new Rectangle(Point.Empty,window.Size));capture.Save("Assets/ui-preview-fit.png");}
     Call(window,"ZoomPage",1.5,center);((Button)Field(window,"next")).PerformClick();
     Wait(delegate{return (int)Field(window,"currentPage")==1;});
     Check((double)Field(window,"pageZoom")==1.5&&!picture.HasSelection,"Page turn preserves zoom and clears stale selection");
     typeof(MainWindow).GetField("fitPage",Flags).SetValue(window,true);Call(window,"LayoutPageImage");
     window.Width=800;Application.DoEvents();Check(picture.Width<=viewport.ClientSize.Width,"Fit follows window resize");
-    ((Button)Field(window,"selectText")).PerformClick();Application.DoEvents();Check(preview.Visible&&!viewport.Visible,"Responsive view still works");
+    ((Button)Field(window,"selectText")).PerformClick();Application.DoEvents();Check(preview.Visible&&!viewport.Visible,"Responsive view still works: page="+Field(window,"currentPage")+" original="+Field(window,"showOriginalLayout")+" text="+((string)Field(window,"pageText")).Length+" visible="+preview.Visible+" button="+((Button)Field(window,"selectText")).Enabled);
     string textPath=Path.Combine(temporary,"editing.txt");File.WriteAllText(textPath,"saved text");
     using(var holder=new FileStream(textPath,FileMode.Open,FileAccess.ReadWrite,FileShare.Read|FileShare.Delete)){
      Call(window,"LoadFile",textPath);Check(preview.Text.Contains("saved text"),"Editor-open text preview");

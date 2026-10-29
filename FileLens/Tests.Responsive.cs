@@ -41,7 +41,10 @@ class ResponsiveTests {
    var copy=typeof(MainWindow).GetMethod("ContentToCopy",flags);
    var flowWidth=typeof(MainWindow).GetField("flowWidth",flags);
    load.Invoke(window,new object[]{"Assets/test-fixtures/office/responsive.docx"});
-   Wait(delegate{return picture.Image!=null&&preview.Visible&&!picture.Visible&&preview.Text.Contains("这是默认预览中的正文");});
+   Wait(delegate{return picture.Image!=null;});
+   Check(picture.Visible&&!preview.Visible,"Original layout is default");
+   ((Button)typeof(MainWindow).GetField("selectText",flags).GetValue(window)).PerformClick();
+   Wait(delegate{return preview.Visible&&!picture.Visible&&preview.Text.Contains("这是默认预览中的正文");});
    Check(preview.WordWrap,"Default page must wrap without a mode switch");
    Check(preview.Rtf.Contains(@"\pict"),"Default page keeps an embedded picture");
    Check(preview.Rtf.Contains(@"\cellx"),"Default page keeps a responsive table");
@@ -58,12 +61,14 @@ class ResponsiveTests {
    Capture(window,preview,"Assets/ui-responsive-narrow.png");
    foreach(string file in new string[]{"Assets/test-fixtures/office/workbook.xlsx","Assets/test-fixtures/office/slides.pptx","Assets/test-fixtures/ocr/中文图片.png","Assets/test-fixtures/ocr/扫描文件.pdf"}){
     load.Invoke(window,new object[]{file});
-    Wait(delegate{return picture.Image!=null&&preview.Visible&&!picture.Visible&&preview.TextLength>10;});
+    Wait(delegate{return picture.Image!=null;});
+    ((Button)typeof(MainWindow).GetField("selectText",flags).GetValue(window)).PerformClick();
+    Wait(delegate{return preview.Visible&&!picture.Visible&&preview.TextLength>10;});
     Check(preview.WordWrap,"Default reflow on "+file);
     Console.WriteLine("Default responsive preview passed: "+file);
    }
    window.Close();
   }
-  Console.WriteLine("Responsive checks passed: default page, inline image, table, width reflow, stable copy and direct selection. No view toggle was used.");
+  Console.WriteLine("Responsive checks passed: default page, inline image, table, width reflow, stable copy and direct selection. Adaptive view was explicitly selected.");
  }
 }
