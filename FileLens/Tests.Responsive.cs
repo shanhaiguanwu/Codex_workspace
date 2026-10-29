@@ -29,6 +29,8 @@ class ResponsiveTests {
   }
  }
  [STAThread] static void Main(){
+  Control.CheckForIllegalCrossThreadCalls = true;
+  Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
   Application.EnableVisualStyles();
   using(var window=new MainWindow(null)){
    window.StartPosition=FormStartPosition.Manual;window.Location=new Point(-3000,-3000);window.Show();Application.DoEvents();

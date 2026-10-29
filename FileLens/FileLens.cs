@@ -124,6 +124,14 @@ namespace FileLens {
         bool dragging;
         Point dragStart;
         public event EventHandler SelectionChanged;
+        public event MouseEventHandler ZoomWheel;
+        protected override void OnMouseWheel(MouseEventArgs e) {
+            if ((ModifierKeys & Keys.Control) != 0) {
+                if (ZoomWheel != null) ZoomWheel(this, e);
+                return;
+            }
+            base.OnMouseWheel(e);
+        }
         public IList<PageTextSpan> TextLayer { get { return spans.AsReadOnly(); } }
         public bool HasSelection { get { return anchor >= 0 && head >= 0; } }
         public SelectablePictureBox() {
@@ -330,6 +338,11 @@ namespace FileLens {
         RichTextBox preview = new RichTextBox();
         readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
         SelectablePictureBox picture = new SelectablePictureBox();
+        Panel pageViewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
+        FlowLayoutPanel zoomTools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, Visible = false };
+        Label zoomLabel = new Label { AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
+        double pageZoom = 1;
+        bool fitPage = true, layingOutPage, closing;
         Panel navigation = new Panel();
         Button previous = new Button(), next = new Button();
         Label pageLabel = new Label();
@@ -393,7 +406,20 @@ namespace FileLens {
             preview.ScrollBars = RichTextBoxScrollBars.Vertical; preview.WordWrap = true; preview.Font = readingFont;
             preview.RightMargin = 0;
             SetPreviewText("欢迎来到 FileLens\r\n\r\n把文件放进阅读的空间。\r\n\r\n点击左侧「打开文件」，或按 Ctrl+O。\r\n\r\n支持文本、图片、PDF 和 Office 文件预览。", false);
-            picture.Dock = DockStyle.Fill; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.BackColor = Color.White; picture.Visible = false;
+            picture.Dock = DockStyle.None; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.BackColor = Color.White; picture.Visible = false;
+            pageViewport.Controls.Add(picture);
+            pageViewport.Resize += delegate { LayoutPageImage(); };
+            var zoomOut = ActionButton("−"); zoomOut.Width = 36; zoomOut.Height = 30;
+            var zoomIn = ActionButton("＋"); zoomIn.Width = 36; zoomIn.Height = 30;
+            var actualSize = ActionButton("100%"); actualSize.Width = 60; actualSize.Height = 30;
+            var fit = ActionButton("适应窗口"); fit.Width = 86; fit.Height = 30;
+            zoomOut.AccessibleName = "缩小原始页面"; zoomIn.AccessibleName = "放大原始页面";
+            zoomOut.Click += delegate { ZoomPage(pageZoom / 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
+            zoomIn.Click += delegate { ZoomPage(pageZoom * 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
+            actualSize.Click += delegate { ZoomPage(1, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
+            fit.Click += delegate { fitPage = true; pageViewport.AutoScrollPosition = Point.Empty; LayoutPageImage(); };
+            picture.ZoomWheel += delegate(object sender, MouseEventArgs e) { ZoomPage(pageZoom * (e.Delta > 0 ? 1.25 : .8), pageViewport.PointToClient(picture.PointToScreen(e.Location))); };
+            zoomTools.Controls.AddRange(new Control[] { zoomOut, zoomIn, actualSize, fit, zoomLabel });
             navigation.Dock = DockStyle.Bottom; navigation.Height = 47; navigation.Visible = false;
             previous.Text = "← 上一页"; next.Text = "下一页 →";
             foreach (Button b in new Button[] { previous, next }) { b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.ForeColor = accent; b.Cursor = Cursors.Hand; }
@@ -413,20 +439,39 @@ namespace FileLens {
             copyImage = ActionButton("复制图片"); copyImage.SetBounds(224, 0, 100, 32); copyImage.Enabled = false;
             copyImage.Click += delegate { CopyImage(); };
             readingTools.Controls.Add(selectText); readingTools.Controls.Add(copyContent); readingTools.Controls.Add(copyImage);
-            sheet.Controls.Add(picture); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(readingTools);
+            sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools);
             workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(top);
             Controls.Add(workspace); Controls.Add(sidebar);
             Resize += delegate { inspector.Visible = ClientSize.Width >= 1000; };
-            FormClosed += delegate { generation++; flowResize.Stop(); flowResize.Dispose(); if (picture.Image != null) picture.Image.Dispose(); readingFont.Dispose(); columnsFont.Dispose(); };
             open.Click += delegate { ChooseFile(); };
             Shown += delegate { preview.Select(0, 0); open.Focus(); };
             details.Text = "格式、内容识别与扩展名比较将在打开文件后显示。";
             if (!String.IsNullOrEmpty(file)) Shown += delegate { LoadFile(file); };
         }
+        protected override void Dispose(bool disposing) {
+            if (disposing && !IsDisposed) {
+                closing = true; generation++; flowResize.Stop(); flowResize.Dispose();
+                Image image = picture.Image;
+                base.Dispose(true);
+                if (image != null) image.Dispose();
+                readingFont.Dispose(); columnsFont.Dispose();
+            } else base.Dispose(disposing);
+        }
+        protected override void OnFormClosing(FormClosingEventArgs e) {
+            closing = true; generation++; flowResize.Stop();
+            base.OnFormClosing(e);
+            if (e.Cancel) closing = false;
+        }
         void ChooseFile() {
             using (OpenFileDialog dialog = new OpenFileDialog()) if (dialog.ShowDialog(this) == DialogResult.OK) LoadFile(dialog.FileName);
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (picture.Visible && picture.Image != null) {
+                Point center = new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2);
+                if (keyData == (Keys.Control | Keys.Add) || keyData == (Keys.Control | Keys.Oemplus) || keyData == (Keys.Control | Keys.Shift | Keys.Oemplus)) { ZoomPage(pageZoom*1.25, center); return true; }
+                if (keyData == (Keys.Control | Keys.Subtract) || keyData == (Keys.Control | Keys.OemMinus)) { ZoomPage(pageZoom/1.25, center); return true; }
+                if (keyData == (Keys.Control | Keys.D0)) { fitPage=true; pageViewport.AutoScrollPosition=Point.Empty; LayoutPageImage(); return true; }
+            }
             if (keyData == (Keys.Control | Keys.O)) { ChooseFile(); return true; }
             if (keyData == (Keys.Control | Keys.C) && picture.Visible) { if (copyContent.Enabled) CopyContent(); else CopyImage(); return true; }
             if (keyData == (Keys.Control | Keys.A) && picture.Visible) { picture.SelectAllText(); return true; }
@@ -481,10 +526,41 @@ namespace FileLens {
             flowWidth=preview.Width;
             start=Math.Min(start,preview.TextLength);preview.Select(start,Math.Min(length,preview.TextLength-start));
         }
+        void LayoutPageImage() {
+            if (closing || Disposing || IsDisposed || pageViewport.Disposing || pageViewport.IsDisposed || picture.Disposing || picture.IsDisposed || layingOutPage || picture.Image == null || !pageViewport.Visible) return;
+            layingOutPage = true;
+            try {
+                if (fitPage) {
+                    pageViewport.AutoScrollPosition = Point.Empty;
+                    pageViewport.AutoScrollMinSize = Size.Empty;
+                    // Include space occupied by old scrollbars when returning to fit mode.
+                    int width = pageViewport.ClientSize.Width + (pageViewport.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0);
+                    int height = pageViewport.ClientSize.Height + (pageViewport.HorizontalScroll.Visible ? SystemInformation.HorizontalScrollBarHeight : 0);
+                    pageZoom = Math.Min((double)Math.Max(1,width-2)/picture.Image.Width, (double)Math.Max(1,height-2)/picture.Image.Height);
+                }
+                Size size = new Size(Math.Max(1,(int)Math.Round(picture.Image.Width*pageZoom)), Math.Max(1,(int)Math.Round(picture.Image.Height*pageZoom)));
+                pageViewport.AutoScrollMinSize = size;
+                picture.Size = size;
+                Point scroll = pageViewport.AutoScrollPosition;
+                picture.Location = new Point(Math.Max(0,(pageViewport.ClientSize.Width-size.Width)/2)+scroll.X,
+                                             Math.Max(0,(pageViewport.ClientSize.Height-size.Height)/2)+scroll.Y);
+                zoomLabel.Text = Math.Round(pageZoom*100) + "%" + (fitPage ? " · 适应" : "");
+            } finally { layingOutPage = false; }
+        }
+        void ZoomPage(double zoom, Point anchor) {
+            if (picture.Image == null) return;
+            double x = (double)(anchor.X-picture.Left)/Math.Max(1,picture.Width);
+            double y = (double)(anchor.Y-picture.Top)/Math.Max(1,picture.Height);
+            fitPage = false; pageZoom = Math.Max(.1,Math.Min(4,zoom));
+            pageViewport.AutoScrollPosition = Point.Empty;
+            LayoutPageImage();
+            pageViewport.AutoScrollPosition = new Point(Math.Max(0,(int)Math.Round(x*picture.Width-anchor.X)),Math.Max(0,(int)Math.Round(y*picture.Height-anchor.Y)));
+        }
         void ApplyPageView() {
             bool responsive=!showOriginalLayout && currentFlow!=null && currentFlow.HasContent && !String.IsNullOrWhiteSpace(pageText);
             if(responsive) RenderFlow(true);
-            preview.Visible=responsive;picture.Visible=!responsive;
+            preview.Visible=responsive;pageViewport.Visible=!responsive;picture.Visible=!responsive;zoomTools.Visible=!responsive;
+            LayoutPageImage();
             selectText.Text=showOriginalLayout ? "自适应预览" : "原始版式";
             UpdateCopyTools();
         }
@@ -517,6 +593,7 @@ namespace FileLens {
         }
         void LoadFile(string path) {
             flowResize.Stop(); currentFlow=null; flowWidth=-1;
+            fitPage=true; pageZoom=1; pageViewport.AutoScrollPosition=Point.Empty; pageViewport.Visible=false; zoomTools.Visible=false;
             picture.SetTextLayer(null);
             pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
             generation++; currentPath = path; currentPage = 0; pageCount = 0; navigation.Visible = false;
@@ -526,7 +603,7 @@ namespace FileLens {
                 FileAttributes attrs = File.GetAttributes(path);
                 if ((attrs & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) != 0) throw new IOException("仅支持普通文件，不支持目录或链接。");
                 byte[] data; long length;
-                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
                     length = stream.Length;
                     int count = (int)Math.Min(length, Limit + 1L);
                     data = new byte[count]; int n = 0, read;
@@ -578,7 +655,9 @@ namespace FileLens {
             picture.ClearSelection();
             previous.Enabled = false; next.Enabled = false; copyContent.Enabled = false; selectText.Enabled = false; copyImage.Enabled = false;
             Task.Factory.StartNew(delegate { return RunWorker(python, script, file, page); }).ContinueWith(task => {
-                if (ticket != generation || IsDisposed) return;
+                if (IsDisposed || Disposing || closing) return;
+                try { BeginInvoke(new MethodInvoker(delegate {
+                if (ticket != generation || closing || IsDisposed || Disposing) return;
                 previous.Enabled = currentPage > 0; next.Enabled = currentPage + 1 < pageCount;
                 UpdateCopyTools();
                 if (task.IsFaulted) { details.Text += "\r\n本地识别进程失败或超时。"; return; }
@@ -599,7 +678,7 @@ namespace FileLens {
                     flowResize.Stop(); currentFlow=null; flowWidth=-1;
                     pageCount = 0; pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式";
                     SetPreviewText(Convert.ToString(r["text_preview"]).Replace("\r\n", "\n").Replace("\n", "\r\n"), false);
-                    preview.Select(0, 0); preview.Visible = true; picture.Visible = false; navigation.Visible = false;
+                    preview.Select(0, 0); preview.Visible = true; picture.Visible = false; pageViewport.Visible = false; zoomTools.Visible = false; navigation.Visible = false;
                     UpdateCopyTools();
                 }
                 if (r.ContainsKey("preview") && Convert.ToString(r["preview"]).Length > 0) {
@@ -621,7 +700,10 @@ namespace FileLens {
                     else if (r.ContainsKey("text_message")) documentMeta.Text = Convert.ToString(r["text_message"]);
                     else if (pageCount > 0 && String.IsNullOrWhiteSpace(pageText)) documentMeta.Text = "本页没有可提取文字，可复制图片。";
                 }
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+                })); } catch (InvalidOperationException) {
+                    if (!IsDisposed && !Disposing && !closing) throw;
+                }
+            }, TaskScheduler.Default);
         }
         static Dictionary<string, object> RunWorker(string python, string script, string file, int page) {
             var serializer = new JavaScriptSerializer(); serializer.MaxJsonLength = 20 * 1024 * 1024;
@@ -633,7 +715,8 @@ namespace FileLens {
             using (var process = Process.Start(start)) {
                 var output = process.StandardOutput.ReadToEndAsync();
                 var errors = process.StandardError.ReadToEndAsync();
-                process.StandardInput.Write(serializer.Serialize(new Dictionary<string, object> { { "path", file }, { "page", page } }));
+                byte[] request = Encoding.UTF8.GetBytes(serializer.Serialize(new Dictionary<string, object> { { "path", file }, { "page", page } }));
+                process.StandardInput.BaseStream.Write(request, 0, request.Length);
                 process.StandardInput.Close();
                 if (!process.WaitForExit(105000)) { process.Kill(); throw new TimeoutException(); }
                 string json = output.Result; string ignored = errors.Result;
@@ -643,7 +726,8 @@ namespace FileLens {
         }
         void whenAllowed(Exception e) {
             if (!(e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException || e is System.Security.SecurityException)) throw e;
-            details.Text = "无法读取文件：" + e.Message; preview.Text = "";
+            int code = e.HResult & 0xffff;
+            details.Text = code == 32 || code == 33 ? "文件被其它应用独占，暂时无法读取。请在原应用中保存并关闭文件后重试。" : "无法读取文件：" + e.Message; preview.Text = "";
         }
     }
 }
