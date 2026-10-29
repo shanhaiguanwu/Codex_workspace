@@ -121,8 +121,13 @@ namespace FileLens {
     public class SelectablePictureBox : PictureBox {
         readonly List<PageTextSpan> spans = new List<PageTextSpan>();
         int anchor = -1, head = -1;
-        bool dragging;
-        Point dragStart;
+        bool dragging, panning, panKey;
+        bool panMode;
+        Point dragStart, panStart, panScroll;
+        MouseButtons panButton;
+        public bool PanMode { get { return panMode; } set { panMode=value; Cursor=value||panKey ? Cursors.SizeAll : Cursors.Default; } }
+        public void SetPanKey(bool pressed) { panKey=pressed; if(!panning)Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default; }
+        public void CancelPan() { panning=false; dragging=false; panKey=false; Capture=false; Cursor=panMode ? Cursors.SizeAll : Cursors.Default; }
         public event EventHandler SelectionChanged;
         public event MouseEventHandler ZoomWheel;
         protected override void OnMouseWheel(MouseEventArgs e) {
@@ -137,7 +142,7 @@ namespace FileLens {
         public SelectablePictureBox() {
             SetStyle(ControlStyles.Selectable | ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             TabStop = true;
-            AccessibleName = "原页面，可拖选文字后复制";
+            AccessibleName = "原页面，可选文字；中键或空格加左键拖动页面";
         }
         public RectangleF ImageBounds {
             get {
@@ -165,7 +170,7 @@ namespace FileLens {
             }
         }
         void Changed() { Invalidate(); if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty); }
-        public void ClearSelection() { anchor = head = -1; dragging = false; Capture = false; Changed(); }
+        public void ClearSelection() { anchor = head = -1; CancelPan(); Changed(); }
         public void SelectAllText() { if (spans.Count > 0) { anchor=0; head=spans.Count-1; Changed(); } }
         public void SetTextLayer(object data) {
             ClearSelection(); spans.Clear();
@@ -206,8 +211,17 @@ namespace FileLens {
         }
         protected override void OnMouseDown(MouseEventArgs e) {
             base.OnMouseDown(e);
+            Focus();
+            var viewport = Parent as Panel;
+            if (Image != null && viewport != null && viewport.AutoScroll && (e.Button==MouseButtons.Middle || (e.Button==MouseButtons.Left && (panMode || panKey || spans.Count==0)))) {
+                dragging=false; panning=true; panButton=e.Button;
+                // The picture moves while scrolling, so use stable screen coordinates for the drag delta.
+                panStart=PointToScreen(e.Location);
+                panScroll=new Point(-viewport.AutoScrollPosition.X,-viewport.AutoScrollPosition.Y);
+                Capture=true; Cursor=Cursors.SizeAll; return;
+            }
             if (e.Button != MouseButtons.Left) return;
-            Focus(); ClearSelection();
+            ClearSelection();
             if (!ImageBounds.Contains(e.Location)) return;
             anchor=head=Nearest(e.Location);
             if (anchor<0) return;
@@ -215,22 +229,32 @@ namespace FileLens {
         }
         protected override void OnMouseMove(MouseEventArgs e) {
             base.OnMouseMove(e);
+            if (panning) {
+                var viewport=Parent as Panel;
+                if (viewport==null) { CancelPan(); return; }
+                Point point=PointToScreen(e.Location);
+                int x=Math.Max(0,Math.Min(Math.Max(0,viewport.DisplayRectangle.Width-viewport.ClientSize.Width),panScroll.X+panStart.X-point.X));
+                int y=Math.Max(0,Math.Min(Math.Max(0,viewport.DisplayRectangle.Height-viewport.ClientSize.Height),panScroll.Y+panStart.Y-point.Y));
+                viewport.AutoScrollPosition=new Point(x,y); return;
+            }
             if (dragging) {
                 int next=Nearest(e.Location);
                 if (next>=0 && next!=head) { head=next; Changed(); }
             } else {
                 int nearest=Nearest(e.Location);
-                Cursor=nearest>=0 && ScreenBox(spans[nearest]).Contains(e.Location) ? Cursors.IBeam : Cursors.Default;
+                Cursor=panMode||panKey||spans.Count==0 ? Cursors.SizeAll : nearest>=0 && ScreenBox(spans[nearest]).Contains(e.Location) ? Cursors.IBeam : Cursors.Default;
             }
         }
         protected override void OnMouseUp(MouseEventArgs e) {
             base.OnMouseUp(e);
+            if (panning && e.Button==panButton) { panning=false; Capture=false; Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default; return; }
             if (e.Button!=MouseButtons.Left || !dragging) return;
             head=Nearest(e.Location); dragging=false; Capture=false;
             if (Math.Abs(e.X-dragStart.X)+Math.Abs(e.Y-dragStart.Y)<3) anchor=head=-1;
             Changed();
         }
-        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) dragging=false; }
+        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) { dragging=false; panning=false; Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default; } }
+        protected override void OnLostFocus(EventArgs e) { CancelPan(); base.OnLostFocus(e); }
         protected override void OnPaint(PaintEventArgs e) {
             base.OnPaint(e);
             if (!HasSelection || Image==null) return;
@@ -481,6 +505,9 @@ namespace FileLens {
             var zoomOut = ActionButton("−"); zoomOut.Width = 36; zoomOut.Height = 30;
             var zoomIn = ActionButton("＋"); zoomIn.Width = 36; zoomIn.Height = 30;
             var actualSize = ActionButton("100%"); actualSize.Width = 60; actualSize.Height = 30;
+            var pan = ActionButton("拖动"); pan.Width=60; pan.Height=30;
+            pan.AccessibleDescription="切换左键拖动页面；也可用中键或空格加左键拖动。";
+            pan.Click += delegate { picture.PanMode=!picture.PanMode; pan.BackColor=picture.PanMode ? Color.Black : Color.White; pan.ForeColor=picture.PanMode ? Color.White : Color.Black; pan.FlatAppearance.MouseOverBackColor=pan.BackColor; pan.FlatAppearance.MouseDownBackColor=pan.BackColor; picture.Focus(); };
             var fit = ActionButton("适应窗口"); fit.Width = 86; fit.Height = 30;
             zoomOut.AccessibleName = "缩小原始页面"; zoomIn.AccessibleName = "放大原始页面";
             zoomOut.Click += delegate { ZoomPage(pageZoom / 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
@@ -488,7 +515,7 @@ namespace FileLens {
             actualSize.Click += delegate { ZoomPage(1, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
             fit.Click += delegate { fitPage = true; pageViewport.AutoScrollPosition = Point.Empty; LayoutPageImage(); };
             picture.ZoomWheel += delegate(object sender, MouseEventArgs e) { ZoomPage(pageZoom * (e.Delta > 0 ? 1.25 : .8), pageViewport.PointToClient(picture.PointToScreen(e.Location))); };
-            zoomTools.Controls.AddRange(new Control[] { zoomOut, zoomIn, actualSize, fit, zoomLabel });
+            zoomTools.Controls.AddRange(new Control[] { zoomOut, zoomIn, actualSize, fit, pan, zoomLabel });
             navigation.Dock = DockStyle.Bottom; navigation.Height = 47; navigation.Visible = false;
             previous.Text = "← 上一页"; next.Text = "下一页 →";
             foreach (Button b in new Button[] { previous, next }) { b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.ForeColor = accent; b.Cursor = Cursors.Hand; }
@@ -499,7 +526,7 @@ namespace FileLens {
             var readingTools = new Panel { Dock = DockStyle.Top, Height = 44 };
             selectText = ActionButton("原始版式"); selectText.SetBounds(0, 0, 100, 32); selectText.Enabled = false;
             copyContent = ActionButton("复制内容"); copyContent.SetBounds(112, 0, 100, 32); copyContent.Enabled = false;
-            selectText.Click += delegate { showOriginalLayout = !showOriginalLayout; ApplyPageView(); if (!showOriginalLayout) preview.Focus(); };
+            selectText.Click += delegate { showOriginalLayout = !showOriginalLayout; ApplyPageView(); if (!showOriginalLayout) preview.Focus(); else picture.Focus(); };
             copyContent.Click += delegate { CopyContent(); };
             preview.SelectionChanged += delegate { UpdateCopyTools(); };
             preview.Resize += delegate { if(currentFlow!=null && !showOriginalLayout) {flowResize.Stop();flowResize.Start();} };
@@ -512,6 +539,10 @@ namespace FileLens {
             workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(top);
             Controls.Add(workspace); Controls.Add(sidebar);
             Resize += delegate { inspector.Visible = ClientSize.Width >= 1000; };
+            KeyPreview=true;
+            KeyDown += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space && picture.Visible && !details.ContainsFocus) { picture.SetPanKey(true); e.SuppressKeyPress=true; } };
+            KeyUp += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space) picture.SetPanKey(false); };
+            Deactivate += delegate { picture.CancelPan(); };
             open.Click += delegate { ChooseFile(); };
             Shown += delegate { preview.Select(0, 0); open.Focus(); };
             details.Text = "格式、内容识别与扩展名比较将在打开文件后显示。";
@@ -628,6 +659,7 @@ namespace FileLens {
         }
         void ZoomPage(double zoom, Point anchor) {
             if (picture.Image == null) return;
+            picture.CancelPan();
             double x = (double)(anchor.X-picture.Left)/Math.Max(1,picture.Width);
             double y = (double)(anchor.Y-picture.Top)/Math.Max(1,picture.Height);
             fitPage = false; pageZoom = Math.Max(.1,Math.Min(4,zoom));
