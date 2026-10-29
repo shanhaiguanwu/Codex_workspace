@@ -453,6 +453,14 @@ namespace FileLens {
         PageViewport pageViewport = new PageViewport { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
         FlowLayoutPanel zoomTools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, MinimumSize=new Size(0,38), WrapContents=true, Visible = false };
         Label zoomLabel = new Label { AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
+        class PreviewJob {
+            public Task<Dictionary<string,object>> Work;
+            public string RenderedUtc;
+        }
+        readonly Dictionary<int,PreviewJob> pageJobs=new Dictionary<int,PreviewJob>();
+        readonly List<int> pageJobOrder=new List<int>();
+        string pageJobsVersion;
+        Task pendingPrefetch;
         double pageZoom = 1;
         double wheelPixels;
         int wheelEdgeDelta, wheelLandingPage=-1;
@@ -615,6 +623,7 @@ namespace FileLens {
         protected override void Dispose(bool disposing) {
             if (disposing && !IsDisposed) {
                 closing = true; generation++; retryTimer.Stop(); retryTimer.Dispose(); flowResize.Stop(); flowResize.Dispose();
+                pageJobs.Clear();pageJobOrder.Clear();
                 Image image = picture.Image;
                 base.Dispose(true);
                 if (image != null) image.Dispose();
@@ -891,6 +900,7 @@ namespace FileLens {
             }
         }
         void LoadFile(string path) {
+            pageJobs.Clear();pageJobOrder.Clear();pageJobsVersion=null;
             retryTimer.Stop(); retryAttempts = 0;
             LoadFileAttempt(path,0);
             UpdateFileNavigation();
@@ -959,10 +969,43 @@ namespace FileLens {
                 else whenAllowed(e);
             }
         }
+        static string PreviewVersion(string file) {
+            try {
+                using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                    var info=new FileInfo(file);
+                    return Path.GetFullPath(file).ToUpperInvariant()+"|"+stream.Length+"|"+info.LastWriteTimeUtc.Ticks+"|"+info.CreationTimeUtc.Ticks;
+                }
+            }catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
+        }
+        PreviewJob GetPageJob(string python,string script,string file,int page) {
+            string version=PreviewVersion(file);
+            if(version!=pageJobsVersion){pageJobs.Clear();pageJobOrder.Clear();pageJobsVersion=version;}
+            PreviewJob job;
+            if(version!=null&&pageJobs.TryGetValue(page,out job)){
+                if(!job.Work.IsFaulted&&!job.Work.IsCanceled&&(!job.Work.IsCompleted||!job.Work.Result.ContainsKey("error"))){pageJobOrder.Remove(page);pageJobOrder.Add(page);return job;}
+                if(job.Work.IsFaulted){var ignored=job.Work.Exception;}
+                pageJobs.Remove(page);pageJobOrder.Remove(page);
+            }
+            job=new PreviewJob();
+            job.Work=Task.Factory.StartNew(delegate{var result=RunWorker(python,script,file,page);job.RenderedUtc=DateTime.UtcNow.ToString("o");return result;});
+            if(version!=null){
+                pageJobs[page]=job;pageJobOrder.Add(page);
+                while(pageJobOrder.Count>4){pageJobs.Remove(pageJobOrder[0]);pageJobOrder.RemoveAt(0);}
+            }
+            return job;
+        }
+        void PrefetchPage(string python,string script,string file,int page,int direction) {
+            if(closing||pageCount<2||(pendingPrefetch!=null&&!pendingPrefetch.IsCompleted))return;
+            int target=page+direction;if(target<0||target>=pageCount)target=page-direction;
+            if(target<0||target>=pageCount||PreviewVersion(file)==null)return;
+            var job=GetPageJob(python,script,file,target);
+            pendingPrefetch=job.Work.ContinueWith(t=>{if(t.IsFaulted){var ignored=t.Exception;}},TaskScheduler.Default);
+        }
         void StartWorker(int page) {
             loadingPage=true;pageNumber.Enabled=false;jumpPage.Enabled=false;
             int ticket = ++generation;
             string file = currentPath;
+            int direction=page<currentPage?-1:1;
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string python = Environment.GetEnvironmentVariable("FILELENS_PYTHON");
             if (String.IsNullOrEmpty(python)) {
@@ -977,7 +1020,8 @@ namespace FileLens {
             }
             picture.ClearSelection();
             previous.Enabled = false; next.Enabled = false; copyContent.Enabled = false; selectText.Enabled = false; copyImage.Enabled = false;
-            Task.Factory.StartNew(delegate { return RunWorker(python, script, file, page); }).ContinueWith(task => {
+            var job=GetPageJob(python,script,file,page);
+            job.Work.ContinueWith(task => {
                 if (IsDisposed || Disposing || closing) return;
                 try { BeginInvoke(new MethodInvoker(delegate {
                 if (ticket != generation || closing || IsDisposed || Disposing) return;
@@ -1007,7 +1051,8 @@ namespace FileLens {
                 retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
                 FinishWheelLanding();
                 bool visual = r.ContainsKey("preview") && !String.IsNullOrEmpty(Convert.ToString(r["preview"]));
-                if (visual || r.ContainsKey("text_preview") || sourceIsText) SavePreview(r,page);
+                if (visual || r.ContainsKey("text_preview") || sourceIsText) SavePreviewAt(r,page,job.RenderedUtc);
+                if(visual)PrefetchPage(python,script,file,page,direction);
                 })); } catch (InvalidOperationException) {
                     if (!IsDisposed && !Disposing && !closing) throw;
                 }
@@ -1054,9 +1099,10 @@ namespace FileLens {
                     else if (pageCount > 0 && String.IsNullOrWhiteSpace(pageText)) documentMeta.Text = "本页没有可提取文字，可复制图片。";
                 }
         }
-        void SavePreview(Dictionary<string,object> result, int page) {
+        void SavePreview(Dictionary<string,object> result, int page) {SavePreviewAt(result,page,DateTime.UtcNow.ToString("o"));}
+        void SavePreviewAt(Dictionary<string,object> result,int page,string renderedUtc) {
             if (showingCached) return;
-            previewCache.Save(new CachedPreview { Path=currentPath, Page=page, SavedUtc=DateTime.UtcNow.ToString("o"),
+            previewCache.Save(new CachedPreview { Path=currentPath, Page=page, SavedUtc=renderedUtc,
                 Text=fallbackText, FixedColumns=fallbackFixed, Details=details.Text, Stats=fileStats.Text, Result=result });
         }
         void HandleLocked(int page) {
