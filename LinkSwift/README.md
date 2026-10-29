@@ -1,3 +1,27 @@
+# LinkSwift · 二次开发工作区
+
+本目录用于在 [shanhaiguanwu/Codex_workspace](https://github.com/shanhaiguanwu/Codex_workspace/tree/main/LinkSwift) 中维护 LinkSwift 的后续二次开发。当前为上游源码的完整导入，尚未修改业务功能。
+
+## 来源与许可
+
+- 上游仓库：[hmjz100/LinkSwift](https://github.com/hmjz100/LinkSwift)。感谢原作者 hmjz100 及所有贡献者。
+- 导入日期：2026-10-29。
+- 上游基准提交：[c62d10a3071b089c6ffef4e9fa56f05bbb03079c](https://github.com/hmjz100/LinkSwift/commit/c62d10a3071b089c6ffef4e9fa56f05bbb03079c)。
+- 源码与上游提交历史通过 Git subtree 保留；本目录是普通源码目录，可以直接修改并随主仓库提交。
+- 许可证：[GNU AGPL-3.0](LICENSE)。原始许可证、版权和贡献者声明予以保留，后续修改和分发遵循同一许可证要求。
+
+## 二次开发说明
+
+1. 克隆本仓库：`git clone https://github.com/shanhaiguanwu/Codex_workspace.git`，进入 `Codex_workspace/LinkSwift`。
+2. 阅读下方上游说明及 [ScriptCat 说明](README-ScriptCat.md)，准备支持的浏览器和用户脚本管理器。
+3. 主要功能源码为目录中的两个 `.user.js` 文件；修改后在脚本管理器中导入相应脚本，并在对应网盘页面验证。
+4. 如需使用现有 ESLint 检查配置，在本目录安装依赖后执行 `npm exec -- eslint .`；现有 `npm run check` 会自动修复文件，使用前请保存工作。`npm test` 目前仅为上游占位命令，没有自动化测试套件。
+5. 后续提交应记录修改内容及验证结果；发布个人维护版本前，检查脚本元数据中的安装、下载、自动更新和反馈链接。
+
+下方保留上游 README 原文。其安装、自动更新、问题反馈和赞助链接仍属于上游项目，安装上游版本不会包含本仓库未来的二次开发改动。
+
+## 上游项目说明
+
 > [!IMPORTANT]
 > 如果您是从 GreasyFork 找到这的，建议前往下方的 [安装](#安装) 选择一个合适的源覆盖安装，避免因脚本失效或 GF 黑产刷子导致无法及时更新。
 
