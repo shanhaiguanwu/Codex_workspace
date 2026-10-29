@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-29T09:08:54Z",
+  "title": "Design System: FileLens · 纸间",
+  "extensions": {
+    "colorMeta": {
+      "ink": { "role": "primary", "displayName": "Ink" },
+      "paper": { "role": "neutral", "displayName": "Paper" }
+    },
+    "typographyMeta": {
+      "brand": { "displayName": "Brand", "purpose": "FileLens identity in the sidebar." },
+      "title": { "displayName": "Document title", "purpose": "The current filename or opening prompt." },
+      "reading": { "displayName": "Reading", "purpose": "Adaptive document text and information heading." },
+      "code": { "displayName": "Fixed columns", "purpose": "Code, bytes and aligned text." },
+      "ui": { "displayName": "Interface", "purpose": "Actions, metadata and diagnostic details." }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": [],
+    "nativePlatform": {
+      "runtime": "Windows .NET Framework WinForms",
+      "source": "FileLens.cs",
+      "dpiScaling": "AutoScaleMode.Dpi",
+      "paddingOrder": "left, top, right, bottom",
+      "windowSize": "1180x800",
+      "minimumWindowSize": "760x560",
+      "buttonDisabledBorder": "one-pixel dotted outline",
+      "buttonFocus": "ControlPaint.DrawFocusRectangle inset four logical pixels",
+      "systemAppearance": "OS frames, dialogs, scrollbars and text rendering follow Windows settings.",
+      "paletteScope": "Application-owned chrome only; original document colors remain intact.",
+      "tonalRampPolicy": "No synthesized ramps: the confirmed chrome palette contains only pure black and white.",
+      "previewPolicy": "HTML/CSS below are self-contained panel illustrations of native components, not shipped implementation or web API guidance.",
+      "evidence": ["PRODUCT.md", ".impeccable/surfaces/reader.md", "FileLens.cs", ".impeccable/review/desktop.png", ".impeccable/review/compact-information.png"]
+    }
+  },
+  "components": [
+    {
+      "name": "Action button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Borderless native action; inverse on hover and dotted keyboard focus.",
+      "html": "<button class=\"ds-action\">复制内容</button>",
+      "css": ".ds-action{font:9pt 'Microsoft YaHei UI';height:36px;padding:0 8px;border:0;border-radius:0;background:#fff;color:#000;cursor:pointer}.ds-action:hover,.ds-action:active{background:#000;color:#fff}.ds-action:focus-visible{outline:1px dotted currentColor;outline-offset:-5px}"
+    },
+    {
+      "name": "Inverse action",
+      "kind": "button",
+      "refersTo": "button-inverse",
+      "description": "Open-file action and selected states remain inverse.",
+      "html": "<button class=\"ds-inverse\">打开文件　Ctrl+O</button>",
+      "css": ".ds-inverse{font:9pt 'Microsoft YaHei UI';height:40px;padding:0 8px;border:0;border-radius:0;background:#000;color:#fff;cursor:pointer}.ds-inverse:hover,.ds-inverse:active{background:#000;color:#fff}.ds-inverse:focus-visible{outline:1px dotted currentColor;outline-offset:-5px}"
+    },
+    {
+      "name": "Disabled action",
+      "kind": "button",
+      "refersTo": "button-disabled",
+      "description": "Unavailable actions retain black text and a dotted boundary.",
+      "html": "<button class=\"ds-disabled\" disabled>复制图片</button>",
+      "css": ".ds-disabled{font:9pt 'Microsoft YaHei UI';height:36px;padding:0 8px;border:1px dotted #000;border-radius:0;background:#fff;color:#000;opacity:1}"
+    },
+    {
+      "name": "Recent-file navigation",
+      "kind": "nav",
+      "refersTo": "sidebar",
+      "description": "Recent files use inverse current selection and a scrollable native list.",
+      "html": "<nav class=\"ds-recent\" aria-label=\"最近打开\"><p>最近打开</p><button aria-current=\"page\">项目设计文档.md</button><button>阅读笔记.txt</button></nav>",
+      "css": ".ds-recent{font:9pt 'Microsoft YaHei UI';background:#fff;color:#000;width:156px;padding:16px;border-right:1px solid #000}.ds-recent button{display:block;width:140px;height:36px;padding:0 8px;border:0;border-radius:0;background:#fff;color:#000;text-align:left;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-recent button[aria-current],.ds-recent button:hover,.ds-recent button:active{background:#000;color:#fff}.ds-recent button:focus-visible{outline:1px dotted currentColor;outline-offset:-5px}"
+    },
+    {
+      "name": "Find field",
+      "kind": "input",
+      "description": "Illustration of the native find TextBox; Windows owns its exact border and focus treatment.",
+      "html": "<label class=\"ds-find\">查找 <input aria-label=\"当前页查找关键词\" value=\"文件\"></label>",
+      "css": ".ds-find{font:9pt 'Microsoft YaHei UI';color:#000;background:#fff}.ds-find input{font:inherit;width:128px;border:1px solid #000;border-radius:0;background:#fff;color:#000}.ds-find input:focus-visible{outline:1px dotted #000;outline-offset:2px}"
+    },
+    {
+      "name": "Reading sheet",
+      "kind": "custom",
+      "refersTo": "reading-sheet",
+      "description": "White native reading area with one structural top rule and no shadow.",
+      "html": "<section class=\"ds-sheet\" aria-label=\"阅读区域\"><p>打开文件，开始阅读。</p><p>文档保留自己的格式与颜色。</p></section>",
+      "css": ".ds-sheet{font:11pt 'Microsoft YaHei UI';color:#000;background:#fff;border-top:1px solid #000;border-radius:0;padding:12px 8px 0}"
+    }
+  ],
+  "narrative": {
+    "northStar": "纸间",
+    "overview": "The interface behaves like the quiet space around a document. Pure white surfaces, black text and thin structural lines make the content the strongest presence. Navigation stays compact, and secondary information appears only when requested.\n\nThis is a native Windows .NET Framework WinForms application. System typography supports familiar reading and operation; the document retains its own colors and formatting. The system uses no decorative imagery or animation.",
+    "keyCharacteristics": ["Pure black and white application chrome.", "A reading area that receives the remaining window space.", "Flat, square controls with explicit interaction states.", "On-demand document information."],
+    "rules": [
+      { "name": "The Chrome Boundary Rule", "body": "Use only ink and paper for application-owned chrome; preserve the source document's colors. Native OS window frames, dialogs, text rendering and scrollbars follow Windows settings.", "section": "colors" },
+      { "name": "The Reading First Rule", "body": "Give unused space to the document and disclose secondary information on demand.", "section": "layout" }
+    ],
+    "dos": ["Do preserve source document colors, formatting and existing reader capabilities.", "Do give remaining window space to reading and keep information available on demand.", "Do keep hover, selection, disability and keyboard focus distinguishable in black and white.", "Do use native WinForms layout, DPI scaling and system control behavior."],
+    "donts": ["Don't introduce gray, tinted surfaces or colored accents into application-owned chrome.", "Don't add shadows, gradients, rounded cards or decorative animation.", "Don't hide or remove existing actions to make the interface appear simpler.", "Don't treat native OS decoration or source document colors as application palette tokens."]
+  }
+}

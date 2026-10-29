@@ -13,6 +13,7 @@ def main():
     parser.add_argument('--app', required=True, type=Path)
     parser.add_argument('--fixtures', required=True, type=Path)
     parser.add_argument('--report', required=True, type=Path)
+    parser.add_argument('--version', default='1.3.0', help='version recorded in the validation report')
     parser.add_argument('--baseline', type=Path, help='optional earlier payload for complete Office-file comparison')
     args = parser.parse_args()
     app, fixtures = args.app.resolve(), args.fixtures.resolve()
@@ -54,7 +55,7 @@ def main():
             results.append({'fixture':name, 'preview':True, 'text':True, 'responsive_layout':True,
                             'source_unchanged':True, 'text_source':result.get('text_source','native')})
             print('Installed runtime passed: '+name, flush=True)
-    report = {'version':'1.2.0', 'platform':'Windows x64', 'tests':results}
+    report = {'version':args.version, 'platform':'Windows x64', 'tests':results}
     report.update(component_report)
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
 

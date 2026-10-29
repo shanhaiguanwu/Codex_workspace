@@ -4,7 +4,7 @@
 #ifndef OutputPath
   #error OutputPath must point to the output directory
 #endif
-#define AppVersion "1.2.0"
+#define AppVersion "1.3.0"
 [Setup]
 AppId={{691B2E61-FE55-46B7-8440-9B43237F86A9}
 AppName=FileLens

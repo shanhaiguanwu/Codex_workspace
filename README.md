@@ -22,6 +22,8 @@
 
 适合在 Windows 上快速查看文件内容、阅读文档，以及从图片或扫描页中提取文字。支持 DOC/DOCX、XLS/XLSX、PPT/PPTX 的本地转换预览，无须安装 Microsoft Office。
 
+当前版本 [FileLens 1.3.0](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.0)：纯黑白“纸间”界面、独立图片预览、滚轮缩放与拖动、图片文字选择复制。
+
 文件识别仅供参考，OCR 和复杂文档排版可能存在误差；具体格式范围、大小限制与依赖准备方式见 [FileLens 文档](FileLens/README.md) 和 [格式支持矩阵](FileLens/FORMAT-SUPPORT.md)。
 
 ### 清影：Android 点播与个人片库

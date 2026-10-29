@@ -103,6 +103,26 @@ namespace FileLens {
             }
         }
     }
+    public class MonochromeButton : Button {
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e) {
+            bool hover = Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
+            bool dark = Enabled && (BackColor == Color.Black || hover);
+            Color foreground = dark ? Color.White : Color.Black;
+            e.Graphics.Clear(dark ? Color.Black : Color.White);
+            if (FlatAppearance.BorderSize > 0 || !Enabled) {
+                using (var pen = new Pen(foreground)) {
+                    if (!Enabled) pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dot;
+                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                }
+            }
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+            flags |= TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
+            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(8, 0, Math.Max(0, Width - 16), Height), foreground, flags);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(4, 4, Width - 8, Height - 8), foreground, dark ? Color.Black : Color.White);
+        }
+    }
     public class ReadingSheet : Panel {
         public ReadingSheet() {
             // Repaint the old border area as well as newly exposed pixels on resize.
@@ -111,7 +131,7 @@ namespace FileLens {
         protected override void OnPaint(PaintEventArgs e) {
             base.OnPaint(e);
             if (ClientSize.Width > 0 && ClientSize.Height > 0)
-                e.Graphics.DrawRectangle(Pens.Black, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+                e.Graphics.DrawLine(Pens.Black, 0, 0, ClientSize.Width - 1, 0);
         }
     }
     public class PageViewport : Panel {
@@ -135,7 +155,7 @@ namespace FileLens {
         public void ClearPageData(){foreach(var page in pages.Values)page.Image.Dispose();pages.Clear();failures.Clear();Invalidate();}
         public void SetPageError(int page,string message){failures[page]=message;Invalidate();}
         public void ResetDocument(){ClearPageData();sizes.Clear();DocumentPages=0;anchorPage=0;anchorFraction=0;tops=heights=new int[0];BackColor=Color.White;Invalidate();}
-        public bool Configure(int count,Size reference){if(DocumentPages==count&&Continuous)return false;ResetDocument();DocumentPages=count;ReferenceSize=reference;BackColor=Color.FromArgb(238,238,238);return true;}
+        public bool Configure(int count,Size reference){if(DocumentPages==count&&Continuous)return false;ResetDocument();DocumentPages=count;ReferenceSize=reference;return true;}
         public void StorePage(int index,Dictionary<string,object> result,Image image){
             if(index<0||index>=DocumentPages)return;
             PageView old;if(pages.TryGetValue(index,out old)&&Object.ReferenceEquals(old.Result,result))return;
@@ -164,7 +184,7 @@ namespace FileLens {
         protected override Point ScrollToControl(Control activeControl){return Continuous?DisplayRectangle.Location:base.ScrollToControl(activeControl);}
         protected override void OnScroll(ScrollEventArgs e){base.OnScroll(e);if(Continuous&&!updatingLayout){CaptureAnchor();Invalidate();int page=PageAt(-AutoScrollPosition.Y+1);if(page!=ViewPage){ViewPage=page;if(PageInView!=null)PageInView(page);}}}
         protected override void OnMouseWheel(MouseEventArgs e){if(ReadingWheel==null){base.OnMouseWheel(e);return;}var handled=e as HandledMouseEventArgs;if(handled!=null)handled.Handled=true;ReadingWheel(this,e);}
-        protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);if(!Continuous)return;int first=Math.Max(0,PageAt(-AutoScrollPosition.Y)-1);for(int index=first;index<DocumentPages;index++){Rectangle rect=PageBounds(index);if(rect.Top>ClientSize.Height)break;if(rect.Bottom<0)continue;e.Graphics.FillRectangle(Brushes.White,rect);PageView page;if(index!=ActivePage&&pages.TryGetValue(index,out page))e.Graphics.DrawImage(page.Image,rect);else if(index!=ActivePage)TextRenderer.DrawText(e.Graphics,"第 "+(index+1)+" 页 · "+(failures.ContainsKey(index)?failures[index]:"正在加载…"),Font,rect,Color.Gray,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);e.Graphics.DrawRectangle(Pens.LightGray,rect.X-1,rect.Y-1,rect.Width+1,rect.Height+1);}}
+        protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);if(!Continuous)return;int first=Math.Max(0,PageAt(-AutoScrollPosition.Y)-1);for(int index=first;index<DocumentPages;index++){Rectangle rect=PageBounds(index);if(rect.Top>ClientSize.Height)break;if(rect.Bottom<0)continue;e.Graphics.FillRectangle(Brushes.White,rect);PageView page;if(index!=ActivePage&&pages.TryGetValue(index,out page))e.Graphics.DrawImage(page.Image,rect);else if(index!=ActivePage)TextRenderer.DrawText(e.Graphics,"第 "+(index+1)+" 页 · "+(failures.ContainsKey(index)?failures[index]:"正在加载…"),Font,rect,Color.Black,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);e.Graphics.DrawRectangle(Pens.Black,rect.X-1,rect.Y-1,rect.Width+1,rect.Height+1);}}
         protected override void Dispose(bool disposing){if(disposing)ResetDocument();base.Dispose(disposing);}
     }
     public class PageTextSpan {
@@ -351,6 +371,111 @@ namespace FileLens {
             }
         }
     }
+    public class ImagePreviewWindow : Form {
+        readonly Panel viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White };
+        readonly SelectablePictureBox imageView = new SelectablePictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, PanMode = true, AccessibleName = "图片预览，可滚轮缩放、左键拖动，双击还原适应窗口" };
+        readonly Label hint = new Label { Dock = DockStyle.Bottom, Height = 48, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black };
+        readonly Button copyText = new MonochromeButton { Text = "复制全部文字", AccessibleName = "复制图片文字", Width = 124, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
+        readonly Button dragToggle = new MonochromeButton { Text = "拖动图片", AccessibleName = "切换拖动图片或选择文字", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
+        readonly string fullText;
+        double zoom = 1;
+        bool fit = true, layingOut;
+        public ImagePreviewWindow(Image image, string title, object textSpans = null, string text = "") {
+            Text = title + " · 图片预览";
+            BackColor = Color.White; ForeColor = Color.Black;
+            Font = new Font("Microsoft YaHei UI", 9);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterParent;
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Size = new Size(Math.Min(1100, area.Width), Math.Min(820, area.Height));
+            MinimumSize = new Size(360, 280);
+            viewport.Controls.Add(imageView);
+            var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, BackColor = Color.White };
+            copyText.FlatAppearance.BorderSize = dragToggle.FlatAppearance.BorderSize = 0;
+            tools.Controls.AddRange(new Control[] { copyText, dragToggle });
+            Controls.Add(viewport); Controls.Add(hint); Controls.Add(tools);
+            // Own the pixels so switching files or closing the source cannot invalidate this window.
+            imageView.Image = new Bitmap(image);
+            imageView.SetTextLayer(textSpans);
+            fullText = String.IsNullOrEmpty(text) ? imageView.SearchableText : text;
+            copyText.Enabled = !String.IsNullOrWhiteSpace(fullText);
+            dragToggle.Enabled = imageView.TextLayer.Count > 0;
+            SetDragMode(!dragToggle.Enabled);
+            imageView.AccessibleName = "图片预览，可拖选文字后 Ctrl+C；滚轮缩放；中键或空格加左键拖动";
+            copyText.Click += delegate { CopyText(); };
+            dragToggle.Click += delegate { SetDragMode(!imageView.PanMode); imageView.Focus(); };
+            imageView.SelectionChanged += delegate { copyText.Text = imageView.HasSelection ? "复制选中" : "复制全部文字"; };
+            imageView.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Space) { imageView.SetPanKey(true); e.SuppressKeyPress = true; } };
+            imageView.KeyUp += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Space) { imageView.SetPanKey(false); e.SuppressKeyPress = true; } };
+            viewport.Resize += delegate { LayoutImage(); };
+            MouseEventHandler wheel = delegate(object sender, MouseEventArgs e) {
+                var handled = e as HandledMouseEventArgs; if (handled != null) handled.Handled = true;
+                if (e.Delta == 0) return;
+                Point anchor = sender == imageView ? viewport.PointToClient(imageView.PointToScreen(e.Location)) : e.Location;
+                ZoomImage(zoom * Math.Pow(1.25, e.Delta / 120.0), anchor);
+            };
+            imageView.MouseWheel += wheel; imageView.ZoomWheel += wheel; viewport.MouseWheel += wheel;
+            imageView.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) FitImage(); };
+            Deactivate += delegate { imageView.CancelPan(); };
+            Shown += delegate { LayoutImage(); imageView.Focus(); };
+        }
+        void SetDragMode(bool enabled) {
+            imageView.CancelPan(); imageView.PanMode = enabled;
+            dragToggle.BackColor = enabled ? Color.Black : Color.White;
+            dragToggle.ForeColor = enabled ? Color.White : Color.Black;
+        }
+        string TextToCopy() { return imageView.HasSelection ? imageView.SelectedText : fullText; }
+        void CopyText() {
+            string text = TextToCopy();
+            if (String.IsNullOrWhiteSpace(text)) return;
+            try { Clipboard.SetText(text); copyText.Text = "已复制"; }
+            catch (System.Runtime.InteropServices.ExternalException) { hint.Text = "剪贴板暂时无法访问，请重试。"; }
+        }
+        void FitImage() { imageView.CancelPan(); fit = true; LayoutImage(); }
+        void LayoutImage() {
+            if (layingOut || IsDisposed || imageView.Image == null) return;
+            layingOut = true;
+            try {
+                if (fit) {
+                    viewport.AutoScrollMinSize = Size.Empty;
+                    viewport.AutoScroll = false;
+                    viewport.AutoScrollPosition = Point.Empty;
+                    int width = viewport.ClientSize.Width;
+                    int height = viewport.ClientSize.Height;
+                    zoom = Math.Min(16, Math.Min((double)Math.Max(1, width - 2) / imageView.Image.Width, (double)Math.Max(1, height - 2) / imageView.Image.Height));
+                } else viewport.AutoScroll = true;
+                Size size = new Size(Math.Max(1, (int)Math.Round(imageView.Image.Width * zoom)), Math.Max(1, (int)Math.Round(imageView.Image.Height * zoom)));
+                if (!fit) viewport.AutoScrollMinSize = size;
+                imageView.Size = size;
+                Point scroll = viewport.AutoScrollPosition;
+                imageView.Location = new Point(Math.Max(0, (viewport.ClientSize.Width - size.Width) / 2) + scroll.X, Math.Max(0, (viewport.ClientSize.Height - size.Height) / 2) + scroll.Y);
+                hint.Text = Math.Round(zoom * 100) + "% · " + (copyText.Enabled ? "拖选文字后 Ctrl+C 复制" : "暂无可复制文字") + "\r\n滚轮缩放 · 空格/中键拖动 · 0 还原 · Esc 关闭";
+                hint.Width = ClientSize.Width;
+            } finally { layingOut = false; }
+        }
+        void ZoomImage(double scale, Point anchor) {
+            imageView.CancelPan();
+            double x = (double)(anchor.X - imageView.Left) / Math.Max(1, imageView.Width);
+            double y = (double)(anchor.Y - imageView.Top) / Math.Max(1, imageView.Height);
+            fit = false; zoom = Math.Max(.01, Math.Min(16, scale));
+            viewport.AutoScrollPosition = Point.Empty;
+            LayoutImage();
+            viewport.AutoScrollPosition = new Point(Math.Max(0, (int)Math.Round(x * imageView.Width - anchor.X)), Math.Max(0, (int)Math.Round(y * imageView.Height - anchor.Y)));
+        }
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData) {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            if (keyData == (Keys.Control | Keys.C)) { CopyText(); return true; }
+            if (keyData == (Keys.Control | Keys.A)) { SetDragMode(false); imageView.SelectAllText(); return true; }
+            if (keyData == Keys.D0 || keyData == Keys.NumPad0) { FitImage(); return true; }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+        protected override void Dispose(bool disposing) {
+            if (disposing && imageView.Image != null) {
+                Image image = imageView.Image; imageView.Image = null; image.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
     public class ReflowDocument {
         class Block {
             public string Kind, Text, PictureHex;
@@ -499,6 +624,7 @@ namespace FileLens {
         RichTextBox preview = new RichTextBox();
         readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
         SelectablePictureBox picture = new SelectablePictureBox();
+        readonly ToolTip imageTip = new ToolTip();
         PageViewport pageViewport = new PageViewport { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
         FlowLayoutPanel zoomTools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, MinimumSize=new Size(0,38), WrapContents=true, Visible = false };
         Label zoomLabel = new Label { AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
@@ -526,7 +652,7 @@ namespace FileLens {
         int findIndex=-1;
         bool findTruncated;
         FlowLayoutPanel navigation = new FlowLayoutPanel { AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, WrapContents=true };
-        Button previous = new Button(), next = new Button();
+        Button previous = new MonochromeButton(), next = new MonochromeButton();
         Label pageLabel = new Label();
         string currentPath;
         string pageText = "";
@@ -548,8 +674,8 @@ namespace FileLens {
             return new Label { Text = text, AutoSize = false, ForeColor = color, Font = new Font("Microsoft YaHei UI", size), BackColor = Color.Transparent };
         }
         Button ActionButton(string text) {
-            var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, Height = 36, BackColor = paper, ForeColor = ink, Cursor = Cursors.Hand };
-            b.FlatAppearance.BorderSize = 1; b.FlatAppearance.BorderColor = Color.Black;
+            var b = new MonochromeButton { Text = text, AccessibleName = text, FlatStyle = FlatStyle.Flat, Height = 36, BackColor = paper, ForeColor = ink, Cursor = Cursors.Hand };
+            b.FlatAppearance.BorderSize = 0; b.FlatAppearance.BorderColor = Color.Black;
             b.FlatAppearance.MouseOverBackColor = Color.White;
             b.FlatAppearance.MouseDownBackColor = Color.White;
             return b;
@@ -558,52 +684,63 @@ namespace FileLens {
         public MainWindow(string file, PreviewCache cache) {
             previewCache = cache;
             retryTimer.Tick += delegate { retryTimer.Stop(); if (!closing && !IsDisposed && retryAttempts < MaxRetries) { retryAttempts++; LoadFileAttempt(currentPath,retryPage); } };
-            Text = "FileLens · 文件笔记"; Size = new Size(1180, 800); MinimumSize = new Size(760, 560);
+            Text = "FileLens · 文件阅读"; Size = new Size(1180, 800); MinimumSize = new Size(760, 560);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition = FormStartPosition.CenterScreen; BackColor = paper;
             Font = new Font("Microsoft YaHei UI", 9); ForeColor = ink; AutoScaleMode = AutoScaleMode.Dpi;
-            var sidebar = new Panel { Dock = DockStyle.Left, Width = 222, BackColor = Color.White, Padding = new Padding(20) };
-            var brand = Caption("▣  FileLens", 19, accent); brand.SetBounds(22, 28, 180, 38); sidebar.Controls.Add(brand);
-            var subtitle = Caption("你的文件，安静有序", 9, muted); subtitle.SetBounds(25, 73, 176, 24); sidebar.Controls.Add(subtitle);
-            var open = ActionButton("＋   打开文件     Ctrl+O"); open.SetBounds(20, 120, 182, 42); open.BackColor = Color.Black; open.ForeColor = Color.White; open.FlatAppearance.MouseOverBackColor = Color.Black; open.FlatAppearance.MouseDownBackColor = Color.Black; sidebar.Controls.Add(open);
-            var section = Caption("同 目 录 文 件", 8, muted); section.SetBounds(25, 174, 172, 20); sidebar.Controls.Add(section);
-            previousFile=ActionButton("← 上一文件");previousFile.SetBounds(20,200,88,30);previousFile.Enabled=false;sidebar.Controls.Add(previousFile);
-            nextFile=ActionButton("下一文件 →");nextFile.SetBounds(114,200,88,30);nextFile.Enabled=false;sidebar.Controls.Add(nextFile);
+            var sidebar = new Panel { Dock = DockStyle.Left, Width = 188, BackColor = Color.White, Padding = new Padding(16) };
+            sidebar.Paint += delegate(object sender, PaintEventArgs e) { e.Graphics.DrawLine(Pens.Black, sidebar.ClientSize.Width - 1, 0, sidebar.ClientSize.Width - 1, sidebar.ClientSize.Height); };
+            var brand = Caption("FileLens", 19, accent); brand.SetBounds(16, 20, 156, 38); sidebar.Controls.Add(brand);
+            var subtitle = Caption("文件阅读器", 9, muted); subtitle.SetBounds(18, 60, 150, 24); sidebar.Controls.Add(subtitle);
+            var open = ActionButton("打开文件   Ctrl+O"); open.SetBounds(16, 104, 156, 40); open.BackColor = Color.Black; open.ForeColor = Color.White; sidebar.Controls.Add(open);
+            var section = Caption("同目录浏览", 9, muted); section.SetBounds(18, 170, 150, 22); sidebar.Controls.Add(section);
+            previousFile=ActionButton("上一文件");previousFile.SetBounds(12,198,80,32);previousFile.Enabled=false;sidebar.Controls.Add(previousFile);
+            nextFile=ActionButton("下一文件");nextFile.SetBounds(96,198,80,32);nextFile.Enabled=false;sidebar.Controls.Add(nextFile);
             previousFile.Click+=delegate{NavigateFile(-1);};nextFile.Click+=delegate{NavigateFile(1);};
-            filePosition.SetBounds(25,235,174,22);sidebar.Controls.Add(filePosition);
-            openDefault=ActionButton("默认应用打开");openDefault.SetBounds(20,264,182,28);openDefault.Enabled=false;sidebar.Controls.Add(openDefault);
-            locateSource=ActionButton("定位源文件");locateSource.SetBounds(20,298,182,28);locateSource.Enabled=false;sidebar.Controls.Add(locateSource);
+            filePosition.SetBounds(18,238,150,22);sidebar.Controls.Add(filePosition);
+            openDefault=ActionButton("默认应用打开");openDefault.SetBounds(12,276,164,32);openDefault.Enabled=false;sidebar.Controls.Add(openDefault);
+            locateSource=ActionButton("定位源文件");locateSource.SetBounds(12,312,164,32);locateSource.Enabled=false;sidebar.Controls.Add(locateSource);
             openDefault.Click+=delegate{OpenSource(false);};locateSource.Click+=delegate{OpenSource(true);};
-            copyDiagnostics = ActionButton("复制诊断信息"); copyDiagnostics.SetBounds(20, 334, 182, 28); copyDiagnostics.Enabled = false;
-            copyDiagnostics.Click += delegate { CopyDiagnostics(); }; sidebar.Controls.Add(copyDiagnostics);
+            copyDiagnostics = ActionButton("复制诊断信息"); copyDiagnostics.Dock = DockStyle.Top; copyDiagnostics.Height = 36; copyDiagnostics.Enabled = false;
+            copyDiagnostics.Click += delegate { CopyDiagnostics(); };
             details.TextChanged += delegate { copyDiagnostics.Enabled = !String.IsNullOrEmpty(currentPath) && !String.IsNullOrEmpty(details.Text); };
-            var recent = Caption("本 次 打 开", 8, muted); recent.SetBounds(25, 374, 170, 20); sidebar.Controls.Add(recent);
-            recentFiles.SetBounds(14, 400, 200, 220);
-            sidebar.Resize+=delegate{recentFiles.Height=Math.Max(0,sidebar.ClientSize.Height-recentFiles.Top-70);};
+            var recent = Caption("最近打开", 9, muted); recent.SetBounds(18, 370, 150, 22); sidebar.Controls.Add(recent);
+            recentFiles.SetBounds(12, 402, 164, 220);
+            sidebar.Resize+=delegate{recentFiles.Height=Math.Max(0,sidebar.ClientSize.Height-recentFiles.Top-54);};
             recentFiles.FlowDirection = FlowDirection.TopDown; recentFiles.WrapContents = false; recentFiles.AutoScroll = true; sidebar.Controls.Add(recentFiles);
-            var local = Caption("●  本地阅读 · 只读预览", 8, muted); local.Dock=DockStyle.Bottom;local.Height=28; sidebar.Controls.Add(local);
-            var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(30, 0, 30, 20) };
-            var top = new Panel { Dock = DockStyle.Top, Height = 62 };
-            var breadcrumb = Caption("工作台    /    文件阅读", 9, muted); breadcrumb.SetBounds(0, 22, 320, 25); top.Controls.Add(breadcrumb);
-            var badge = Caption("READ ONLY", 8, accent); badge.Dock = DockStyle.Right; badge.Width = 95; badge.TextAlign = ContentAlignment.MiddleRight; top.Controls.Add(badge);
-            var heading = new Panel { Dock = DockStyle.Top, Height = 114 };
-            documentTitle = Caption("每个文件，都有一页自己的空间", 21, ink); documentTitle.Dock = DockStyle.Top; documentTitle.Height = 56; documentTitle.AutoEllipsis = true;
-            documentMeta = Caption("打开一份文档，开始专注阅读。", 9, muted); documentMeta.Dock = DockStyle.Bottom; documentMeta.Height = 46; documentMeta.AutoEllipsis = true;
-            heading.Controls.Add(documentTitle); heading.Controls.Add(documentMeta);
-            inspector.Dock = DockStyle.Right; inspector.Width = 236; inspector.Padding = new Padding(20, 0, 0, 0);
+            var local = Caption("本地处理 · 只读预览", 8, muted); local.Dock=DockStyle.Bottom;local.Height=28; sidebar.Controls.Add(local);
+            var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 12) };
+            var heading = new Panel { Dock = DockStyle.Top, Height = 78 };
+            var infoToggle = ActionButton("文档信息"); infoToggle.Name = "infoToggle"; infoToggle.Dock = DockStyle.Right; infoToggle.Width = 90;
+            var titleArea = new Panel { Dock = DockStyle.Fill };
+            documentTitle = Caption("打开文件，开始阅读", 18, ink); documentTitle.Dock = DockStyle.Top; documentTitle.Height = 38; documentTitle.AutoEllipsis = true;
+            documentMeta = Caption("文本、图片、PDF 与 Office 文件", 9, muted); documentMeta.Dock = DockStyle.Top; documentMeta.Height = 30; documentMeta.AutoEllipsis = true;
+            titleArea.Controls.Add(documentMeta); titleArea.Controls.Add(documentTitle);
+            heading.Controls.Add(titleArea); heading.Controls.Add(infoToggle);
+            inspector.Dock = DockStyle.Right; inspector.Width = 252; inspector.Padding = new Padding(20, 0, 0, 0); inspector.Visible = false; inspector.AutoScroll = true;
+            var infoContent = new Panel { Dock = DockStyle.Top, Height = 720 };
+            infoToggle.Click += delegate { inspector.Visible = !inspector.Visible; infoToggle.Text = inspector.Visible ? "收起信息" : "文档信息"; };
             var infoTitle = Caption("文档信息", 11, ink); infoTitle.Dock = DockStyle.Top; infoTitle.Height = 39;
             details.Dock = DockStyle.Top; details.Height = 170; details.ForeColor = muted; details.Font = new Font("Microsoft YaHei UI", 9); details.Padding = new Padding(0, 6, 0, 4);
             fileStats = Caption("尚未选择文件", 9, accent); fileStats.Dock = DockStyle.Top; fileStats.Height = 42;
             chart.Dock = DockStyle.Top; chart.Height = 210;
             var hint = Caption("阅读提示\r\n\r\n默认保留原始版式，滚轮连续阅读相邻页面；可切换到「自适应预览」换行、对齐并直接复制文字。图片可直接复制；图片与扫描 PDF 自动识别文字，识别结果请核对。\r\n\r\n文件识别仅供参考，不代表文件安全。", 9, muted); hint.Dock = DockStyle.Fill;
-            inspector.Controls.Add(hint); inspector.Controls.Add(chart); inspector.Controls.Add(fileStats); inspector.Controls.Add(details); inspector.Controls.Add(infoTitle);
-            var sheet = new ReadingSheet { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(22), BorderStyle = BorderStyle.None };
+            infoContent.Controls.Add(hint); infoContent.Controls.Add(chart); infoContent.Controls.Add(fileStats); infoContent.Controls.Add(details); infoContent.Controls.Add(copyDiagnostics); infoContent.Controls.Add(infoTitle); inspector.Controls.Add(infoContent);
+            var sheet = new ReadingSheet { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8, 12, 8, 0), BorderStyle = BorderStyle.None };
             preview.Dock = DockStyle.Fill; preview.Multiline = true; preview.ReadOnly = true; preview.HideSelection=false; preview.BorderStyle = BorderStyle.None;
             preview.BackColor = Color.White; preview.ForeColor = ink; preview.DetectUrls = false;
             preview.ScrollBars = RichTextBoxScrollBars.Vertical; preview.WordWrap = true; preview.Font = readingFont;
             preview.RightMargin = 0;
-            SetPreviewText("欢迎来到 FileLens\r\n\r\n把文件放进阅读的空间。\r\n\r\n点击左侧「打开文件」，或按 Ctrl+O。\r\n\r\n支持文本、图片、PDF 和 Office 文件预览。", false);
+            SetPreviewText("欢迎使用 FileLens\r\n\r\n点击左侧「打开文件」，或按 Ctrl+O。\r\n\r\n支持文本、图片、PDF 和 Office 文件预览。\r\n\r\nCtrl+F  查找当前页\r\nAlt+← / →  浏览同目录文件\r\n\r\n文件仅在本地读取，不修改源文件。", false);
             picture.Dock = DockStyle.None; picture.SizeMode = PictureBoxSizeMode.Zoom; picture.BackColor = Color.White; picture.Visible = false;
+            imageTip.SetToolTip(picture, "双击图片或按 Enter，在独立窗口预览；Esc 关闭预览窗口。");
+            picture.AccessibleDescription = "双击图片或按 Enter，在独立窗口预览。";
+            picture.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
+                if (e.Button == MouseButtons.Left && picture.ImageBounds.Contains(e.Location)) OpenImagePreview();
+            };
+            picture.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode == Keys.Enter) { OpenImagePreview(); e.SuppressKeyPress = true; }
+            };
             pageViewport.Controls.Add(picture);
             pageViewport.Resize += delegate { LayoutPageImage(); };
             pageViewport.PageInView+=delegate(int page){if(!layingOutPage&&!closing&&!picture.Capture&&page!=currentPage&&!(loadingPage&&requestedPage==page))StartWorker(page);};
@@ -643,9 +780,9 @@ namespace FileLens {
             navigation.Controls.AddRange(new Control[]{previous,next,pageNumber,pageLabel,jumpPage});
             previous.Click += delegate { if (currentPage > 0) RequestPage(currentPage - 1); };
             next.Click += delegate { if (currentPage + 1 < pageCount) RequestPage(currentPage + 1); };
-            var findPrevious=ActionButton("上一处");findPrevious.Size=new Size(54,28);findPrevious.Click+=delegate{FindMatch(-1);};
-            var findNext=ActionButton("下一处");findNext.Size=new Size(54,28);findNext.Click+=delegate{FindMatch(1);};
-            var closeFind=ActionButton("关闭");closeFind.Size=new Size(44,28);closeFind.Click+=delegate{HideFind();};
+            var findPrevious=ActionButton("上一处");findPrevious.Size=new Size(68,30);findPrevious.Click+=delegate{FindMatch(-1);};
+            var findNext=ActionButton("下一处");findNext.Size=new Size(68,30);findNext.Click+=delegate{FindMatch(1);};
+            var closeFind=ActionButton("关闭");closeFind.Size=new Size(56,30);closeFind.Click+=delegate{HideFind();};
             findInput.Margin=new Padding(3,5,3,3);findInput.TextChanged+=delegate{ResetFind();};
             findInput.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){FindMatch(e.Shift?-1:1);e.SuppressKeyPress=true;}};
             findBar.Controls.AddRange(new Control[]{findInput,findPrevious,findNext,closeFind,findStatus});
@@ -662,11 +799,11 @@ namespace FileLens {
             copyImage.Click += delegate { CopyImage(); };
             hexToggle=ActionButton("查看十六进制");hexToggle.Size=new Size(112,32);hexToggle.Visible=false;
             hexToggle.Click+=delegate{hexExpanded=!hexExpanded;SetPreviewText(hexExpanded?fallbackText:previewNotice,hexExpanded);UpdateCopyTools();};
-            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,hexToggle});
+            var findButton = ActionButton("查找 Ctrl+F"); findButton.Name = "findButton"; findButton.Size = new Size(106,32); findButton.Click += delegate { ShowFind(); };
+            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,findButton,hexToggle});
             sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(findBar); sheet.Controls.Add(cacheBanner);
-            workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(top);
+            workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading);
             Controls.Add(workspace); Controls.Add(sidebar);
-            Resize += delegate { inspector.Visible = ClientSize.Width >= 1000; };
             KeyPreview=true;
             KeyDown += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space && picture.Visible && !details.ContainsFocus && !findInput.ContainsFocus && !pageNumber.ContainsFocus) { picture.SetPanKey(true); e.SuppressKeyPress=true; } };
             KeyUp += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space) picture.SetPanKey(false); };
@@ -678,7 +815,7 @@ namespace FileLens {
         }
         protected override void Dispose(bool disposing) {
             if (disposing && !IsDisposed) {
-                closing = true; generation++; retryTimer.Stop(); retryTimer.Dispose(); flowResize.Stop(); flowResize.Dispose();
+                closing = true; generation++; retryTimer.Stop(); retryTimer.Dispose(); flowResize.Stop(); flowResize.Dispose(); imageTip.Dispose();
                 pageJobs.Clear();pageJobOrder.Clear();
                 Image image = picture.Image;
                 base.Dispose(true);
@@ -719,6 +856,22 @@ namespace FileLens {
         ProcessStartInfo SourceAction(bool locate) {
             if(String.IsNullOrEmpty(currentPath)||!IsSourceFile(currentPath))throw new IOException("源文件不存在或无法访问，请重新选择文件。");
             return locate ? new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+currentPath+"\""){UseShellExecute=true} : new ProcessStartInfo(currentPath){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(currentPath)};
+        }
+        void OpenImagePreview() {
+            if (closing || !picture.Visible || picture.Image == null) return;
+            picture.CancelPan();
+            ImagePreviewWindow window = null;
+            try {
+                window = new ImagePreviewWindow(picture.Image, documentTitle.Text, currentPageResult != null && currentPageResult.ContainsKey("text_spans") ? currentPageResult["text_spans"] : null, pageText);
+                window.Icon = Icon;
+                window.Show(this);
+            } catch (OutOfMemoryException) {
+                if (window != null) window.Dispose();
+                documentMeta.Text = "内存不足，无法打开独立预览；请关闭其它预览窗口后重试。";
+            } catch (System.Runtime.InteropServices.ExternalException) {
+                if (window != null) window.Dispose();
+                documentMeta.Text = "图片预览暂时无法打开，请重新打开文件后重试。";
+            }
         }
         void OpenSource(bool locate) {
             try {using(var process=Process.Start(SourceAction(locate))) {} }
@@ -949,7 +1102,7 @@ namespace FileLens {
             recentPaths.Insert(0, path); if (recentPaths.Count > 8) recentPaths.RemoveAt(8);
             while (recentFiles.Controls.Count > 0) recentFiles.Controls[0].Dispose();
             foreach (string p in recentPaths) {
-                string target = p; var item = ActionButton("▤  " + Path.GetFileName(p)); item.Width = 174; item.Height = 36;
+                string target = p; var item = ActionButton(Path.GetFileName(p)); item.Width = 140; item.Height = 36;
                 item.AutoEllipsis = true; item.TextAlign = ContentAlignment.MiddleLeft;
                 if (p == path) { item.BackColor = Color.Black; item.ForeColor = Color.White; item.FlatAppearance.MouseOverBackColor = Color.Black; item.FlatAppearance.MouseDownBackColor = Color.Black; }
                 item.Click += delegate { LoadFile(target); }; recentFiles.Controls.Add(item);

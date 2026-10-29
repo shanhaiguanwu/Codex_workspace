@@ -4,6 +4,13 @@ __pycache__/
 *.exe
 /modern-menu/build/
 /modern-menu/build-next/
+/modern-menu/build-icon/
+/research/
+/FileLens 新菜单验证.pdf
+/.impeccable/questions/
+/.impeccable/mocks/
+/.impeccable/review/
+/.impeccable/direction-options.json
 
 /release/build-*/
 /release/local-test-*/

@@ -1,5 +1,7 @@
 # MSIX 构建
 
+当前 EXE 发布版本为 **1.3.0**，完整安装包和校验文件见 [GitHub Release](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.0)，变更见 [RELEASE-1.3.0.md](RELEASE-1.3.0.md)。
+
 `build_msix.py` 构建完整应用包，包含 C# 程序、原生菜单扩展、Python 运行环境、OCR 和 Office 预览模块。请先完成根目录 README.md 中的依赖设置，并通过 tools/setup_office.py 配置项目内 ONLYOFFICE Community 转换器。
 
 使用项目 Python 运行：
