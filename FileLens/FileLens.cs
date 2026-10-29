@@ -396,7 +396,8 @@ namespace FileLens {
         string fallbackText = "";
         bool fallbackFixed;
         Label cacheBanner = new Label { Dock = DockStyle.Top, Height = 48, Visible = false, AutoEllipsis = true };
-        Label details = new Label();
+        RichTextBox details = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, DetectUrls = false, ScrollBars = RichTextBoxScrollBars.Vertical, BackColor = Color.White };
+        Button copyDiagnostics;
         RichTextBox preview = new RichTextBox();
         readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
         SelectablePictureBox picture = new SelectablePictureBox();
@@ -446,6 +447,9 @@ namespace FileLens {
             var open = ActionButton("＋   打开文件     Ctrl+O"); open.SetBounds(20, 120, 182, 42); open.BackColor = Color.Black; open.ForeColor = Color.White; open.FlatAppearance.MouseOverBackColor = Color.Black; open.FlatAppearance.MouseDownBackColor = Color.Black; sidebar.Controls.Add(open);
             var section = Caption("工 作 台", 8, muted); section.SetBounds(25, 193, 172, 22); sidebar.Controls.Add(section);
             var reading = Caption("▤   文件阅读", 10, accent); reading.SetBounds(25, 228, 170, 30); sidebar.Controls.Add(reading);
+            copyDiagnostics = ActionButton("复制诊断信息"); copyDiagnostics.SetBounds(20, 263, 182, 28); copyDiagnostics.Enabled = false;
+            copyDiagnostics.Click += delegate { CopyDiagnostics(); }; sidebar.Controls.Add(copyDiagnostics);
+            details.TextChanged += delegate { copyDiagnostics.Enabled = !String.IsNullOrEmpty(currentPath) && !String.IsNullOrEmpty(details.Text); };
             var recent = Caption("本 次 打 开", 8, muted); recent.SetBounds(25, 293, 170, 24); sidebar.Controls.Add(recent);
             recentFiles.SetBounds(14, 328, 200, 300); recentFiles.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom;
             recentFiles.FlowDirection = FlowDirection.TopDown; recentFiles.WrapContents = false; recentFiles.AutoScroll = true; sidebar.Controls.Add(recentFiles);
@@ -530,7 +534,17 @@ namespace FileLens {
         void ChooseFile() {
             using (OpenFileDialog dialog = new OpenFileDialog()) if (dialog.ShowDialog(this) == DialogResult.OK) LoadFile(dialog.FileName);
         }
+        string DiagnosticText() {
+            return "文件：" + currentPath + "\r\n" + details.Text + "\r\n" + documentMeta.Text + (cacheBanner.Visible ? "\r\n" + cacheBanner.Text : "");
+        }
+        void CopyDiagnostics() {
+            if (String.IsNullOrEmpty(currentPath)) return;
+            try { Clipboard.SetText(DiagnosticText()); documentMeta.Text = "诊断信息已复制。"; }
+            catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
+        }
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.C)) { CopyDiagnostics(); return true; }
+            if (details.ContainsFocus && (keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.A))) return base.ProcessCmdKey(ref msg,keyData);
             if (picture.Visible && picture.Image != null) {
                 Point center = new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2);
                 if (keyData == (Keys.Control | Keys.Add) || keyData == (Keys.Control | Keys.Oemplus) || keyData == (Keys.Control | Keys.Shift | Keys.Oemplus)) { ZoomPage(pageZoom*1.25, center); return true; }
@@ -853,6 +867,9 @@ namespace FileLens {
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
+            // Explorer may inherit a legacy console code page; the JSON pipe is always UTF-8.
+            start.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            start.EnvironmentVariables["PYTHONUTF8"] = "1";
             using (var process = Process.Start(start)) {
                 var output = process.StandardOutput.ReadToEndAsync();
                 var errors = process.StandardError.ReadToEndAsync();

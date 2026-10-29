@@ -27,7 +27,7 @@ class PreviewFixTests {
       bool oldDenied=false;try{using(var old=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){} }catch(IOException){oldDenied=true;}
       Check(oldDenied,"Fixture must reproduce old sharing failure");
       Call(window,"LoadFile",path);
-      Check(!((Label)Field(window,"details")).Text.StartsWith("无法读取"),"Frontend reads a file open for editing");
+      Check(!((Control)Field(window,"details")).Text.StartsWith("无法读取"),"Frontend reads a file open for editing");
       Wait(delegate{return picture.Image!=null;});
       Check(preview.TextLength>0,"Worker renders editor-open Office content");
       Check(holder.CanWrite,"Preview does not close the editor's write handle");
@@ -64,7 +64,7 @@ class PreviewFixTests {
      Call(window,"LoadFile",textPath);Check(preview.Text.Contains("saved text"),"Editor-open text preview");
     }
     using(var exclusive=new FileStream(textPath,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
-     Call(window,"LoadFile",textPath);Check(((Label)Field(window,"details")).Text.Contains("独占"),"Exclusive lock explains recovery");
+     Call(window,"LoadFile",textPath);Check(((Control)Field(window,"details")).Text.Contains("独占"),"Exclusive lock explains recovery");
     }
     window.Close();
    }finally{Directory.Delete(temporary,true);}
