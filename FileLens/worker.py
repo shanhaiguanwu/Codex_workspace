@@ -334,4 +334,4 @@ if __name__ == "__main__":
     try:
         print(json.dumps(run(json.load(sys.stdin)), ensure_ascii=True))
     except Exception as exc:
-        print(json.dumps({"error": "无法预览：文件损坏、加密、不受支持或缺少渲染依赖。", "detail": type(exc).__name__}, ensure_ascii=True))
+        print(json.dumps({"error": "无法预览：文件损坏、加密、不受支持或缺少渲染依赖。", "detail": type(exc).__name__, "winerror": getattr(exc, "winerror", None) or 0}, ensure_ascii=True))

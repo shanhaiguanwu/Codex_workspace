@@ -10,7 +10,8 @@ class PreviewFixTests {
  static object Call(MainWindow w,string name,params object[] args){return typeof(MainWindow).GetMethod(name,Flags).Invoke(w,args);}
  static void Check(bool ok,string message){if(!ok)throw new Exception(message);}
  static void Wait(Func<bool> ready){var t=System.Diagnostics.Stopwatch.StartNew();while(!ready()&&t.ElapsedMilliseconds<100000){Application.DoEvents();System.Threading.Thread.Sleep(20);}Check(ready(),"Preview timeout");}
- [STAThread] static void Main(){
+ [STAThread] static void Main(){try{Run();}catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;}}
+ static void Run(){
   Control.CheckForIllegalCrossThreadCalls = true;
   Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
   Application.EnableVisualStyles();

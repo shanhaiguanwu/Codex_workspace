@@ -332,8 +332,70 @@ namespace FileLens {
             return rtf.Append('}').ToString();
         }
     }
+    public class CachedPreview {
+        public int Version = 1, Page;
+        public string Path, SavedUtc, Text, Details, Stats;
+        public bool FixedColumns;
+        public Dictionary<string,object> Result;
+    }
+    public class PreviewCache {
+        public const int MaxEntries = 16;
+        public const long MaxBytes = 64L * 1024 * 1024, MaxEntryBytes = 16L * 1024 * 1024;
+        readonly string directory;
+        public PreviewCache() : this(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"FileLens\PreviewCache")) {}
+        public PreviewCache(string directory) { this.directory = directory; }
+        string CachePath(string path, int page) {
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                return System.IO.Path.Combine(directory, BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(path).ToUpperInvariant()+"|"+page))).Replace("-", "")+".json");
+        }
+        static JavaScriptSerializer Serializer() { return new JavaScriptSerializer { MaxJsonLength = 20 * 1024 * 1024 }; }
+        public CachedPreview Get(string path, int page) {
+            try {
+                string file = CachePath(path,page);
+                var info = new FileInfo(file);
+                if (!info.Exists || info.Length > MaxEntryBytes || (info.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+                var item = Serializer().Deserialize<CachedPreview>(File.ReadAllText(file,Encoding.UTF8));
+                DateTime saved;
+                if (item == null || item.Version != 1 || item.Page != page || !String.Equals(item.Path,System.IO.Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase) ||
+                    !DateTime.TryParse(item.SavedUtc,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind,out saved) ||
+                    saved.ToUniversalTime() > DateTime.UtcNow.AddMinutes(5) || item.Text == null) return null;
+                if (saved.ToUniversalTime() < DateTime.UtcNow.AddHours(-24)) { File.Delete(file); return null; }
+                return item;
+            } catch (IOException) {} catch (UnauthorizedAccessException) {} catch (ArgumentException) {} catch (InvalidOperationException) {} catch (System.Security.SecurityException) {}
+            return null;
+        }
+        public void Save(CachedPreview item) {
+            string staging = null;
+            try {
+                Directory.CreateDirectory(directory);
+                byte[] data = Encoding.UTF8.GetBytes(Serializer().Serialize(item));
+                if (data.Length > MaxEntryBytes) return;
+                string file = CachePath(item.Path,item.Page);
+                staging = System.IO.Path.Combine(directory,Guid.NewGuid().ToString("N")+".pending");
+                File.WriteAllBytes(staging,data);
+                if (File.Exists(file)) File.Replace(staging,file,null); else File.Move(staging,file);
+                staging = null;
+                var files = new List<FileInfo>(new DirectoryInfo(directory).GetFiles("*.json"));
+                files.Sort(delegate(FileInfo a,FileInfo b) {return b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc);});
+                long total = 0;
+                for(int i=0;i<files.Count;i++) {
+                    total += files[i].Length;
+                    if (i >= MaxEntries || total > MaxBytes || files[i].LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24)) files[i].Delete();
+                }
+            } catch (IOException) {} catch (UnauthorizedAccessException) {} catch (ArgumentException) {} catch (InvalidOperationException) {} catch (System.Security.SecurityException) {}
+            finally { if (staging != null) try { File.Delete(staging); } catch (IOException) {} catch (UnauthorizedAccessException) {} }
+        }
+    }
     public class MainWindow : Form {
         const int Limit = 5 * 1024 * 1024;
+        const int MaxRetries = 3;
+        readonly PreviewCache previewCache;
+        Timer retryTimer = new Timer { Interval = 1000 };
+        int retryAttempts, retryPage;
+        bool showingCached, sourceIsText;
+        string fallbackText = "";
+        bool fallbackFixed;
+        Label cacheBanner = new Label { Dock = DockStyle.Top, Height = 48, Visible = false, AutoEllipsis = true };
         Label details = new Label();
         RichTextBox preview = new RichTextBox();
         readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
@@ -370,7 +432,10 @@ namespace FileLens {
             b.FlatAppearance.MouseDownBackColor = Color.White;
             return b;
         }
-        public MainWindow(string file) {
+        public MainWindow(string file) : this(file, new PreviewCache()) {}
+        public MainWindow(string file, PreviewCache cache) {
+            previewCache = cache;
+            retryTimer.Tick += delegate { retryTimer.Stop(); if (!closing && !IsDisposed && retryAttempts < MaxRetries) { retryAttempts++; LoadFileAttempt(currentPath,retryPage); } };
             Text = "FileLens · 文件笔记"; Size = new Size(1180, 800); MinimumSize = new Size(760, 560);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition = FormStartPosition.CenterScreen; BackColor = paper;
@@ -425,8 +490,8 @@ namespace FileLens {
             foreach (Button b in new Button[] { previous, next }) { b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.ForeColor = accent; b.Cursor = Cursors.Hand; }
             previous.SetBounds(0, 10, 88, 30); next.SetBounds(93, 10, 88, 30); pageLabel.SetBounds(193, 16, 180, 25); pageLabel.ForeColor = muted;
             navigation.Controls.Add(previous); navigation.Controls.Add(next); navigation.Controls.Add(pageLabel);
-            previous.Click += delegate { if (currentPage > 0) StartWorker(currentPage - 1); };
-            next.Click += delegate { if (currentPage + 1 < pageCount) StartWorker(currentPage + 1); };
+            previous.Click += delegate { if (currentPage > 0) RequestPage(currentPage - 1); };
+            next.Click += delegate { if (currentPage + 1 < pageCount) RequestPage(currentPage + 1); };
             var readingTools = new Panel { Dock = DockStyle.Top, Height = 44 };
             selectText = ActionButton("原始版式"); selectText.SetBounds(0, 0, 100, 32); selectText.Enabled = false;
             copyContent = ActionButton("复制内容"); copyContent.SetBounds(112, 0, 100, 32); copyContent.Enabled = false;
@@ -439,7 +504,7 @@ namespace FileLens {
             copyImage = ActionButton("复制图片"); copyImage.SetBounds(224, 0, 100, 32); copyImage.Enabled = false;
             copyImage.Click += delegate { CopyImage(); };
             readingTools.Controls.Add(selectText); readingTools.Controls.Add(copyContent); readingTools.Controls.Add(copyImage);
-            sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools);
+            sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(cacheBanner);
             workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(top);
             Controls.Add(workspace); Controls.Add(sidebar);
             Resize += delegate { inspector.Visible = ClientSize.Width >= 1000; };
@@ -450,7 +515,7 @@ namespace FileLens {
         }
         protected override void Dispose(bool disposing) {
             if (disposing && !IsDisposed) {
-                closing = true; generation++; flowResize.Stop(); flowResize.Dispose();
+                closing = true; generation++; retryTimer.Stop(); retryTimer.Dispose(); flowResize.Stop(); flowResize.Dispose();
                 Image image = picture.Image;
                 base.Dispose(true);
                 if (image != null) image.Dispose();
@@ -458,7 +523,7 @@ namespace FileLens {
             } else base.Dispose(disposing);
         }
         protected override void OnFormClosing(FormClosingEventArgs e) {
-            closing = true; generation++; flowResize.Stop();
+            closing = true; generation++; retryTimer.Stop(); flowResize.Stop();
             base.OnFormClosing(e);
             if (e.Cancel) closing = false;
         }
@@ -592,11 +657,22 @@ namespace FileLens {
             }
         }
         void LoadFile(string path) {
+            retryTimer.Stop(); retryAttempts = 0;
+            LoadFileAttempt(path,0);
+        }
+        void RequestPage(int page) {
+            retryTimer.Stop(); retryAttempts = 0; showingCached = false; cacheBanner.Visible = false;
+            StartWorker(page);
+        }
+        void LoadFileAttempt(string path, int page) {
+            retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
+            try { path = Path.GetFullPath(path); } catch (ArgumentException e) { whenAllowed(e); return; }
+            sourceIsText = false; fallbackText = "";
             flowResize.Stop(); currentFlow=null; flowWidth=-1;
             fitPage=true; pageZoom=1; pageViewport.AutoScrollPosition=Point.Empty; pageViewport.Visible=false; zoomTools.Visible=false;
             picture.SetTextLayer(null);
             pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
-            generation++; currentPath = path; currentPage = 0; pageCount = 0; navigation.Visible = false;
+            generation++; currentPath = path; currentPage = page; pageCount = 0; navigation.Visible = false;
             picture.Visible = false; if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
             preview.Visible = true; preview.Text = ""; chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
             try {
@@ -634,9 +710,15 @@ namespace FileLens {
                     if (length > n) hex.AppendLine("[仅显示前 64 KiB]");
                     SetPreviewText(hex.ToString(), true);
                 }
+                sourceIsText = result.Text; fallbackText = preview.Text; fallbackFixed = !preview.WordWrap;
                 UpdateCopyTools();
-                StartWorker(0);
-            } catch (Exception e) { whenAllowed(e); }
+                if (sourceIsText) SavePreview(null,0);
+                StartWorker(page);
+            } catch (Exception e) {
+                int code = e.HResult & 0xffff;
+                if (e is IOException && (code == 32 || code == 33)) HandleLocked(page);
+                else whenAllowed(e);
+            }
         }
         void StartWorker(int page) {
             int ticket = ++generation;
@@ -662,7 +744,29 @@ namespace FileLens {
                 UpdateCopyTools();
                 if (task.IsFaulted) { details.Text += "\r\n本地识别进程失败或超时。"; return; }
                 var r = task.Result;
-                if (r.ContainsKey("error")) { details.Text += "\r\n" + r["error"]; documentMeta.Text = Convert.ToString(r["error"]); return; }
+                if (r.ContainsKey("error")) {
+                    int code = r.ContainsKey("winerror") ? Convert.ToInt32(r["winerror"]) : 0;
+                    bool retryable = code == 32 || code == 33;
+                    if (!retryable && r.ContainsKey("detail") && Convert.ToString(r["detail"]) == "PermissionError") {
+                        try { using(var probe = new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {} retryable = true; }
+                        catch (IOException e) { int accessCode=e.HResult&0xffff; retryable=accessCode==32||accessCode==33; }
+                        catch (UnauthorizedAccessException) {}
+                    }
+                    if (retryable) HandleLocked(page);
+                    else { details.Text += "\r\n" + r["error"]; documentMeta.Text = Convert.ToString(r["error"]); }
+                    return;
+                }
+                ApplyWorkerResult(r);
+                retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
+                bool visual = r.ContainsKey("preview") && !String.IsNullOrEmpty(Convert.ToString(r["preview"]));
+                if (visual || r.ContainsKey("text_preview") || sourceIsText) SavePreview(r,page);
+                })); } catch (InvalidOperationException) {
+                    if (!IsDisposed && !Disposing && !closing) throw;
+                }
+            }, TaskScheduler.Default);
+        }
+        void ApplyWorkerResult(Dictionary<string,object> r) {
+            string file = currentPath;
                 if (r.ContainsKey("label")) {
                     var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
                     string compare = "无法比较";
@@ -700,10 +804,43 @@ namespace FileLens {
                     else if (r.ContainsKey("text_message")) documentMeta.Text = Convert.ToString(r["text_message"]);
                     else if (pageCount > 0 && String.IsNullOrWhiteSpace(pageText)) documentMeta.Text = "本页没有可提取文字，可复制图片。";
                 }
-                })); } catch (InvalidOperationException) {
-                    if (!IsDisposed && !Disposing && !closing) throw;
-                }
-            }, TaskScheduler.Default);
+        }
+        void SavePreview(Dictionary<string,object> result, int page) {
+            if (showingCached) return;
+            previewCache.Save(new CachedPreview { Path=currentPath, Page=page, SavedUtc=DateTime.UtcNow.ToString("o"),
+                Text=fallbackText, FixedColumns=fallbackFixed, Details=details.Text, Stats=fileStats.Text, Result=result });
+        }
+        void HandleLocked(int page) {
+            retryPage = page;
+            bool loaded = false;
+            var cached = previewCache.Get(currentPath,page);
+            if (cached != null) {
+                try {
+                    fallbackText=cached.Text; fallbackFixed=cached.FixedColumns;
+                    SetPreviewText(cached.Text,cached.FixedColumns); details.Text=cached.Details; fileStats.Text=cached.Stats;
+                    if (cached.Result != null) ApplyWorkerResult(cached.Result);
+                    showingCached = true; loaded = true;
+                    DateTime saved = DateTime.Parse(cached.SavedUtc,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind);
+                    cacheBanner.Text = "缓存预览 · " + saved.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + "（非当前内容）\r\n";
+                } catch (ArgumentException) {} catch (InvalidOperationException) {} catch (FormatException) {} catch (KeyNotFoundException) {} catch (InvalidCastException) {} catch (OverflowException) {} catch (System.Runtime.InteropServices.ExternalException) {}
+            }
+            if (!loaded) {
+                showingCached = false; currentFlow=null; flowWidth=-1; pageText="";
+                var old=picture.Image; picture.Image=null; if(old!=null)old.Dispose();
+                picture.SetTextLayer(null); picture.Visible=false; pageViewport.Visible=false; zoomTools.Visible=false; navigation.Visible=false; preview.Visible=true;
+                SetPreviewText("文件被其它应用独占，此页没有可用缓存。",false);
+                cacheBanner.Text = "文件被占用 · 无可用缓存\r\n";
+            }
+            documentTitle.Text=Path.GetFileName(currentPath);
+            documentMeta.Text = loaded ? "正在显示上次成功预览，内容可能不是最新。" : "文件被占用，暂时无法生成预览。";
+            details.Text += "\r\n文件被其它应用独占。";
+            if (retryAttempts < MaxRetries) {
+                cacheBanner.Text += "1 秒后自动重试（" + (retryAttempts+1) + "/" + MaxRetries + "）";
+                retryTimer.Start();
+            } else cacheBanner.Text += "已重试 " + MaxRetries + " 次，自动重试已停止。保存或释放文件后重新打开。";
+            cacheBanner.Visible = true;
+            previous.Enabled = pageCount>0 && currentPage>0; next.Enabled=pageCount>0 && currentPage+1<pageCount;
+            UpdateCopyTools();
         }
         static Dictionary<string, object> RunWorker(string python, string script, string file, int page) {
             var serializer = new JavaScriptSerializer(); serializer.MaxJsonLength = 20 * 1024 * 1024;
