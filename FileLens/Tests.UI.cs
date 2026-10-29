@@ -103,7 +103,7 @@ class UIReview {
             method.Invoke(window, new object[] { "Assets/test-fixtures/ocr/中文图片.png" });
             WaitFor(delegate { return picture.Visible && select.Enabled && copy.Enabled && meta.Text.Contains("OCR"); });
             Check(((string)contentToCopy.Invoke(window, null)).Contains("中文内容可以选择复制"), "Image OCR text available for copy");
-            Check(copy.Text == "复制文字" && copyImage.Enabled, "Image supports both text and image copy");
+            Check(copy.Text == "复制图片文字" && copyImage.Enabled, "Image supports both text and image copy");
             Check(picture.Visible&&!preview.Visible,"OCR image opens in original layout by default");
             DragOnPage(picture,1,3);
             Check(picture.Visible && !preview.Visible && (string)contentToCopy.Invoke(window,null)=="片文字","Image supports partial drag on original pixels");

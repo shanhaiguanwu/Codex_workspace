@@ -492,7 +492,7 @@ namespace FileLens {
         string fallbackText = "";
         bool fallbackFixed, hexAvailable, hexExpanded;
         string previewNotice="";
-        Button hexToggle;
+        Button hexToggle,panToggle;
         Label cacheBanner = new Label { Dock = DockStyle.Top, Height = 48, Visible = false, AutoEllipsis = true };
         RichTextBox details = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, DetectUrls = false, ScrollBars = RichTextBoxScrollBars.Vertical, BackColor = Color.White };
         Button copyDiagnostics;
@@ -620,9 +620,9 @@ namespace FileLens {
             var zoomOut = ActionButton("−"); zoomOut.Width = 36; zoomOut.Height = 30;
             var zoomIn = ActionButton("＋"); zoomIn.Width = 36; zoomIn.Height = 30;
             var actualSize = ActionButton("100%"); actualSize.Width = 60; actualSize.Height = 30;
-            var pan = ActionButton("拖动"); pan.Width=60; pan.Height=30;
+            panToggle=ActionButton("拖动");var pan=panToggle; pan.Width=60; pan.Height=30;
             pan.AccessibleDescription="切换左键拖动页面；也可用中键或空格加左键拖动。";
-            pan.Click += delegate { picture.PanMode=!picture.PanMode; pan.BackColor=picture.PanMode ? Color.Black : Color.White; pan.ForeColor=picture.PanMode ? Color.White : Color.Black; pan.FlatAppearance.MouseOverBackColor=pan.BackColor; pan.FlatAppearance.MouseDownBackColor=pan.BackColor; picture.Focus(); };
+            pan.Click += delegate { SetPanMode(!picture.PanMode); picture.Focus(); };
             var fit = ActionButton("适应窗口"); fit.Width = 86; fit.Height = 30;
             zoomOut.AccessibleName = "缩小原始页面"; zoomIn.AccessibleName = "放大原始页面";
             zoomOut.Click += delegate { ZoomPage(pageZoom / 1.25, new Point(pageViewport.ClientSize.Width/2, pageViewport.ClientSize.Height/2)); };
@@ -842,7 +842,7 @@ namespace FileLens {
             selectText.Enabled = picture.Image != null && !String.IsNullOrWhiteSpace(pageText);
             copyImage.Enabled = picture.Image != null;
             copyContent.Enabled = !String.IsNullOrEmpty(ContentToCopy());
-            copyContent.Text = (picture.Visible && picture.HasSelection) || (preview.Visible && preview.SelectionLength>0) ? "复制选中" : picture.Image != null ? (pageCount > 0 ? "复制本页" : "复制文字") : "复制内容";
+            copyContent.Text = (picture.Visible && picture.HasSelection) || (preview.Visible && preview.SelectionLength>0) ? "复制选中" : picture.Image != null ? (pageCount > 0 ? "复制本页" : "复制图片文字") : "复制内容";
         }
         void RenderFlow(bool force) {
             if(currentFlow==null || (!force && flowWidth==preview.Width))return;
@@ -937,7 +937,7 @@ namespace FileLens {
             if (!copyContent.Enabled) return;
             try {
                 string text = ContentToCopy();
-                if (!String.IsNullOrEmpty(text)) { Clipboard.SetText(text); documentMeta.Text = "已复制" + (pageCount > 0 ? "本页文字" : "预览内容"); }
+                if (!String.IsNullOrEmpty(text)) { Clipboard.SetText(text); documentMeta.Text = "已复制" + (pageCount > 0 ? "本页文字" : picture.Image!=null?"图片文字":"预览内容"); }
             } catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
         }
         void UpdateDocument(string path, long length, byte[] data) {
@@ -955,7 +955,13 @@ namespace FileLens {
                 item.Click += delegate { LoadFile(target); }; recentFiles.Controls.Add(item);
             }
         }
+        void SetPanMode(bool enabled){
+            picture.PanMode=enabled;if(panToggle==null)return;
+            panToggle.BackColor=enabled?Color.Black:Color.White;panToggle.ForeColor=enabled?Color.White:Color.Black;
+            panToggle.FlatAppearance.MouseOverBackColor=panToggle.BackColor;panToggle.FlatAppearance.MouseDownBackColor=panToggle.BackColor;
+        }
         void LoadFile(string path) {
+            SetPanMode(false);
             pageJobs.Clear();pageJobOrder.Clear();pageJobsVersion=null;
             retryTimer.Stop(); retryAttempts = 0;
             LoadFileAttempt(path,0);
@@ -1170,8 +1176,8 @@ namespace FileLens {
                     flowWidth=-1;
                     ApplyPageView();
                     if(pageViewport.Continuous)documentMeta.Text="原始版式 · 连续阅读 · 第 "+(currentPage+1)+" / "+pageCount+" 页"+(r.ContainsKey("message")?" · "+Convert.ToString(r["message"]):"");
-                    if (r.ContainsKey("reflow_message")) documentMeta.Text = Convert.ToString(r["reflow_message"]);
-                    else if (r.ContainsKey("text_message")) documentMeta.Text = Convert.ToString(r["text_message"]);
+                    if (r.ContainsKey("text_message")) documentMeta.Text=Convert.ToString(r["text_message"])+(r.ContainsKey("reflow_message")?"\r\n"+Convert.ToString(r["reflow_message"]):"");
+                    else if (r.ContainsKey("reflow_message")) documentMeta.Text=Convert.ToString(r["reflow_message"]);
                     else if (pageCount > 0 && String.IsNullOrWhiteSpace(pageText)) documentMeta.Text = "本页没有可提取文字，可复制图片。";
                 }
         }

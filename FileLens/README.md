@@ -106,6 +106,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1
 
 Office、PDF 和图片原页面可直接拖选文字后 Ctrl+C；自适应内容预览自动换行并重新对齐，包含图片与表格，无需进入文字视图。点击“原始版式”可查看纸面位置。“复制本页”复制当前页全部提取文字，自适应预览有选区时复制选区。图片和没有文字层的扫描页自动进行 OCR，识别后支持选择和复制文字，也可单独“复制图片”。原文文本继续支持选中复制。文字提取每页最多 500,000 字符；PDF 字体映射和复杂表格可能影响文字顺序，扫描图片会自动进行本地 OCR，识别结果可能有误，请核对。
 
+### 图片文字直接复制
+
+打开 PNG、JPEG、GIF 或 WebP 图片后，沿用内置 RapidOCR 自动识别中文、英文和数字，处理过程在本机完成。图片仍显示原图，识别完成后可直接按住左键拖选文字，再按 Ctrl+C 或点击“复制选中”；无需切到另一个文字窗口。没有选区时点击“复制图片文字”可复制整张图片的识别文本；“复制图片”独立复制图像。
+
+每次打开新文件都会恢复左键选字，避免上一份文件的拖动模式影响图片文字选择。需要移动图片时仍可点“拖动”，或使用中键、空格加左键。没有识别到文字时，不提供旧图片的文字内容，仍可复制图片；识别状态在标题下方显示。
+
 ### 图片与扫描 PDF 的 OCR
 
 已配置 RapidOCR 1.4.4 及随包中文/英文模型。首次在新环境运行 setup.ps1 或安装 requirements.txt；模型随 Python 包一起安装，识别时不上传文件，也不需要联网下载模型。图片自动 OCR；PDF 当前页没有文字层时自动 OCR，不覆盖已有文字层。直接在图片或 PDF 原页拖选后按 Ctrl+C，也可点击“复制选中”；无选区时“复制文字”/“复制本页”复制全部提取文字。“复制图片”独立保留。
@@ -255,3 +261,9 @@ Office 测试样本生成（需开发环境中的 LibreOffice，见 tools/setup_
 `Tests.Wheel.cs` 已更新为连续视口的消息路由与跨页回归；原来的边界触发整页切换行为已被替换。自动排版、导航、占用缩放、格式矩阵和加载占位测试已按“默认原始版式、手动自适应”的行为调整。
 
 本轮通过 `Tests.Continuous.cs`、`Tests.Wheel.cs`、`Tests.Navigation.cs`、`Tests.Fallback.cs`、`Tests.Performance.cs`、`Tests.Cache.cs`、`Tests.PreviewFix.cs`、`Tests.Responsive.cs`、`Tests.Pan.cs`、`Tests.Selection.cs`、`Tests.Diagnostics.cs` 和 `Tests.UI.cs`，共 12 组 C# 回归。另直接引用新构建的 `FileLens.exe`，通过受控相邻位图及中文路径真实 PDF 的连续滚动验证。
+
+### 图片直接复制回归
+
+将 `FileLens.cs` 和 `Tests.ImageCopy.cs` 编译为 `/main:ImageCopyTests`。使用真实本地 OCR 样本，覆盖中文、英文空格、数字、直接拖选与反向选择、整图文字入口、打开新文件后的拖动状态及按钮同步、缩放窗口后的文字框对齐、无文字图片和跨文件旧文字清理。复验前可运行 `.\.venv\Scripts\python.exe tools\make_ocr_fixtures.py` 生成图片样本。测试不改写用户剪贴板，检查实际识别内容及用于复制的完整字符串。
+
+本轮通过图片复制、格式矩阵界面、拖动、连续阅读和缓存共 5 组 C# 回归，以及 `python -m unittest -q test_ocr test_text_layer`（9 项）。另直接引用新构建的 `FileLens.exe` 通过图片复制回归，并验证从非项目目录、精简的资源管理器式环境启动图片 OCR。
