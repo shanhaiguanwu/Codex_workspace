@@ -1,10 +1,16 @@
 # 清影 Android 影视 App
 
+[返回工具目录](../README.md)
+
+## 介绍
+
 基于 Flutter + Android 平台服务实现的无广告点播影视客户端。直播功能已按用户要求移除。
 
-## 当前状态
+### 当前状态
 
 这是可构建、可安装的开发版本。原片源已接入，并在 Android 模拟器通过真实搜索、详情、线路解析和视频解码测试；尚未达到原 APK 的全部功能一致性验收。也支持兼容 MacCMS 的接口、视频链接和本地文件。
+
+### 已实现功能
 
 已经实现：
 
@@ -23,14 +29,25 @@
 - DLNA 发现/控制和 Android 画中画接口。
 - 播放睡眠定时和亮度控制。
 
-尚未完成的验收：
+工程不包含广告或行为统计 SDK。播放器与第三方依赖的许可证以各上游项目为准。
 
-- 原片源仍需覆盖更多影片与不同设备网络。covip 已按用户要求从默认原片源移除；仅提供 covip 的影片将没有可用线路，不伪造播放地址。七个其他点播样例的重新验收结果见 dev.8 记录。
-- 账号、评论、弹幕及云同步已实现并使用本地模拟服务验证；尚未使用真实用户账号验证服务端登录、注册、资料修改和发布类操作。只读查询原片源评论/弹幕接口已成功。
-- DLNA 已通过实际解码虚拟电视的 SSDP 发现、续播、进度/状态查询、暂停、拖动、继续、停止和截图检查；实体电视与独立真机尚未验收。
-- HLS 缓存暂不支持无结束标记的流、字节范围分片、SAMPLE-AES/DRM 或加密 fMP4。
+## 安装使用
 
-## 环境与构建
+### 安装与内容入口
+
+最低支持 Android API 24。按下方“构建方法”生成 APK 后，将输出 APK 安装到 Android 设备。构建产物位于 `build/app/outputs/flutter-apk/`。
+
+可使用兼容 MacCMS 的接口、视频链接和本地文件；如需使用原片源详情与解析，先按下方说明准备本地配置。
+
+### 日常使用
+
+通过分类、筛选或关键词搜索查找影片，在详情中选集和切换线路；播放器支持倍速、续播、全屏和手势控制。本地收藏与观看历史用于管理片库，下载缓存可供离线播放。账号、互动、云同步和投屏的验收范围见“已知限制”。
+
+## 构建方法
+
+### 环境与构建命令
+
+在 `qingying/` 项目目录中执行以下命令；`/path/to/base.apk` 请替换为本地原 APK 路径。
 
 本地验证环境：Flutter 3.47.7 / Dart 3.13.5、JDK 21、Android SDK。最低 Android API 24。
 
@@ -40,13 +57,53 @@
     flutter test
     flutter build apk --release --dart-define-from-file=.local/original-defines.json
 
+### 原片源本地配置
+
 原片源适配针对用户提供的 4.0.0 APK。准备脚本只在本地读取并校验 APK 指纹，生成被 Git 忽略的 .local/original-defines.json；其中含原客户端内置解析材料，请勿上传或粘贴到公开日志。不运行准备脚本也能构建，但原片源详情/解析不可用，兼容 MacCMS 和本地视频不受影响。
+
+### 构建产物与签名
 
 输出位于 build/app/outputs/flutter-apk/。工程支持读取 .local/release-signing.properties 配置本地签名（字段 storeFile、storePassword、keyAlias、keyPassword，storeFile 相对工程根目录）。本次本地安装包使用新生成的清影独立签名，签名文件及密码保存在 .local/，不进入仓库；后续升级请保留并备份这些文件。未配置该文件时，工程沿用 Flutter 开发签名。
 
-工程不包含广告或行为统计 SDK。播放器与第三方依赖的许可证以各上游项目为准。
+## 已知限制
 
-## 测试
+### 功能验收与兼容范围
+
+尚未完成的验收：
+
+- 原片源仍需覆盖更多影片与不同设备网络。covip 已按用户要求从默认原片源移除；仅提供 covip 的影片将没有可用线路，不伪造播放地址。七个其他点播样例的重新验收结果见 dev.8 记录。
+- 账号、评论、弹幕及云同步已实现并使用本地模拟服务验证；尚未使用真实用户账号验证服务端登录、注册、资料修改和发布类操作。只读查询原片源评论/弹幕接口已成功。
+- DLNA 已通过实际解码虚拟电视的 SSDP 发现、续播、进度/状态查询、暂停、拖动、继续、停止和截图检查；实体电视与独立真机尚未验收。
+- HLS 缓存暂不支持无结束标记的流、字节范围分片、SAMPLE-AES/DRM 或加密 fMP4。
+
+### 本地材料与源码交付边界
+
+本仓库提交开发源码与验证说明。原 APK、逆向产物、提取素材、私钥、会话数据、SDK、构建缓存和本机配置不属于源码交付。
+
+## 测试验证
+
+以下为已有验证记录及复验入口，本次文档整理未重新执行这些测试。
+
+### 单元、界面与集成测试
+
+58 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
+
+- 测试目录 → 在线播放 → 收藏 → 历史。
+- MP4 原生下载 → 离线播放。
+- HLS 与 AES-128 HLS 分段缓存 → 离线播放。
+- DLNA SOAP 播放/暂停/停止请求。
+
+以上四项使用独立本地片源。新增的本地账号与互动集成测试另覆盖原生会话加密（检查磁盘上不含明文令牌/密码）、云收藏/历史上传、评论分页/发布/回复/删除、长视频续播及弹幕显示/发送。另有需明确启用的原片源联网测试：真实分类/搜索 → 详情 → RSA 线路解析 → HLS 解码，检查时长及播放进度超过 2 秒。
+
+    flutter test integration_test/original_source_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json --dart-define=LIVE_ORIGINAL_TEST=true
+
+该测试会直接访问原片源、它返回的解析服务和视频 CDN。测试服务准备方式见 verification/README.md。
+
+### 安装包验证
+
+release 安装包另已完成签名验证、安装及冷启动检查，实际加载原片源分类和海报。Android JNI 依赖所需的混淆保留规则在 android/app/proguard-rules.pro 中。
+
+### 版本记录与验收文档
 
 最新 dev.9 增加当前接口内的自动同片找源：所有现有线路失败后刷新详情、搜索同片、匹配同集并要求实际解码成功后续播；次数和时间有界。见 [verification/AUTO-SOURCE-dev9.md](verification/AUTO-SOURCE-dev9.md)。
 
@@ -60,22 +117,7 @@
 
 本轮完整记录、已知失败及复现方法见 [verification/ACCEPTANCE.md](verification/ACCEPTANCE.md)。已修复小窗详情栏残留与模拟器 EGL 黑屏；模拟器使用 MediaCodec 直接 Surface 输出，真机保留默认输出。
 
-58 项单元与界面测试覆盖跨实现加密向量、原片源参数、广告排除、解析回退、密码摘要、会话隔离、云历史毫秒单位及弹幕时序。Android 模拟器集成测试覆盖：
-
-- 测试目录 → 在线播放 → 收藏 → 历史。
-- MP4 原生下载 → 离线播放。
-- HLS 与 AES-128 HLS 分段缓存 → 离线播放。
-- DLNA SOAP 播放/暂停/停止请求。
-
-以上四项使用独立本地片源。新增的本地账号与互动集成测试另覆盖原生会话加密（检查磁盘上不含明文令牌/密码）、云收藏/历史上传、评论分页/发布/回复/删除、长视频续播及弹幕显示/发送。另有需明确启用的原片源联网测试：真实分类/搜索 → 详情 → RSA 线路解析 → HLS 解码，检查时长及播放进度超过 2 秒。
-
-    flutter test integration_test/original_source_test.dart -d emulator-5554 --dart-define-from-file=.local/original-defines.json --dart-define=LIVE_ORIGINAL_TEST=true
-
-release 安装包另已完成签名验证、安装及冷启动检查，实际加载原片源分类和海报。Android JNI 依赖所需的混淆保留规则在 android/app/proguard-rules.pro 中。
-
-该测试会直接访问原片源、它返回的解析服务和视频 CDN。测试服务准备方式见 verification/README.md。
-
-## 目录
+## 项目目录
 
 - lib/domain：领域模型。
 - lib/data：内容接口与 SQLite 片库。
@@ -83,5 +125,3 @@ release 安装包另已完成签名验证、安装及冷启动检查，实际加
 - lib/platform：DLNA 与原生桥接。
 - android/app/src/main/kotlin：画中画、文件选择和后台下载。
 - test、integration_test：单元与 Android 集成验证。
-
-本仓库提交开发源码与验证说明。原 APK、逆向产物、提取素材、私钥、会话数据、SDK、构建缓存和本机配置不属于源码交付。
