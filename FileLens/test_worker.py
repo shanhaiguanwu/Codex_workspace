@@ -23,6 +23,31 @@ class WorkerTests(unittest.TestCase):
         doc.close()
     def tearDown(self):
         self.temp.cleanup()
+    def test_specific_errors_preserve_diagnostics(self):
+        cases = [(FileNotFoundError("missing.pdf"), "文件不存在"),
+                 (PermissionError("sharing denied"), "文件暂时无法读取"),
+                 (ModuleNotFoundError("No module named pypdfium2"), "缺少预览组件")]
+        for exc, message in cases:
+            with self.subTest(error=type(exc).__name__):
+                result = worker.error_response(exc)
+                self.assertIn(message, result["error"])
+                self.assertEqual(result["detail"], type(exc).__name__)
+                self.assertEqual(result["reason"], str(exc))
+        self.assertLessEqual(len(worker.error_response(ValueError("x" * 1000))["reason"]), 300)
+
+    def test_invalid_pdf_reports_pdf_parser_failure(self):
+        path = os.path.join(self.temp.name, "invalid.pdf")
+        with open(path, "wb") as stream:
+            stream.write(b"%PDF-1.7\nnot a valid document")
+        try:
+            worker.render_pdf(io.BytesIO(b"%PDF-1.7\nnot a valid document"), 0, {})
+        except pdfium.PdfiumError as exc:
+            result = worker.error_response(exc)
+            self.assertIn("PDF 解析", result["error"])
+            self.assertTrue(result["reason"])
+        else:
+            self.fail("Invalid PDF must fail parsing")
+
     def test_image(self):
         r = worker.run({"path": self.png})
         img = Image.open(io.BytesIO(base64.b64decode(r["preview"])))

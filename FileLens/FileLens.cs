@@ -456,7 +456,7 @@ namespace FileLens {
             var badge = Caption("READ ONLY", 8, accent); badge.Dock = DockStyle.Right; badge.Width = 95; badge.TextAlign = ContentAlignment.MiddleRight; top.Controls.Add(badge);
             var heading = new Panel { Dock = DockStyle.Top, Height = 114 };
             documentTitle = Caption("每个文件，都有一页自己的空间", 21, ink); documentTitle.Dock = DockStyle.Top; documentTitle.Height = 56; documentTitle.AutoEllipsis = true;
-            documentMeta = Caption("打开一份文档，开始专注阅读。", 9, muted); documentMeta.Dock = DockStyle.Bottom; documentMeta.Height = 46;
+            documentMeta = Caption("打开一份文档，开始专注阅读。", 9, muted); documentMeta.Dock = DockStyle.Bottom; documentMeta.Height = 46; documentMeta.AutoEllipsis = true;
             heading.Controls.Add(documentTitle); heading.Controls.Add(documentMeta);
             inspector.Dock = DockStyle.Right; inspector.Width = 236; inspector.Padding = new Padding(20, 0, 0, 0);
             var infoTitle = Caption("文档信息", 11, ink); infoTitle.Dock = DockStyle.Top; infoTitle.Height = 39;
@@ -753,7 +753,11 @@ namespace FileLens {
                         catch (UnauthorizedAccessException) {}
                     }
                     if (retryable) HandleLocked(page);
-                    else { details.Text += "\r\n" + r["error"]; documentMeta.Text = Convert.ToString(r["error"]); }
+                    else {
+                        string reason = r.ContainsKey("reason") ? Convert.ToString(r["reason"]) : "";
+                        details.Text += "\r\n" + r["error"] + (reason.Length > 0 ? "\r\n原因：" + reason : "");
+                        documentMeta.Text = Convert.ToString(r["error"]) + (reason.Length > 0 ? "\r\n" + reason : "");
+                    }
                     return;
                 }
                 ApplyWorkerResult(r);

@@ -330,8 +330,25 @@ def run(request):
             raise ValueError("文件读取期间发生变化")
     return result
 
+def error_response(exc):
+    detail = type(exc).__name__
+    if isinstance(exc, FileNotFoundError):
+        message = "文件不存在或已被移动，请重新选择文件。"
+    elif isinstance(exc, PermissionError):
+        message = "文件暂时无法读取，可能被其它应用占用或没有读取权限。"
+    elif isinstance(exc, ImportError):
+        message = "缺少预览组件，请重新运行 setup.ps1 或修复安装。"
+    elif detail == "PdfiumError":
+        message = "PDF 解析或页面渲染失败，请查看具体原因。"
+    else:
+        message = "预览处理失败，请查看具体原因。"
+    reason = " ".join(str(exc).split())[:300]
+    return {"error": message, "detail": detail, "reason": reason,
+            "winerror": getattr(exc, "winerror", None) or 0}
+
+
 if __name__ == "__main__":
     try:
         print(json.dumps(run(json.load(sys.stdin)), ensure_ascii=True))
     except Exception as exc:
-        print(json.dumps({"error": "无法预览：文件损坏、加密、不受支持或缺少渲染依赖。", "detail": type(exc).__name__, "winerror": getattr(exc, "winerror", None) or 0}, ensure_ascii=True))
+        print(json.dumps(error_response(exc), ensure_ascii=True))
