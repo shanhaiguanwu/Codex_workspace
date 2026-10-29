@@ -60,7 +60,8 @@ namespace FileLens {
         [STAThread] static void Main(string[] args) {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainWindow(args.Length == 1 ? args[0] : null));
+            var window=new MainWindow(args.Length==1?args[0]:null) { StartPosition=FormStartPosition.CenterScreen, WindowState=FormWindowState.Maximized };
+            Application.Run(window);
         }
     }
     public class ByteChart : Control {
@@ -443,7 +444,9 @@ namespace FileLens {
         int retryAttempts, retryPage;
         bool showingCached, sourceIsText;
         string fallbackText = "";
-        bool fallbackFixed;
+        bool fallbackFixed, hexAvailable, hexExpanded;
+        string previewNotice="";
+        Button hexToggle;
         Label cacheBanner = new Label { Dock = DockStyle.Top, Height = 48, Visible = false, AutoEllipsis = true };
         RichTextBox details = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, DetectUrls = false, ScrollBars = RichTextBoxScrollBars.Vertical, BackColor = Color.White };
         Button copyDiagnostics;
@@ -595,7 +598,7 @@ namespace FileLens {
             findInput.Margin=new Padding(3,5,3,3);findInput.TextChanged+=delegate{ResetFind();};
             findInput.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){FindMatch(e.Shift?-1:1);e.SuppressKeyPress=true;}};
             findBar.Controls.AddRange(new Control[]{findInput,findPrevious,findNext,closeFind,findStatus});
-            var readingTools = new Panel { Dock = DockStyle.Top, Height = 44 };
+            var readingTools = new FlowLayoutPanel { Dock=DockStyle.Top, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, MinimumSize=new Size(0,44), WrapContents=true };
             selectText = ActionButton("原始版式"); selectText.SetBounds(0, 0, 100, 32); selectText.Enabled = false;
             copyContent = ActionButton("复制内容"); copyContent.SetBounds(112, 0, 100, 32); copyContent.Enabled = false;
             selectText.Click += delegate { showOriginalLayout = !showOriginalLayout; ApplyPageView(); if (!showOriginalLayout) preview.Focus(); else picture.Focus(); };
@@ -606,7 +609,9 @@ namespace FileLens {
             picture.SelectionChanged += delegate { UpdateCopyTools(); };
             copyImage = ActionButton("复制图片"); copyImage.SetBounds(224, 0, 100, 32); copyImage.Enabled = false;
             copyImage.Click += delegate { CopyImage(); };
-            readingTools.Controls.Add(selectText); readingTools.Controls.Add(copyContent); readingTools.Controls.Add(copyImage);
+            hexToggle=ActionButton("查看十六进制");hexToggle.Size=new Size(112,32);hexToggle.Visible=false;
+            hexToggle.Click+=delegate{hexExpanded=!hexExpanded;SetPreviewText(hexExpanded?fallbackText:previewNotice,hexExpanded);UpdateCopyTools();};
+            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,hexToggle});
             sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(findBar); sheet.Controls.Add(cacheBanner);
             workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(top);
             Controls.Add(workspace); Controls.Add(sidebar);
@@ -769,13 +774,20 @@ namespace FileLens {
             } else preview.SelectionTabs = new int[0];
             preview.Select(0,0);
         }
+        void ShowPreviewNotice(string message) {
+            if(sourceIsText||picture.Image!=null)return;
+            previewNotice=message;hexExpanded=false;hexAvailable=fallbackFixed&&!String.IsNullOrEmpty(fallbackText);
+            SetPreviewText(message,false);UpdateCopyTools();
+        }
         string ContentToCopy() {
+            if(picture.Image==null&&!sourceIsText&&fallbackFixed&&!hexExpanded)return "";
             if(preview.Visible && currentFlow!=null) return (preview.SelectionLength>0?preview.SelectedText:preview.Text).Replace("\ufffc", "");
             if (picture.Visible && picture.HasSelection) return picture.SelectedText;
             if (picture.Image != null) return preview.Visible && preview.SelectionLength > 0 ? preview.SelectedText : (String.IsNullOrWhiteSpace(pageText) ? "" : pageText);
             return preview.SelectionLength > 0 ? preview.SelectedText : preview.Text;
         }
         void UpdateCopyTools() {
+            if(hexToggle!=null){hexToggle.Visible=hexAvailable&&!loadingPage&&!sourceIsText&&picture.Image==null;hexToggle.Text=hexExpanded?"隐藏十六进制":"查看十六进制";}
             selectText.Enabled = picture.Image != null && !String.IsNullOrWhiteSpace(pageText);
             copyImage.Enabled = picture.Image != null;
             copyContent.Enabled = !String.IsNullOrEmpty(ContentToCopy());
@@ -916,14 +928,14 @@ namespace FileLens {
             ResetPageWheel();wheelNextFlip=0;
             retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
             try { path = Path.GetFullPath(path); } catch (ArgumentException e) { whenAllowed(e); return; }
-            sourceIsText = false; fallbackText = ""; loadingPage=false;
+            sourceIsText = false; fallbackText = "";fallbackFixed=false;hexAvailable=hexExpanded=false;hexToggle.Visible=false; loadingPage=false;
             flowResize.Stop(); currentFlow=null; flowWidth=-1;
             fitWidth=false; fitPage=true; pageZoom=1; pageViewport.AutoScrollPosition=Point.Empty; pageViewport.Visible=false; zoomTools.Visible=false;
             picture.SetTextLayer(null);
             pageText = ""; showOriginalLayout = false; selectText.Text = "原始版式"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
             generation++; currentPath = path; currentPage = page; pageCount = 0; navigation.Visible = false;ResetFind();UpdatePageNavigation();
             picture.Visible = false; if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
-            preview.Visible = true; preview.Text = ""; chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
+            preview.Visible = true; SetPreviewText("正在读取文件，请稍候…",false); chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
             try {
                 FileAttributes attrs = File.GetAttributes(path);
                 if ((attrs & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) != 0) throw new IOException("仅支持普通文件，不支持目录或链接。");
@@ -957,9 +969,11 @@ namespace FileLens {
                         hex.AppendLine();
                     }
                     if (length > n) hex.AppendLine("[仅显示前 64 KiB]");
-                    SetPreviewText(hex.ToString(), true);
+                    fallbackText=hex.ToString();fallbackFixed=true;
+                    SetPreviewText("正在生成页面预览，请稍候…",false);
                 }
-                sourceIsText = result.Text; fallbackText = preview.Text; fallbackFixed = !preview.WordWrap;
+                sourceIsText = result.Text;
+                if(sourceIsText){fallbackText=preview.Text;fallbackFixed=!preview.WordWrap;}
                 UpdateCopyTools();
                 if (sourceIsText) SavePreview(null,0);
                 StartWorker(page);
@@ -1002,7 +1016,7 @@ namespace FileLens {
             pendingPrefetch=job.Work.ContinueWith(t=>{if(t.IsFaulted){var ignored=t.Exception;}},TaskScheduler.Default);
         }
         void StartWorker(int page) {
-            loadingPage=true;pageNumber.Enabled=false;jumpPage.Enabled=false;
+            loadingPage=true;hexAvailable=hexExpanded=false;hexToggle.Visible=false;pageNumber.Enabled=false;jumpPage.Enabled=false;
             int ticket = ++generation;
             string file = currentPath;
             int direction=page<currentPage?-1:1;
@@ -1016,6 +1030,7 @@ namespace FileLens {
             if (!File.Exists(python) || !File.Exists(script)) {
                 loadingPage=false;
                 details.Text += "\r\nMagika 和可视化预览不可用：请先运行 setup.ps1。";
+                documentMeta.Text="缺少本地预览组件，请先运行 setup.ps1。";ShowPreviewNotice(documentMeta.Text);
                 return;
             }
             picture.ClearSelection();
@@ -1028,7 +1043,7 @@ namespace FileLens {
                 loadingPage=false;UpdatePageNavigation();
                 previous.Enabled = currentPage > 0; next.Enabled = currentPage + 1 < pageCount;
                 UpdateCopyTools();
-                if (task.IsFaulted) { ResetPageWheel(); details.Text += "\r\n本地识别进程失败或超时。"; documentMeta.Text="本地识别进程失败或超时。"; return; }
+                if (task.IsFaulted) { ResetPageWheel(); details.Text += "\r\n本地识别进程失败或超时。"; documentMeta.Text="本地识别进程失败或超时。";ShowPreviewNotice(documentMeta.Text); return; }
                 var r = task.Result;
                 if (r.ContainsKey("error")) {
                     int code = r.ContainsKey("winerror") ? Convert.ToInt32(r["winerror"]) : 0;
@@ -1044,10 +1059,12 @@ namespace FileLens {
                         string reason = r.ContainsKey("reason") ? Convert.ToString(r["reason"]) : "";
                         details.Text += "\r\n" + r["error"] + (reason.Length > 0 ? "\r\n原因：" + reason : "");
                         documentMeta.Text = Convert.ToString(r["error"]) + (reason.Length > 0 ? "\r\n" + reason : "");
+                        ShowPreviewNotice(documentMeta.Text);
                     }
                     return;
                 }
                 ApplyWorkerResult(r);
+                if(picture.Image==null&&!sourceIsText)ShowPreviewNotice("此文件暂不支持正文预览。"+(r.ContainsKey("message")?"\r\n"+Convert.ToString(r["message"]):""));
                 retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
                 FinishWheelLanding();
                 bool visual = r.ContainsKey("preview") && !String.IsNullOrEmpty(Convert.ToString(r["preview"]));
@@ -1072,6 +1089,7 @@ namespace FileLens {
                 }
                 if (r.ContainsKey("message")) { details.Text += "\r\n" + r["message"]; documentMeta.Text = Convert.ToString(r["message"]); }
                 if (r.ContainsKey("text_preview")) {
+                    sourceIsText=true;hexAvailable=hexExpanded=false;
                     if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
                     flowResize.Stop(); currentFlow=null; flowWidth=-1;
                     pageCount = 0; pageText = ""; showOriginalLayout = false;UpdatePageNavigation();ResetFind(); selectText.Text = "原始版式";
@@ -1080,6 +1098,7 @@ namespace FileLens {
                     UpdateCopyTools();
                 }
                 if (r.ContainsKey("preview") && Convert.ToString(r["preview"]).Length > 0) {
+                    hexAvailable=hexExpanded=false;
                     byte[] bytes = Convert.FromBase64String(Convert.ToString(r["preview"]));
                     using (var stream = new MemoryStream(bytes)) using (var img = Image.FromStream(stream)) {
                         var old = picture.Image; picture.Image = new Bitmap(img); if (old != null) old.Dispose();
@@ -1112,7 +1131,7 @@ namespace FileLens {
             if (cached != null) {
                 try {
                     fallbackText=cached.Text; fallbackFixed=cached.FixedColumns;
-                    SetPreviewText(cached.Text,cached.FixedColumns); details.Text=cached.Details; fileStats.Text=cached.Stats;
+                    SetPreviewText(cached.FixedColumns&&cached.Result!=null?"正在恢复缓存预览，请稍候…":cached.Text,cached.FixedColumns&&cached.Result==null); details.Text=cached.Details; fileStats.Text=cached.Stats;
                     if (cached.Result != null) ApplyWorkerResult(cached.Result);
                     showingCached = true; loaded = true;
                     DateTime saved = DateTime.Parse(cached.SavedUtc,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind);
@@ -1163,7 +1182,8 @@ namespace FileLens {
         void whenAllowed(Exception e) {
             if (!(e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException || e is System.Security.SecurityException)) throw e;
             int code = e.HResult & 0xffff;
-            details.Text = code == 32 || code == 33 ? "文件被其它应用独占，暂时无法读取。请在原应用中保存并关闭文件后重试。" : "无法读取文件：" + e.Message; preview.Text = "";
+            details.Text = code == 32 || code == 33 ? "文件被其它应用独占，暂时无法读取。请在原应用中保存并关闭文件后重试。" : "无法读取文件：" + e.Message;
+            ShowPreviewNotice(details.Text);
         }
     }
 }
