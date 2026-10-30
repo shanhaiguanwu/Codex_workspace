@@ -10,7 +10,7 @@
 | --- | --- | --- | --- | --- |
 | [FileLens](FileLens/) | 本地文件识别与只读预览，支持文本、图片、PDF 和 Office 文档；提供本地 OCR、文字选择复制、自适应阅读排版和右键菜单入口。 | Windows | 持续开发；提供安装包分发与本地构建说明，格式支持和限制见项目文档。 | [项目说明](FileLens/README.md) · [格式支持](FileLens/FORMAT-SUPPORT.md) · [安装包与构建说明](FileLens/release/README.md) |
 | [清影](qingying/) | 无广告点播影视客户端，支持分类与搜索、多线路播放、收藏与历史、离线缓存，以及账号、评论、弹幕和云端片库功能。 | Android | 开发版本；已进行模拟器播放与集成验证，真实账号、实体电视及更多设备网络场景仍需验收。 | [项目说明与构建方法](qingying/README.md) · [验证说明](qingying/verification/README.md) |
-| [LinkSwift](LinkSwift/) | 基于 JavaScript 的网盘文件下载地址获取工具。 | 浏览器用户脚本管理器 | 完整导入上游源码及提交历史，准备二次开发，尚未修改业务功能。 | [来源、使用与开发说明](LinkSwift/README.md) · [许可证](LinkSwift/LICENSE) |
+| [FetchDock](FetchDock/) | Windows 多线程下载器 + 浏览器网盘助手；内置 LinkSwift 网盘适配，支持一键启动并添加任务、请求头传递与批量推送。 | Windows · Edge/Chrome | 2.0.0；本地下载和集成测试通过，真实网盘在线验收范围见验证记录。 | [部署与使用](FetchDock/README.md) · [验证记录](FetchDock/VERIFICATION.md) · [来源与许可](FetchDock/ATTRIBUTION.md) |
 
 ## 如何使用
 
@@ -32,6 +32,12 @@
 
 片源可用性受上游服务和网络影响；账号、互动、云同步及投屏的实现与验收范围见 [清影文档](qingying/README.md)。
 
+### FetchDock：下载器与网盘助手
+
+在支持的网盘勾选文件后，可一键启动桌面下载器并添加任务；也支持网页右键下载、资源抓取、断点续传、HLS/DASH 与任务排队。浏览器扩展代码与依赖已本地打包，运行无需脚本管理器或 Node.js。
+
+部署方式与手动更新步骤见 [FetchDock 文档](FetchDock/README.md)。真实网盘平台的授权、接口和风控仍需账号环境验收，详见 [验证范围](FetchDock/VERIFICATION.md)。
+
 ## 仓库结构
 
 ```text
@@ -42,7 +48,7 @@ Codex_workspace/
 │   ├── FORMAT-SUPPORT.md
 │   ├── modern-menu/
 │   └── release/
-├── LinkSwift/      # 网盘下载地址获取工具及二次开发工作区
+├── FetchDock/      # 多线程下载器、浏览器助手与 LinkSwift 适配源
 └── qingying/       # Android 点播影视客户端
     ├── README.md
     ├── lib/
@@ -54,14 +60,14 @@ Codex_workspace/
 
 ## 维护说明
 
-### LinkSwift 来源与二次开发
+### FetchDock 来源与维护
 
-- 项目目录：[LinkSwift/](LinkSwift/)，与 FileLens、清影独立维护。
-- 上游项目：[hmjz100/LinkSwift](https://github.com/hmjz100/LinkSwift)，原作者及贡献者署名保留在原始源码、文档和 Git 历史中。
-- 导入日期：2026-10-29；导入提交：[c62d10a3071b089c6ffef4e9fa56f05bbb03079c](https://github.com/hmjz100/LinkSwift/commit/c62d10a3071b089c6ffef4e9fa56f05bbb03079c)。
-- 导入方式：Git subtree，源码直接保存在本仓库中，无须初始化子模块；后续修改在 `LinkSwift/` 内进行。
-- 许可证：[GNU AGPL-3.0](LinkSwift/LICENSE)。该项目的二次开发与分发沿用其许可证要求，不改变本仓库其他项目各自的许可。
-- 原始使用说明保留在项目 README 的上游说明部分；其中的安装和自动更新链接仍指向上游，后续发布本仓库版本时需要单独调整。
+- 项目目录：[FetchDock/](FetchDock/)，独立提供桌面程序、完整可加载扩展、部署文档和测试。
+- 网盘适配基于 [hmjz100/LinkSwift](https://github.com/hmjz100/LinkSwift)，保留原作者、贡献者、源码声明与许可证。
+- 原导入日期：2026-10-29；基准提交：[c62d10a3071b089c6ffef4e9fa56f05bbb03079c](https://github.com/hmjz100/LinkSwift/commit/c62d10a3071b089c6ffef4e9fa56f05bbb03079c)。
+- 原 LinkSwift/ 目录迁移为 FetchDock/；完整导入快照保留在 [FetchDock/upstream/LinkSwift/](FetchDock/upstream/LinkSwift/)，原 Git subtree 历史也保留。
+- 当前网盘功能直接集成于扩展，无需篡改猴或脚本猫；部署时在本机一次性注册自动启动器。
+- 组合项目按 [AGPL-3.0-or-later](FetchDock/LICENSE) 分发；[来源与改动](FetchDock/ATTRIBUTION.md) 和第三方依赖许可随源码保留，不改变其他工具的许可。
 
 - 各工具独立迭代，新增工具时同步更新本页目录，并在工具目录中补充用途、环境、使用或构建方法及已知限制。
 - 具体功能、依赖、许可证和验证结果以各项目文档及其引用的上游说明为准。
