@@ -12,6 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import catalog, core, detect, repair
+from .shopping import ShoppingWindow
 
 STATUS_TEXT = {"ok": "正常", "warn": "注意", "error": "异常", "info": "信息"}
 STATUS_TAG = {"ok": "ok", "warn": "warn", "error": "error", "info": "info"}
@@ -55,6 +56,7 @@ class GameFixApp:
         ttk.Button(bar, text="备份与回滚", command=self.on_rollback).pack(side="left")
         ttk.Button(bar, text="打开日志目录", command=self.on_open_logs).pack(side="left", padx=6)
         ttk.Button(bar, text="关于/安全边界", command=self.on_about).pack(side="left")
+        ttk.Button(bar, text="二手选品", command=lambda: ShoppingWindow(self.root)).pack(side="left", padx=6)
 
         body = ttk.PanedWindow(self.root, orient="vertical")
         body.pack(fill="both", expand=True, padx=10, pady=8)
