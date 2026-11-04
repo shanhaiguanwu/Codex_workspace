@@ -1,0 +1,156 @@
+# 当前对齐状态（2026-11-03）
+
+> 2026-11-04 更新：完整回归已达 122 项全部通过，自检 9/9。本地 DLL 检查提供潜在架构不匹配线索，CLR/AnyCPU 保持不确定，最多读取 64 个本地依赖并缓存；自动发现拒绝 UNC，显式 game-check 可由用户选择路径。下载流式大小限制与失败清理已补齐。以下未完成项仍保持未完成。
+
+## 当前结论
+
+首次报告列出的已确认代码问题已修复；现有 **30 个独立修复计划（7 项基础 + 23 个可选设置）**、按架构运行环境、接口网络报告、游戏发现和指定目录专项检查。外接设备/打印机不新增检测或修复；已有基础音频/DCOM/PnP 服务保留。
+
+**仍不能宣称与 RepairMaster 完整功能对齐。** 只读观察、修复动作、排除和未验证分别记账；不把查看状态冒充等价修复，也不把 mock 测试全绿等同真实系统修复已验收。受保护载荷、远端规则与少量检测判据仍缺证据。
+
+首次基线见 [REPAIRMASTER_PARITY](REPAIRMASTER_PARITY.md)，本文件记录当前实现。
+
+## 已修复的确认问题
+
+| 问题 | 当前实现 |
+|---|---|
+| 干跑创建日志/缓存/DB | 纯路径、控制台 logger、只读 SQLite；计划与回滚预览无业务写盘 |
+| DLL 架构互相掩盖 | 分 x86/x64；32 位进程用 Sysnative；不把 ARM64 原生组件当 x64 |
+| Jun2010 覆盖承诺错误 | Windows/SDK 组件分开，包括 XInput1_4、XAudio2_8/9；不替换系统 DLL |
+| 其它 Runtime 冒充 Desktop | 区分类别、版本、架构，另列 Framework |
+| PAC/连接标志遗漏 | 验证全部连接数据后备份，关闭代理/PAC/自动发现、启用 DIRECT，保留其余字节 |
+| 离线缺包回退联网 | 立即失败，不回退缓存或下载；真实安装仍验签 |
+| 空 NameServer 误判 DHCP | 逐接口 EnableDHCP/NameServer/DhcpNameServer，不推断活动连接 |
+| hosts 读失败又报正常 | 分支分离；原始字节备份/回滚及保留行尾，拒绝宽字符 BOM |
+| 手动停止服务被当故障 | INFO；UNKNOWN 不建议修复，仅禁用或明确停止的自动服务提供修复 |
+| 高风险确认可被 --yes 跳过 | 额外 flag + 强制二次确认；查询/保存目录失败中止重置 |
+| 分协议代理破坏下载 | 按目标协议选择、校验，不隐式继承环境代理 |
+| 游戏先无限枚举再限额 | 读取下一条前检查 4096 上限，限制 64 EXE/3 层，跳过链接/联接 |
+
+## 安全能力增量
+
+- 历史 VC++ 逐版本/架构、Desktop/.NET/ASP.NET、Framework、MSXML/XNA/OpenAL/PhysX/Java/GFWL/AppLocale/Silverlight、UCRT/Vulkan/媒体文件只读清单。不把未识别可选旧组件当故障，不自动安装过时产品。
+- 11 项基础/网络服务，Spooler 不再属于白名单，没有新增打印机/蓝牙/HID/驱动修复。
+- 23 个已有 HKCU DWORD 偏好，各有 plan、当前值、影响说明；快照与初次读取不一致则拒绝写入，全部接入 _record 和 registry rollback。32 个额外设置状态覆盖区域/桌面、兼容性、错误报告、调度/分页、电源和浏览器等。
+- Rail/Tencent 明确游戏注册项、平台卸载项回退、显式 GameExplorer 包声明；现代 UWP 缺游戏分类时保守遗漏，不猜普通应用、不改 WindowsApps ACL。
+- CLI game-check 和 GUI“游戏专项”：只读 PE 架构/普通导入与运行库线索、平台完整性验证引导，不执行游戏或声称替代平台文件验证。
+
+## 64 个字面规则的当前处置
+
+这不是所有功能的分母，不含动态运行库分支、任务循环和远端游戏工具。“修复”表示已有对应安全入口，并不保证目标所有条件/效果相同；“只读”不能算动作已对齐。
+
+| 模块 | ID | 处置 | 实现/限制 |
+|---|---|---|---|
+| network_fix | `fixdhcp` | 只读 | net-dns：逐接口 DHCP；不自动改变地址/断开网络 |
+| network_fix | `netfind` | 只读 | setting-netfind：仅观察，不等价于目标写操作 |
+| network_fix | `resetproxy` | 修复 | proxy-reset：手动/PAC/已支持连接标志，按原值回滚 |
+| network_fix | `resetwinsock` | 修复 | net-reset：显式 flag + 强制二次确认；不可完全撤销 |
+| network_fix | `fixdns` | 只读 | net-dns / net-flush：配置与缓存；不按 ping 选 DNS |
+| optimize_fix | `系统路径设置` | 只读 | setting-系统路径设置：仅观察，不等价于目标写操作 |
+| optimize_fix | `websitlrec` | 只读 | setting-websitlrec：仅观察，不等价于目标写操作 |
+| optimize_fix | `wintrackapp` | 修复 | setting-wintrackapp：仅已有 DWORD，可选偏好 |
+| optimize_fix | `appadidperm` | 修复 | setting-appadidperm：仅已有 DWORD，可选偏好 |
+| optimize_fix | `taskbarweather` | 只读 | setting-taskbarweather：仅观察，不等价于目标写操作 |
+| optimize_fix | `fixexplorer` | 未验证 | 缺目标完整判据，不凭名称实现通用任务栏修复 |
+| optimize_fix | `Cortana` | 只读 | setting-Cortana：仅观察，不等价于目标写操作 |
+| optimize_fix | `cwindowlnk` | 排除 | 用户排除：设备/笔输入 |
+| optimize_fix | `taskviewicon` | 修复 | setting-taskviewicon：仅已有 DWORD，可选偏好 |
+| optimize_fix | `startmenul` | 修复 | setting-startmenul：仅已有 DWORD，可选偏好 |
+| optimize_fix | `notifareaicon` | 修复 | setting-notifareaicon：仅已有 DWORD，可选偏好 |
+| optimize_fix | `fixicon` | 只读 | setting-fixicon：仅观察，不等价于目标写操作 |
+| optimize_fix | `fixicontxt` | 只读 | setting-fixicontxt：仅观察，不等价于目标写操作 |
+| optimize_fix | `mycomputer` | 修复 | setting-mycomputer：仅已有 DWORD，可选偏好 |
+| optimize_fix | `connectnet` | 修复 | setting-connectnet：仅已有 DWORD，可选偏好 |
+| optimize_fix | `trashcanicon` | 修复 | setting-trashcanicon：仅已有 DWORD，可选偏好 |
+| optimize_fix | `fixdskicnhide` | 修复 | setting-fixdskicnhide：仅已有 DWORD，可选偏好 |
+| optimize_fix | `startmenutype` | 只读 | setting-startmenutype：仅观察，不等价于目标写操作 |
+| optimize_fix | `rkeymenu` | 只读 | setting-rkeymenu：仅观察，不等价于目标写操作 |
+| optimize_fix | `explorerview` | 修复 | setting-explorerview：仅已有 DWORD，可选偏好 |
+| optimize_fix | `showhidefolder` | 修复 | setting-showhidefolder：仅已有 DWORD，可选偏好 |
+| optimize_fix | `HideFileExt` | 修复 | setting-hidefileext：仅已有 DWORD，可选偏好 |
+| optimize_fix | `56fix` | 排除 | 用户排除：外接存储设备 |
+| optimize_fix | `disprocomass` | 只读 | setting-disprocomass：仅观察，不等价于目标写操作 |
+| optimize_fix | `lsadpromo` | 修复 | setting-lsadpromo：仅已有 DWORD，可选偏好 |
+| optimize_fix | `smstartrec` | 修复 | setting-smstartrec：仅已有 DWORD，可选偏好 |
+| optimize_fix | `upwelwinexp` | 修复 | setting-upwelwinexp：仅已有 DWORD，可选偏好 |
+| optimize_fix | `notifromapps` | 修复 | setting-notifromapps：仅已有 DWORD，可选偏好 |
+| optimize_fix | `winrecon` | 修复 | setting-winrecon：仅已有 DWORD，可选偏好 |
+| optimize_fix | `expadon` | 修复 | setting-expadon：仅已有 DWORD，可选偏好 |
+| optimize_fix | `odbkpalert` | 修复 | setting-odbkpalert：仅已有 DWORD，可选偏好 |
+| optimize_fix | `dooptoff` | 只读 | setting-dooptoff：仅观察，不等价于目标写操作 |
+| optimize_fix | `languagefix` | 只读 | setting-languagefix：仅观察，不等价于目标写操作 |
+| optimize_fix | `offautoupdrv` | 排除 | 用户排除：设备驱动更新 |
+| optimize_fix | `iesafecheck` | 只读 | setting-iesafecheck：仅观察，不等价于目标写操作 |
+| optimize_fix | `gamemodoff` | 修复 | setting-gamemodoff：仅已有 DWORD，可选偏好 |
+| slowly_fix | `DontOfferThroughWUAU` | 排除 | 不碰安全软件策略 |
+| slowly_fix | `ConsentStore` | 只读 | setting-ConsentStore：仅观察，不等价于目标写操作 |
+| slowly_fix | `doreport` | 只读 | setting-doreport：仅观察，不等价于目标写操作 |
+| slowly_fix | `nolowdiskspacechecks` | 只读 | setting-nolowdiskspacechecks：仅观察，不等价于目标写操作 |
+| slowly_fix | `desktoplivepreview` | 修复 | setting-desktoplivepreview：仅已有 DWORD，可选偏好 |
+| slowly_fix | `autorestartshell` | 只读 | setting-autorestartshell：仅观察，不等价于目标写操作 |
+| slowly_fix | `remoteregaccess` | 只读 | setting-remoteregaccess：仅观察，不等价于目标写操作 |
+| slowly_fix | `aedebugauto` | 只读 | setting-aedebugauto：仅观察，不等价于目标写操作 |
+| slowly_fix | `closenonedrivesync` | 只读 | setting-closenonedrivesync：仅观察，不等价于目标写操作 |
+| slowly_fix | `openBootOptimizeFunction` | 只读 | setting-openBootOptimizeFunction：仅观察，不等价于目标写操作 |
+| slowly_fix | `optimizationFileSystem` | 只读 | setting-optimizationFileSystem：仅观察，不等价于目标写操作 |
+| slowly_fix | `cpufenpeiziyuan` | 只读 | setting-cpufenpeiziyuan：仅观察，不等价于目标写操作 |
+| slowly_fix | `shutdownautoclose` | 只读 | setting-shutdownautoclose：仅观察，不等价于目标写操作 |
+| slowly_fix | `hungapptimeoutfun` | 只读 | setting-hungapptimeoutfun：仅观察，不等价于目标写操作 |
+| slowly_fix | `iopagelocklimit` | 只读 | setting-iopagelocklimit：仅观察，不等价于目标写操作 |
+| slowly_fix | `Tunedoptimalperformance` | 修复 | setting-tunedoptimalperformance：仅已有 DWORD，可选偏好 |
+| slowly_fix | `Detectingnetworkservice` | 修复 | services：11 项白名单；仅禁用/已停止的自动服务 |
+| slowly_fix | `HighPerformancePowerSolutions` | 只读 | setting-HighPerformancePowerSolutions：仅观察，不等价于目标写操作 |
+| slowly_fix | `TurnoffAllowbackgroundapps` | 修复 | setting-turnoffallowbackgroundapps：仅已有 DWORD，可选偏好 |
+| slowly_fix | `Turnoffautomaticdiskoptimisation` | 排除 | 目标涉及禁用维护任务，不自动执行 |
+| slowly_fix | `Turnofftaskbarweather` | 只读 | setting-taskbarweather：资讯偏好 |
+| slowly_fix | `NVIDIADesktopRightClickOptimisation` | 排除 | 目标含改 ACL/删键，禁止复制 |
+| slowly_fix | `edgebrowserresidentclose` | 只读 | setting-edgebrowserresidentclose：仅观察，不等价于目标写操作 |
+
+## 可选设置入口
+
+始终标为 INFO 偏好/兼容性试验，不算系统故障。值缺失、类型未知、已为所选值时跳过；部分设置需要用户重新登录/手动应用，不自动重启进程，也不承诺 FPS 收益。
+
+| 计划 ID | 作用 |
+|---|---|
+| `setting-hidefileext` | 显示文件扩展名 |
+| `setting-showhidefolder` | 显示隐藏文件 |
+| `setting-explorerview` | 启用文件预览处理程序 |
+| `setting-wintrackapp` | 关闭应用启动跟踪 |
+| `setting-appadidperm` | 关闭广告标识 |
+| `setting-lsadpromo` | 关闭锁屏推荐 |
+| `setting-smstartrec` | 关闭开始菜单内容推荐 |
+| `setting-upwelwinexp` | 关闭 Windows 欢迎内容 |
+| `setting-winrecon` | 关闭 Windows 使用建议 |
+| `setting-expadon` | 关闭资源管理器提供商通知 |
+| `setting-notifromapps` | 关闭应用通知 |
+| `setting-odbkpalert` | 关闭 OneDrive 桌面通知 |
+| `setting-gamemodoff` | 关闭游戏模式（兼容性试验） |
+| `setting-taskviewicon` | 隐藏任务视图入口 |
+| `setting-startmenul` | 任务栏左对齐 |
+| `setting-notifareaicon` | 显示通知区域图标 |
+| `setting-fixdskicnhide` | 显示桌面图标 |
+| `setting-mycomputer` | 显示此电脑图标 |
+| `setting-connectnet` | 显示网络图标 |
+| `setting-trashcanicon` | 显示回收站图标 |
+| `setting-turnoffallowbackgroundapps` | 限制后台应用 |
+| `setting-tunedoptimalperformance` | 视觉效果选择性能优先 |
+| `setting-desktoplivepreview` | 关闭桌面透视预览 |
+
+## 尚未完成的部分
+
+1. **33 对 HDO1 专项载荷**：REA 更深静态调查单独留证；未知真实写入和撤销语义时不能照搬 GPU、调度、网络或内存优化。设备相关按用户要求排除；Defender、缓解措施、VBS 等不纳入自动执行。
+2. **远端专项规则**：本地入口和“1000+”文案不能证明实际内容；未调用私有接口、未复制脚本/密钥，未实现未证实的自动游戏专项修复。
+3. **DHCP/DNS 动作**：已有配置诊断，未实现切换固定 IP/DNS或自动测速选 DNS；此类操作可能断网，不能把只读报告算作动作覆盖。
+4. **其它设置/卡顿动作**：旧参数、错误报告、调试、同步和维护功能等只观察；不以没有性能证据的批量写入换取对齐数字。任务栏异常的判据仍待验证。
+5. **回滚**：完整撤销可能要按 ID 倒序回滚多条记录；服务只恢复启动类型，不强制停止。安装器/网络栈重置不自动撤销，DirectX 不承诺控制面板完整卸载。
+6. **真实效果**：自动化未执行真实安装/服务/代理/hosts/网络重置；新增系统动作使用 fake registry、文件 fixture 和 mock，真实只读扫描和 CLI/GUI 冒烟单独验证。
+
+## 证据与资料
+
+执行结果见 [VERIFICATION](VERIFICATION.md)，逐规则状态见 [实现清单](evidence/10-implementation-scope-2026-11-03.json)。
+
+- [Jun2010](https://www.microsoft.com/en-us/download/details.aspx?id=8109)、[XInput](https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-versions)、[XAudio2](https://learn.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-versions)、[WOW64](https://learn.microsoft.com/en-us/windows/win32/winprog64/file-system-redirector)。
+- [Desktop Runtime](https://learn.microsoft.com/en-us/dotnet/core/install/windows)、[Framework 检测](https://learn.microsoft.com/en-us/dotnet/framework/install/how-to-determine-which-versions-are-installed)。
+- [微软连接数据参考](https://github.com/microsoft/referencesource/blob/main/System/net/System/Net/_RegBlobWebProxyDataBuilder.cs)、[WinINET 标志](https://learn.microsoft.com/en-us/windows/win32/api/wininet/ns-wininet-internet_per_conn_optionw)。
+- [文件夹选项](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca)、[Windows 设置状态](https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11)、[PE 格式](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)、[GameExplorer 边界](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/appxmanifestschema/element-gameexplorer)。
+

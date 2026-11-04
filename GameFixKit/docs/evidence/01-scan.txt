@@ -1,0 +1,44 @@
+
+== GameFixKit 0.1.0 体检 ==
+系统: Windows-11-10.0.26300-SP0 | 管理员: 否 | 系统盘剩余: 101.5 GB
+待重启: 否 | 生成时间: 2026-11-01T23:11:29
+
+-- 系统 --
+ [i] 操作系统: Windows-11-10.0.26300-SP0（AMD64）
+ [!!] 管理员权限: 当前非管理员；修复系统项时会自动请求提权
+ [OK] 系统盘空间: 剩余 101.5 GB / 249.0 GB
+ [OK] 待重启标志: 无待重启标志
+
+-- 运行库 --
+ [OK] VC++ 2015-2022 (x64): 已安装（匹配 4 条卸载项）
+ [OK] VC++ 2015-2022 (x86): 已安装（匹配 4 条卸载项）
+ [i] VC++ 2005-2013 历史版本: 已安装年份: 2005, 2008, 2010, 2012, 2013
+
+-- DirectX --
+ [OK] DirectX 9/10/11 旧组件: 官方修复包覆盖的旧组件齐全（共检查 83 个 DLL）
+ [i] DirectX SDK 组件缺失（非修复包覆盖）: 缺失: d3dcompiler_44.dll, d3dcompiler_45.dll, d3dcompiler_46.dll（这些 DLL 随 Windows SDK/VS 或游戏自带，官方 Jun2010 修复包不含；通常不影响老游戏，若某游戏报错请优先用游戏自带运行库）
+
+-- .NET --
+ [OK] .NET 桌面运行时: 已安装 7 项（如 Microsoft Windows Desktop Runtime - 10.0.11 (x64) 80.44.56884）
+
+-- 系统服务 --
+ [OK] Windows Audio: 运行中（启动类型=auto）
+ [OK] Windows 音频终结点构建器: 运行中（启动类型=auto）
+ [OK] DCOM Server Process Launcher: 运行中（启动类型=auto）
+ [OK] Remote Procedure Call (RPC): 运行中（启动类型=auto）
+ [OK] Plug and Play: 运行中（启动类型=manual）
+ [OK] Print Spooler: 运行中（启动类型=auto）
+ [OK] Task Scheduler: 运行中（启动类型=auto）
+ [OK] COM+ Event System: 运行中（启动类型=auto）
+
+-- 网络 --
+ [!!] 系统代理已启用: ProxyServer=127.0.0.1:7897；若游戏/加速器连不上，可重置代理（可回滚）  [可修复: proxy-reset]
+ [OK] hosts 文件: 无非默认映射
+ [i] 静态 DNS 配置: 检测到 223.5.5.5,119.29.29.29；1.0.0.1
+ [i] DNS 缓存刷新: 可执行 ipconfig /flushdns（安全、可重复执行）  [可修复: net-flush]
+ [i] 网络栈重置（高危）: 仅当网络异常且常规修复无效时使用：netsh winsock reset + netsh int ip reset（需重启）  [可修复: net-reset]
+
+-- 游戏库 --
+ 共 13 个（详情: python -m gamefixkit games）
+
+结论: 2 项需要关注。

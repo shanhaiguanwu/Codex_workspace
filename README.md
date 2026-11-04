@@ -11,6 +11,7 @@
 | [FileLens](FileLens/) | 本地文件识别与只读预览，支持文本、图片、PDF 和 Office 文档；提供本地 OCR、文字选择复制、自适应阅读排版和右键菜单入口。 | Windows | 持续开发；提供安装包分发与本地构建说明，格式支持和限制见项目文档。 | [项目说明](FileLens/README.md) · [格式支持](FileLens/FORMAT-SUPPORT.md) · [安装包与构建说明](FileLens/release/README.md) |
 | [清影](qingying/) | 无广告点播影视客户端，支持分类与搜索、多线路播放、收藏与历史、离线缓存，以及账号、评论、弹幕和云端片库功能。 | Android | 开发版本；已进行模拟器播放与集成验证，真实账号、实体电视及更多设备网络场景仍需验收。 | [项目说明与构建方法](qingying/README.md) · [验证说明](qingying/verification/README.md) |
 | [FetchDock](FetchDock/) | Windows 多线程下载器 + 浏览器网盘助手；内置 LinkSwift 网盘适配，支持一键启动并添加任务、请求头传递与批量推送。 | Windows · Edge/Chrome | 2.0.0；本地下载和集成测试通过，真实网盘在线验收范围见验证记录。 | [部署与使用](FetchDock/README.md) · [验证记录](FetchDock/VERIFICATION.md) · [来源与许可](FetchDock/ATTRIBUTION.md) |
+| [GameFixKit](GameFixKit/) | 游戏环境只读体检、安全修复、备份回滚及游戏 PE 依赖线索；纯 Python 标准库。 | Windows | 122 项测试与自检 9/9 通过；受保护载荷及远端专项规则未验证。 | [项目说明](GameFixKit/README.md) · [对齐状态](GameFixKit/docs/ALIGNMENT_STATUS.md) · [验收](GameFixKit/docs/VERIFICATION.md) |
 
 ## 如何使用
 

@@ -1,0 +1,15 @@
+使用离线安装包: C:\Users\48163\AppData\Local\Temp\gamefixkit-selftest-ql1rdygb\serve\sample.bin
+安装包: sample.bin sha256=adeb583738ad7e9047b39e02c70955d3a68f3d1d5db878a5685a0a436d784d5b authenticity=Unknown
+
+== GameFixKit 自检 ==
+ [PASS] catalog 不变量: DirectX DLL 83 个；服务 8 项
+ [PASS] 解析器: steam vdf / acf / vc 分类 / hosts 解析 OK
+ [PASS] 备份库: op #1 增/查/改 OK
+ [PASS] 注册表写/回滚: 写/读/恢复 OK（测试键已恢复原状）
+ [PASS] 下载器 + SHA256: 下载 + SHA256 + 不匹配拒绝 + offline-dir 优先 OK
+ [PASS] detect 结构: findings=23 games=13 OK
+ [PASS] tkinter: tkinter 可导入
+ [PASS] CLI scan --json: scan --json rc=0 findings=23
+ [PASS] CLI repair --dry-run 无写入: proxy-reset --dry-run 未改系统代理 OK
+
+结果: 9/9 通过

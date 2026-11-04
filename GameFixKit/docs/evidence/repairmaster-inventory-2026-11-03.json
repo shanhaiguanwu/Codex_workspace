@@ -1,0 +1,1726 @@
+{
+  "date": "2026-11-03",
+  "method": "read-only; REA PE resource offsets + Python stdlib zipfile/hashlib/XML + byte-verified historical Lua dumps",
+  "rea_evidence_ids": [
+    "ev_0e86d7851d34985b6b4f0c3665c7b7c69d734f8d939aec736ddfb7d3fd76ea30",
+    "ev_8595dd8c3d6bf4635115569fc303373ba2a698f055e4a4f51dcba7b7499f40cc"
+  ],
+  "artifacts": [
+    {
+      "path": "A:\\Program Files\\RepairMaster\\RepairMaster.exe",
+      "bytes": 34466832,
+      "sha256": "1f794afef75408e3e67961cb2f2541f1fb16534e85f48c223c9a4948c81eff52"
+    },
+    {
+      "path": "A:\\Program Files\\RepairMaster\\BmOptimizer.vmp.exe",
+      "bytes": 14286864,
+      "sha256": "90f2e04f601a7ce36efb23bdf653af5bf03b3b951a76736cd8e9df6f770caf53"
+    },
+    {
+      "path": "A:\\Program Files\\RepairMaster\\LogicLib.dll",
+      "bytes": 735248,
+      "sha256": "22a27fb9490f736196e29b254c98c92d9305e5cb084c73884f43b8a9c11550ee"
+    },
+    {
+      "path": "A:\\Program Files\\RepairMaster\\BMFixAgent.7z",
+      "bytes": 51385005,
+      "sha256": "e022f24754086f891d84581465193ac4ec13604b43ed0581172bc9d65ddb5977"
+    }
+  ],
+  "zipres": {
+    "offset": 10316180,
+    "bytes": 23442328,
+    "sha256": "7bf2ebd17621c8632ffa1a38a5fc09e79482bd5c390ee5856d9e8eb8943110c0",
+    "entries": 465
+  },
+  "counts": {
+    "scripts": 81,
+    "prior_equal": 81,
+    "included_scripts": 36,
+    "excluded_scripts": 44,
+    "literal_rules": 64,
+    "optimizer_pairs": 33
+  },
+  "scripts": [
+    {
+      "path": "scripts/device_fix/close_sys_bd_check.data",
+      "zip_sha256": "e694b18062bddd8b59bf57b1bb943d0cfa629b30cc020c69879e8f3be90f9bce",
+      "member": "close_sys_bd_check.luac",
+      "bytes": 999,
+      "sha256": "039d7dae64fe3f047f1a51e7e2bb08ffc8f1dc5c48026d22b4f62be83ab99d1b",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/close_sys_bd_process.data",
+      "zip_sha256": "e7dc5a1cda470359c140119800c30fab74fd3c945a7ccdc6250aa92e4df47b6b",
+      "member": "close_sys_bd_process.luac",
+      "bytes": 821,
+      "sha256": "8c32fbd513920a18aa993a97ddd96e0479778b6db4eed332a6aac954f1b32632",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/qd_audio_check.data",
+      "zip_sha256": "74bf5a6b610c2d201bf6c6abd1870bd0261c9c6355aee7ac3a08295b697d3c12",
+      "member": "qd_audio_check.luac",
+      "bytes": 549,
+      "sha256": "ccd6ce041f68e72e34c1cb3f04383a609481698e8a42dab22700dcda118c2dcb",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/qd_audio_process.data",
+      "zip_sha256": "03cb77e0ecc4362adad92d9de5bc2f21910077cf68c60db9f5bbb93b2f1aaec1",
+      "member": "qd_audio_process.luac",
+      "bytes": 351,
+      "sha256": "771eb2cee87656803641ea7714ec31be96edc4f1ce5d5222778df14212f51a5e",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/realtek_unins_check.data",
+      "zip_sha256": "946adf517a4270d3a7804686f82067e0ed0b95cd838b5c5edad84f5fb4cf1865",
+      "member": "realtek_unins_check.luac",
+      "bytes": 539,
+      "sha256": "b841180f661832214b49062f9e19e9ca0c7f8393426e021d2b3eea41003578fc",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/realtek_unins_process.data",
+      "zip_sha256": "7d5d9c9c02683f63b09427e993026e57fe68eba0cf68583436c5acbf8acacaac",
+      "member": "realtek_unins_process.luac",
+      "bytes": 355,
+      "sha256": "aeec17df575aad98ce8e7e60b50f2a51c76422da674b8a1243422c59b024aa2f",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]04_Audiosrv服务运行.data",
+      "zip_sha256": "c0d61a35337d7cc7beb63bd1122111b551325a478694e8eea704f8f9ca30697f",
+      "member": "[修复]04_Audiosrv服务运行.luac",
+      "bytes": 703,
+      "sha256": "5bb88f0f7d67126bc02f1e2d326d37c2f3324097d1b3564f602616d2ee9f5f54",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]05_音频端点构建服务.data",
+      "zip_sha256": "9ee1ca7f18dc9a50710c0484cd94eb769359fb03319171e5a666d4f8296ba06a",
+      "member": "[修复]05_音频端点构建服务.luac",
+      "bytes": 731,
+      "sha256": "f68f438f45bcbf22f3209c400ec88b3da2143c59efc8b2a30bc7ace826fe7d0e",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]06_任务计划程序服务.data",
+      "zip_sha256": "3dddea6dd4325d59336dc19457434172fae5d24af7362594b7295f49870a2ddd",
+      "member": "[修复]06_任务计划程序服务.luac",
+      "bytes": 701,
+      "sha256": "846de43d9a840799dfec539e8db8022f1192017f1983f69389aeedcc445091b7",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]07_DCOM服务.data",
+      "zip_sha256": "aff2acb328824daf7a80f71056d7c56b52570e7e518772115486aa36a78ae72e",
+      "member": "[修复]07_DCOM服务.luac",
+      "bytes": 701,
+      "sha256": "cd5a53ec1829da8f42afd3f2991d7752cfb4a9e6f85408dd509e121397aaab8c",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]08_蓝牙服务运行.data",
+      "zip_sha256": "d3bbaed009802b472becdf193fdb46f60b2db90eea26662a9c69bb2ee66b3d5f",
+      "member": "[修复]08_蓝牙服务运行.luac",
+      "bytes": 689,
+      "sha256": "f30486fdbcdb241eb16bd52f1b16f7d6b1957d84d9bf7830d1128ed0eabb3aca",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]09_蓝牙免提服务.data",
+      "zip_sha256": "5aafc3f22e935861f0188df3886981af1ab5a20c9fd69aaaec66169073578c3c",
+      "member": "[修复]09_蓝牙免提服务.luac",
+      "bytes": 699,
+      "sha256": "995d37be7894cf2ade3a9e2077a13b750900ca6a035ab7c3eb05e710ef64b818",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]10_PlugAndPlay服务.data",
+      "zip_sha256": "bea44551ca38f906bf5d2c11f94de39c34cfa6fb1852e14cffe909ee096c110b",
+      "member": "[修复]10_PlugAndPlay服务.luac",
+      "bytes": 696,
+      "sha256": "9c6bb833ce8cf802119285de368dbf11c714035e3544488902856b6fb407d8a2",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]11_HID输入设备检查.data",
+      "zip_sha256": "f8326dd391e1e612f3f4716b2dbb4c82c41c5f7e96095eb72a0582f435608366",
+      "member": "[修复]11_HID输入设备检查.luac",
+      "bytes": 607,
+      "sha256": "c392f9173204f6314fd800cecb9afbcfe54372e322f44947941b444a02930d19",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]12_DeviceInstall服务.data",
+      "zip_sha256": "486028e51f7d930e4bc099e41e9957ef85efcbf1d4e22f38b4a5af86f07bc0ec",
+      "member": "[修复]12_DeviceInstall服务.luac",
+      "bytes": 710,
+      "sha256": "8d0565db6943c6a2e728ee23e3421d39db255381c0e3c155f9d57e018e6072b8",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]13_网络位置感知服务.data",
+      "zip_sha256": "ba6b2a16c137a55da50c6ded6b31e1dfb847368d2fba276c3b35e011262367c6",
+      "member": "[修复]13_网络位置感知服务.luac",
+      "bytes": 697,
+      "sha256": "c995329389e7ddd4f6f69ab50ad981c578a4081d400c825961cadd0d643b756a",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]14_字体缓存服务.data",
+      "zip_sha256": "f8e3c94692b1b3ecd74dca56aa1168822955988f739487c0eb4be18e1b1c6007",
+      "member": "[修复]14_字体缓存服务.luac",
+      "bytes": 701,
+      "sha256": "5aa323699b1aee18a57ba48ce46adcb640e539c47d1514d91046999b13b568f3",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[修复]15_XInput手柄识别.data",
+      "zip_sha256": "154b55c5e09caf135cdae533041cae972f399156a9270f493350af21af41ee1a",
+      "member": "[修复]15_XInput手柄识别.luac",
+      "bytes": 588,
+      "sha256": "e865b96750bed0805156b0d2eaad8b7f9a6df8c5061be4de65c821b4c4833e6b",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]04_Audiosrv服务运行.data",
+      "zip_sha256": "d586751de54770c3340564731b19822a1a7ef3152fa90deffaa1352f7f4f9943",
+      "member": "[检测]04_Audiosrv服务运行.luac",
+      "bytes": 1114,
+      "sha256": "84c12ff10a89054e1e4b9936a24c65b593f5b94a43073ec384ed3626c08a5302",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]05_音频端点构建服务.data",
+      "zip_sha256": "cd52b5ee6556be850f90e1f1cf17983308ff49167e2eb930c499d92aff9c215c",
+      "member": "[检测]05_音频端点构建服务.luac",
+      "bytes": 1137,
+      "sha256": "82a366a9571e9eb10d15eb8e0b981376336520ad790fed1fc22bd0d7560c46da",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]06_任务计划程序服务.data",
+      "zip_sha256": "96b555f0b9c082eccb97ae3372294c302e0641d99a4ee4b7914d874c3557a4c4",
+      "member": "[检测]06_任务计划程序服务.luac",
+      "bytes": 1112,
+      "sha256": "aa1a371ba90f14d6aaad5131ae2d307d56adb9055c144c301cea6eba6611e0d1",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]07_DCOM服务.data",
+      "zip_sha256": "7998a6ad650e32dd5d1e0873bbb762325995feef72b863e5425c1634f8cabee9",
+      "member": "[检测]07_DCOM服务.luac",
+      "bytes": 1106,
+      "sha256": "b698fd1cf72823868d6011f81f7fc70ead6efe1c6e7c572484873c3488da6d10",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]08_蓝牙服务运行.data",
+      "zip_sha256": "b647a3636de98721c3be9eac7ca75abcceb0e03649a7e60a5d0cf43de8f12d16",
+      "member": "[检测]08_蓝牙服务运行.luac",
+      "bytes": 1066,
+      "sha256": "a3854af0d13d990fc16910fba0ba6e70f86034264b530c8d22419f8bcc710e48",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]09_蓝牙免提服务.data",
+      "zip_sha256": "e9ecf830e4cf7cbdecdbf07139e9c4446ab7f0e3c16d46cca1f7a8f37f6fa2a8",
+      "member": "[检测]09_蓝牙免提服务.luac",
+      "bytes": 617,
+      "sha256": "f504326c10fdc7a25fb3bce38e37c4c674b296c87a01d47d535b477251d0f786",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]10_PlugAndPlay服务.data",
+      "zip_sha256": "da208992e1a3453b17ba28856aacd76a9584b5d0b3057e10f5361fe223f04793",
+      "member": "[检测]10_PlugAndPlay服务.luac",
+      "bytes": 1094,
+      "sha256": "aedd71d63e7f0ba88b74330debd2ba29a6157705e2f20d6af9999d881624add1",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]11_HID输入设备检查.data",
+      "zip_sha256": "73ab5522fc6f0df8beae7df30b5acc223639ed5fbbb646584e65ca85cf8e548e",
+      "member": "[检测]11_HID输入设备检查.luac",
+      "bytes": 1656,
+      "sha256": "1f62ad1773418bad79475af9963f8ed0e831d39fa6db5cb745942a890f76d966",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]12_DeviceInstall服务.data",
+      "zip_sha256": "ee24e8a1e4a7e11b695c202bfb6e886f6945d29a8ef5a6dd16707d43b15d151d",
+      "member": "[检测]12_DeviceInstall服务.luac",
+      "bytes": 626,
+      "sha256": "7cb325a632d9877d1633032d35be85752b751a9c92b092d1fa80a855eace79cd",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]13_网络位置感知服务.data",
+      "zip_sha256": "0fccc1bfaf69dc55aa4f6b49deb8983afe64a1a77fb63b22bcbb4f02ff559f62",
+      "member": "[检测]13_网络位置感知服务.luac",
+      "bytes": 1103,
+      "sha256": "3d2440a26817021bf4461fcc174208945e8f451e837098636539051fc3b3e117",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]14_字体缓存服务.data",
+      "zip_sha256": "0de675c7991d85c5e786c05872aa7469231d1076d4f4d9558d9171a1a1aa2453",
+      "member": "[检测]14_字体缓存服务.luac",
+      "bytes": 1118,
+      "sha256": "6bf485660775dc3ed632e82633b0d8cb4619821846bc3083befc98acf39df76e",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/device_fix/[检测]15_XInput手柄识别.data",
+      "zip_sha256": "50150e92c2550e606edfbd1ab9c5964d4ce05e49d5e7636c9b292f9fd174b14f",
+      "member": "[检测]15_XInput手柄识别.luac",
+      "bytes": 1156,
+      "sha256": "fb70321d2afb6ade94b3fcfd2a131da721e7c659f899fbb969b89ae5b62b1bbf",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/dll_fix/dll_fix_check-2.data",
+      "zip_sha256": "a9edb77d0d5b7657e70751f9d3ac09628c65cb5c546ca514361bc9154b172393",
+      "member": "dll_fix_check-2.luac",
+      "bytes": 9542,
+      "sha256": "ebb38c40acac73ed5189a84105364e1cb13ae4c670da01ea3e983079ffcb223b",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/dll_fix/dll_fix_process-2.data",
+      "zip_sha256": "f105121aca79dd1e7405222a6d5fe1912c4a5093783012b9ccf15762ad1b1e91",
+      "member": "dll_fix_process-2.luac",
+      "bytes": 13537,
+      "sha256": "10d402e585595c03c8753e782e9c5d1aaa44746fa5e7e731f83ab06470a680bd",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/game_fix/game_fix_check-2.data",
+      "zip_sha256": "c3966489545fc1a126a0c472110cde482e3c0423c08b62c57ee1f8498b6dcbba",
+      "member": "game_fix_check-2.luac",
+      "bytes": 4930,
+      "sha256": "d4623ca958fc8abbb4b01cfb0abe3966ae4287a78b66c359e905aa82184cad2d",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/game_fix/game_fix_process-2.data",
+      "zip_sha256": "1ca66229bbe92a927fbdefa685418c71dcf179b75dcc6733c689753d3186e70b",
+      "member": "game_fix_process-2.luac",
+      "bytes": 5762,
+      "sha256": "f9899ef3b65e8d9aac4be31e1c618ae565f451ec8f1699834808f7a49eddf800",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/global.data",
+      "zip_sha256": "209a00258ec5c60877311c24f2c340a6b8f4c7995dae738f527e3d8ca881ff8b",
+      "member": "global.luac",
+      "bytes": 125410,
+      "sha256": "ac1bfd07fb7732c3b54f4af5fa21ad6e8619af15d234d1039720cae390651688",
+      "prior_equal": true,
+      "scope": "shared-helper"
+    },
+    {
+      "path": "scripts/network_fix/fixdhcp_check.data",
+      "zip_sha256": "8586ea15e4ace956d956683929dbe77354c5f8510c2babf8805de55cf59909fe",
+      "member": "fixdhcp_check.luac",
+      "bytes": 1996,
+      "sha256": "6b4dea3ea1abbdf22e8b22247bdad1f7218435086162d67d12aa63be6a6620b0",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/fixdhcp_process.data",
+      "zip_sha256": "4c65704e43d098f60dd07abd4997c1e8a9642e1a9cd0b2d229dff84c9c454e35",
+      "member": "fixdhcp_process.luac",
+      "bytes": 2577,
+      "sha256": "ebcdbc3eb740901bee4087ab27aceb18918af6fd57bb436de3c810fc16575bfb",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/networkfind_check.data",
+      "zip_sha256": "8942a3dd8d96232779da40ed0adbd0bedea69b1342fd691fd7e6a8f8edf6c81c",
+      "member": "networkfind_check.luac",
+      "bytes": 1323,
+      "sha256": "d6f3c5da8994fb3976a15177fa529ca8d10f7922fea646fdc8da378ef58027dd",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/networkfind_process.data",
+      "zip_sha256": "8bccfeb5c0c3b43f9dca21dd69d97ae474ad3f6e57d19c6addb8c447d317211b",
+      "member": "networkfind_process.luac",
+      "bytes": 754,
+      "sha256": "e48dc9d4ec876890cf803610dda7fc860ebc11fa90b026ff609455033af1311d",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/resetproxy_check.data",
+      "zip_sha256": "d3241f2b60a87b6357dfb27bec70277e03db902d03571593228b6b40ed0dd0ac",
+      "member": "resetproxy_check.luac",
+      "bytes": 1531,
+      "sha256": "39f29ffed3d58f17e08381c6c6419d6230b96f3ed2f0a7954ccca4cd4e6cf1cb",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/resetproxy_process.data",
+      "zip_sha256": "f6fe48554e200d79bc068536b50a0212bb296d49a105ac519e1ea495ee1e37c6",
+      "member": "resetproxy_process.luac",
+      "bytes": 1983,
+      "sha256": "9937896997ab470a2c68705f538e76050712317f68cd2354798cd6f372a83e9d",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/resetwinsock_check.data",
+      "zip_sha256": "1cdaa095c98877f8c2257f19c996e6d028dbd34bc8dad9eaf52584ca61e2f840",
+      "member": "resetwinsock_check.luac",
+      "bytes": 934,
+      "sha256": "f8650217119bf9fd5a91aa119f4f7fe1e1cc0fa77512677865f35d61f64dbe56",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/network_fix/resetwinsock_process.data",
+      "zip_sha256": "fe59f15b47d6355b3a10aaf334684628d501145bdcd27e04da186c6292631b46",
+      "member": "resetwinsock_process.luac",
+      "bytes": 5729,
+      "sha256": "1071d71f3e6307c2943ac82eb5c4849a7293ca3e52f1dbdd5abb11a634afcb28",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-2.data",
+      "zip_sha256": "6505fcefa9928806d319ade1e95636afdd683fc0a9e76e17f40252faa8a4071c",
+      "member": "optimize_fix_check-2.luac",
+      "bytes": 1678,
+      "sha256": "12996109d4477f415c5dfcb068c1af3d110daa859312955b08835cb995a35342",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-3.data",
+      "zip_sha256": "281de07e8a9a8101bfb196bfa1239679abb9199021f2935558156ce9e627e023",
+      "member": "optimize_fix_check-3.luac",
+      "bytes": 2192,
+      "sha256": "067f6f1d400aff577699beb44d2cd1ccfda1f632cd2b556d43082bd8ee5694a0",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "zip_sha256": "d5ea5cd410c95d819b00c12a0070b00bd1d0f4deb819c9789e498bce606912ed",
+      "member": "optimize_fix_check-4.luac",
+      "bytes": 4263,
+      "sha256": "11057fb768312b811bc874c180df3047aad91933327e4efbdad446d1ba12833c",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "zip_sha256": "2e35b2e889bc854be822aead084f63605538ea45a05c2863fe838465045f62fd",
+      "member": "optimize_fix_check-5.luac",
+      "bytes": 3791,
+      "sha256": "0f7c899a59c7aea510c2807bc8aaeeb6e22d23e01b6a34c9585c2e8998183b15",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-6.data",
+      "zip_sha256": "d4bc9577a4c8b99f3eea427e836f20b6343924149936a9e55acc98a07ce61cd7",
+      "member": "optimize_fix_check-6.luac",
+      "bytes": 1715,
+      "sha256": "decc00070365051c6e9d074a00d56083af351c98172c37327317da8f7fc97df2",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-7.data",
+      "zip_sha256": "27cec9073c84ada62eb05ef08136d3fa4ea0fb064e029986da5136723d8ba59d",
+      "member": "optimize_fix_check-7.luac",
+      "bytes": 2227,
+      "sha256": "aa9a3deab65b1c613eb983a9b7aa1061c301727bf4d4f8db460e8eb2dda7f2a2",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check-8.data",
+      "zip_sha256": "71a6554ba36179baf47a2cc161a13e836e1efdb91b697fb34640c2a6bb5bfe8a",
+      "member": "optimize_fix_check-8.luac",
+      "bytes": 1022,
+      "sha256": "c7d7c7f4d530e159424e49c5d42c2371045ddc853da039c4cedc4667bc7bca11",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_check.data",
+      "zip_sha256": "b169d24f90ed797875983ee540182e3bb43d20d995b9efa245d807cac84026bd",
+      "member": "optimize_fix_check.luac",
+      "bytes": 8092,
+      "sha256": "a45472767107712fb0fb9e37609028f441ad988dc5b7721ba0fb063206b8a069",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-2.data",
+      "zip_sha256": "f340136f8f4a4f0f7009ef4d9d6ed081dbd2a3f4111f01c8de92821d60d00bc6",
+      "member": "optimize_fix_process-2.luac",
+      "bytes": 2382,
+      "sha256": "63386be09bb70eff72cc003cb8949103fb220c3c229bbc6a865fca50840078c2",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-3.data",
+      "zip_sha256": "73a375717d32e2c4bfb59113aebaa9c6fe4d84903dad3dea1f91caa7645c9636",
+      "member": "optimize_fix_process-3.luac",
+      "bytes": 4315,
+      "sha256": "0f140f4355693458bcb2b50c610d65ff8f6e97718a6b0088b8131307acd94a37",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-4.data",
+      "zip_sha256": "6149784b566064f774fb2d41515d549bf05f4d2f1b61890d08a41ea491ef2ea0",
+      "member": "optimize_fix_process-4.luac",
+      "bytes": 9044,
+      "sha256": "6de7d6c0876644f2e34f5f49ebb7c5251c04d97963e6f85528e9417ca18d5076",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-5.data",
+      "zip_sha256": "8fac8be04389a8ba925d2d7eb5d3db15cbac80f83a8d9239279f1f81fc1f0082",
+      "member": "optimize_fix_process-5.luac",
+      "bytes": 5687,
+      "sha256": "ba07013e3a521767baa2d2952bd7f5c7064549f67f6986bccf0c1963c76583c5",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-6.data",
+      "zip_sha256": "d0388b48027af72ca762fe2a6a8b2c04648d3dc30cac0a6c04b4b3b6a8574946",
+      "member": "optimize_fix_process-6.luac",
+      "bytes": 2560,
+      "sha256": "4f212eec309a9a03fca8204675e00c770b55e8d7a9a8f661bf642896bc8d1944",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-7.data",
+      "zip_sha256": "c68d493510cd1692ac4d76ae738b81552a7d9c0f0cc9699036a7dbe1eb78574e",
+      "member": "optimize_fix_process-7.luac",
+      "bytes": 4600,
+      "sha256": "4453cfeecbd69821216b068a654f992e944f7d60208ec9d907f6a38003a0c3e6",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process-8.data",
+      "zip_sha256": "214268f7718eeba5f890f5d845fb0892030c1b9152fc4856a5b71e6bc7021024",
+      "member": "optimize_fix_process-8.luac",
+      "bytes": 1997,
+      "sha256": "1278f55f10c8fc5084655e22574b5280f528445b39fafc6d0c147405c68e12d0",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/optimize_fix/optimize_fix_process.data",
+      "zip_sha256": "6d9020ca960881f5003c4989d3b52fd5cf69694e0072f41ee608f155ed5d797f",
+      "member": "optimize_fix_process.luac",
+      "bytes": 13498,
+      "sha256": "e37b583370ba36bb95834e54d937b88daa852a15685aec73f4c6ad590c68cd50",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/printer_fix/printer_check.data",
+      "zip_sha256": "cdebf4415b13644dfc77d3d680accc325981b378be250b76cce974fe31182b55",
+      "member": "printer_check.luac",
+      "bytes": 516,
+      "sha256": "8015ec0cdeedd388d702201abaed79d951e7c9b3a27a77dc9cb89bb77a26dee9",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/printer_check2.data",
+      "zip_sha256": "206f9201311a12fc2f2e51208dc0046e22a5ff2acae14464b12be926d198486f",
+      "member": "printer_check2.luac",
+      "bytes": 486,
+      "sha256": "7e9d38d9c3abb84a76afd4cbbe322c4527a8c6e6deee566d5ee1a5fa1f26ecb0",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/printer_process.data",
+      "zip_sha256": "789689a528c7775341727a4b691cb44cc509d87cb840fda461d494524a650014",
+      "member": "printer_process.luac",
+      "bytes": 499,
+      "sha256": "9642c68ae7b828a4d911290118d00fad5df125b85831d403fe47b5b88ea95bb9",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/printer_process2.data",
+      "zip_sha256": "35a7bc5ec39886111cf61b1ff31d0f3c903e11e50dc93c96901748943d209384",
+      "member": "printer_process2.luac",
+      "bytes": 353,
+      "sha256": "8423ad2f84f875bdc25b246611d3ae14e3c5958bf4cacfc1030f4b2a0edc228c",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[修复]04_PrintSpooler自启动.data",
+      "zip_sha256": "6b5663ac026dd378006b3f3d60ea8b3ddd0892f8c4d6f2d4460aa18880f3b85c",
+      "member": "[修复]04_PrintSpooler自启动.luac",
+      "bytes": 721,
+      "sha256": "c0016842e4d81abac9f7e355ac13310ecbe34c02348865f27cc17803bdedd2be",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[修复]05_RPC服务运行.data",
+      "zip_sha256": "e10d12dc93d527a06376ff9dbf73b49deafd18fb443b11f587c2bf32963bac27",
+      "member": "[修复]05_RPC服务运行.luac",
+      "bytes": 640,
+      "sha256": "947427e876f9f3c5316fcf352bb3cb42c1bef8fef9f60ac52e9d5886b69f9cfc",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[修复]06_TCPIPPrintServer.data",
+      "zip_sha256": "8b5dc259886b0435eca717692a3d6b39c14fd9a71632d16327dec429883d7b9b",
+      "member": "[修复]06_TCPIPPrintServer.luac",
+      "bytes": 695,
+      "sha256": "ae5b9598d25432c01930fdafe5ef9ed927c0984c74b9f17af806d187bdd167b9",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[修复]07_RPCEndpointMapper.data",
+      "zip_sha256": "feb9475eb65c9b2af845666adcae7b591b2de32e8468783eebf9aa3891df60ff",
+      "member": "[修复]07_RPCEndpointMapper.luac",
+      "bytes": 706,
+      "sha256": "3d06780168ac65fee495f67c7f8c8f9f153a30f25f2182c4b3f09b46ae5aadb6",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[修复]08_WIA扫描服务.data",
+      "zip_sha256": "d4e8747eb4836e7432c9184220b7102a704b31e0d526e5fdb4defec1bcac912e",
+      "member": "[修复]08_WIA扫描服务.luac",
+      "bytes": 685,
+      "sha256": "1b925d36b3cb58156345ee105b64ccec2431ce9c186f092263d8b60576c1d603",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[检测]04_PrintSpooler自启动.data",
+      "zip_sha256": "f82a40e86ecd7f0141fa133dd9805173b239bbab4a6951c8fcb22e77412b5abc",
+      "member": "[检测]04_PrintSpooler自启动.luac",
+      "bytes": 618,
+      "sha256": "61da218fa8a4a98db5d2c263f5bb3220efc430339de224543018b482c0052bbd",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[检测]05_RPC服务运行.data",
+      "zip_sha256": "53e2f75d97554f5dff44023fb03470a0ca6eab5923fb768e6d46beae0a8615b8",
+      "member": "[检测]05_RPC服务运行.luac",
+      "bytes": 903,
+      "sha256": "0cfaec9bae6c697bbfa9dfb1ff01df55c36fd837d1e236ad6fd87d03f2409ed7",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[检测]06_TCPIPPrintServer.data",
+      "zip_sha256": "f51b6a146bb38d8b2168ef8971b7e0e6a383b452971d056ee73f0b4fb0ee9947",
+      "member": "[检测]06_TCPIPPrintServer.luac",
+      "bytes": 602,
+      "sha256": "ab50f58228c2661efe71d42599ec1cecac531cc9caf7750d5c5b70ae9180c712",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[检测]07_RPCEndpointMapper.data",
+      "zip_sha256": "de232238bdf97269f3e91a00c7a489daf24b6125c61faef89ef4a875e4488ad9",
+      "member": "[检测]07_RPCEndpointMapper.luac",
+      "bytes": 897,
+      "sha256": "fa13d1b3055d6f97066c69c087eb394097e98b6c7e1e1ed6f2af540da9db6869",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/printer_fix/[检测]08_WIA扫描服务.data",
+      "zip_sha256": "95e0578bca3167aec5c16c7f241bd76415588f9fbba01e95d0ce3b525fd5ffd0",
+      "member": "[检测]08_WIA扫描服务.luac",
+      "bytes": 616,
+      "sha256": "7c15cb5e134d3f6e37ad61076ce57c192147323db8607ea7e6342e24fa21f943",
+      "prior_equal": true,
+      "scope": "excluded-peripheral"
+    },
+    {
+      "path": "scripts/slowly_fix/slowly_fix_check.data",
+      "zip_sha256": "84642a057104c157f900b06c13c03b9937abf2dfd522ab09d306178f9b291b29",
+      "member": "slowly_fix_check.luac",
+      "bytes": 16880,
+      "sha256": "d457fe4a15196461158d7fe702b457e6d4603032b7c581cc44ee8b43982bba67",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/slowly_fix/slowly_fix_process.data",
+      "zip_sha256": "ccbf889946c94f71ebab880cc4e304e06b2878d355abd6c621b40ab1e658cab7",
+      "member": "slowly_fix_process.luac",
+      "bytes": 30208,
+      "sha256": "ac5953bc2d69c8eaff3e4d09077802f417acb8dbc3bf093eb1d8665beb9774dd",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/slowly_fix/slowly_sdjs_check.data",
+      "zip_sha256": "099f71e3a65ec33c9eb029b60ff24514da952cc8e0bee5e3a3e383a6daceaff5",
+      "member": "slowly_sdjs_check.luac",
+      "bytes": 5894,
+      "sha256": "a73ef47e5a9f49e7955cd58612b166b15e56a96b2a5d3ffa64a649e2e2ef98f3",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/slowly_fix/slowly_sdjs_process.data",
+      "zip_sha256": "888cd3c5472c40087bd8a4d82bb704ad02d5bc47de0d7de0679b80b444f3bb3f",
+      "member": "slowly_sdjs_process.luac",
+      "bytes": 1460,
+      "sha256": "47ebd2afd90aa5a01bf37d87c9f36a3180f3aeef2be6573b8b7cab998684f85b",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/system_fix/system_fix_check-3.data",
+      "zip_sha256": "300708631720f07d0adfe3ed4a1dfc8d99814fd38bc5f862d14b2c1a8120fddc",
+      "member": "system_fix_check-3.luac",
+      "bytes": 6241,
+      "sha256": "3f5181198bca4544b960f1dd10029233740d71beea12ce546de424bcdc6c74e6",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/system_fix/system_fix_check.data",
+      "zip_sha256": "95e0238f5feb30240ef61c4e3dc9ce158a8252459fee1f97f2f40ae068b7db11",
+      "member": "system_fix_check.luac",
+      "bytes": 9317,
+      "sha256": "11a4cc7f23a72ec88541ddafc3b98d78da527551190ee36193bc104956dcca5f",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/system_fix/system_fix_process-3.data",
+      "zip_sha256": "3740476b82265c1740ec5883ff401259e27dfe209972e3f6be234f9ca6a6d9df",
+      "member": "system_fix_process-3.luac",
+      "bytes": 3100,
+      "sha256": "4e7dc41cf2bfe3291a8dc27885c69bcfdc96e0d6915cfb942c379fc63aa36209",
+      "prior_equal": true,
+      "scope": "included"
+    },
+    {
+      "path": "scripts/system_fix/system_fix_process.data",
+      "zip_sha256": "4cc0a75eadbae48119f288349cc4f39f019d4e4f8e3b89abaa135a23fccc55b7",
+      "member": "system_fix_process.luac",
+      "bytes": 8641,
+      "sha256": "77b70053d00b62409b1a966335b48a506fcbea039e8dcc6a05a29f05455cfb7e",
+      "prior_equal": true,
+      "scope": "included"
+    }
+  ],
+  "literal_rules": [
+    {
+      "module": "network_fix",
+      "id": "fixdhcp",
+      "label": "网络中IPV4使用固定IP，不可上网",
+      "script": "scripts/network_fix/fixdhcp_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "network_fix",
+      "id": "netfind",
+      "label": "开启网络发现",
+      "script": "scripts/network_fix/networkfind_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "network_fix",
+      "id": "resetproxy",
+      "label": "电脑已启用代理",
+      "script": "scripts/network_fix/resetproxy_check.data",
+      "scope": "included",
+      "gamefixkit_status": "partial",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "network_fix",
+      "id": "resetwinsock",
+      "label": "通过重置网络修复无法上网问题",
+      "script": "scripts/network_fix/resetwinsock_check.data",
+      "scope": "included",
+      "gamefixkit_status": "partial",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "network_fix",
+      "id": "fixdns",
+      "label": "上网缓慢可通过选择较快的DNS提升上网体验",
+      "script": "scripts/network_fix/resetwinsock_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "系统路径设置",
+      "label": "优化系统路径设置",
+      "script": "scripts/optimize_fix/optimize_fix_check-2.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "websitlrec",
+      "label": "关闭网站访问记录权限，保护上网隐私。",
+      "script": "scripts/optimize_fix/optimize_fix_check-3.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "wintrackapp",
+      "label": "关闭跟踪应用启动，读取应用使用数据等权限，避免隐私泄露",
+      "script": "scripts/optimize_fix/optimize_fix_check-3.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "appadidperm",
+      "label": "关闭广告ID使用权限，避免个性化广告追踪",
+      "script": "scripts/optimize_fix/optimize_fix_check-3.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "taskbarweather",
+      "label": "关闭任务栏天气资讯插件",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "fixexplorer",
+      "label": "任务栏无异常",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "Cortana",
+      "label": "关闭Cortana功能",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "cwindowlnk",
+      "label": "禁用windows lnk",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "taskviewicon",
+      "label": "关闭任务视图图标",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "startmenul",
+      "label": "优化开始图标位置为左侧",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "notifareaicon",
+      "label": "恢复通知区域所有图标",
+      "script": "scripts/optimize_fix/optimize_fix_check-4.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "fixicon",
+      "label": "去除桌面图标的“小箭头”标识",
+      "script": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "fixicontxt",
+      "label": "去除图标“快捷方式”字样",
+      "script": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "mycomputer",
+      "label": "修复“此电脑”图标异常",
+      "script": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "connectnet",
+      "label": "修复“网络”图标异常",
+      "script": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "trashcanicon",
+      "label": "修复“回收站”图标异常",
+      "script": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "fixdskicnhide",
+      "label": "恢复被隐藏的桌面图标",
+      "script": "scripts/optimize_fix/optimize_fix_check-5.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "startmenutype",
+      "label": "优化win11开始菜单设置，默认显示所有应用",
+      "script": "scripts/optimize_fix/optimize_fix_check-6.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "rkeymenu",
+      "label": "切换右键菜单为 Win10 全展开样式，提升操作效率",
+      "script": "scripts/optimize_fix/optimize_fix_check-6.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "explorerview",
+      "label": "开启文件预览",
+      "script": "scripts/optimize_fix/optimize_fix_check-7.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "showhidefolder",
+      "label": "显示被隐藏的文件或文件夹",
+      "script": "scripts/optimize_fix/optimize_fix_check-7.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "HideFileExt",
+      "label": "显示文件扩展名",
+      "script": "scripts/optimize_fix/optimize_fix_check-7.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "56fix",
+      "label": "关闭U盘自动播放",
+      "script": "scripts/optimize_fix/optimize_fix_check-8.data",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "disprocomass",
+      "label": "优化程序兼容性服务，减少旧程序弹窗干扰",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "lsadpromo",
+      "label": "优化锁屏推荐服务，关闭广告与内容推广",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "smstartrec",
+      "label": "优化开始菜单服务，关闭内容推荐干扰",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "upwelwinexp",
+      "label": "优化系统提示服务，关闭更新后的欢迎界面",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "notifromapps",
+      "label": "优化通知服务，关闭应用弹窗干扰",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "winrecon",
+      "label": "优化提示建议服务，停止系统使用建议推送",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "expadon",
+      "label": "优化资源管理器服务，去除文件窗口中的推广内容",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "odbkpalert",
+      "label": "优化云备份提示服务，关闭备份推荐弹窗",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "dooptoff",
+      "label": "优化更新传输服务，减少网络带宽占用",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "languagefix",
+      "label": "优化语言设置服务，修复程序乱码问题",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "offautoupdrv",
+      "label": "优化驱动更新服务，防止自动安装冲突驱动",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "iesafecheck",
+      "label": "优化浏览器安全服务，提升下载内容安全性检查能力",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "optimize_fix",
+      "id": "gamemodoff",
+      "label": "优化游戏模式服务，防止资源自动调配干扰正常使用",
+      "script": "scripts/optimize_fix/optimize_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "DontOfferThroughWUAU",
+      "label": "自动检测系统环境，增强系统安全",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "ConsentStore",
+      "label": "限制应用定位权限，减少后台占用",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "doreport",
+      "label": "优化错误报告机制，降低系统资源占用",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "nolowdiskspacechecks",
+      "label": "优化磁盘读写方式，提升磁盘性能",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "desktoplivepreview",
+      "label": "优化桌面效果，切换窗口更顺畅",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "autorestartshell",
+      "label": "优化资源管理器崩溃重启机制，提升系统稳定性",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "remoteregaccess",
+      "label": "优化注册表访问，提升系统安全性",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "aedebugauto",
+      "label": "关闭电脑调试功能，减少系统资源消耗",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "closenonedrivesync",
+      "label": "禁用后台同步，降低资源占用",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "openBootOptimizeFunction",
+      "label": "启用磁盘整理程序，加快开机及文件加载速度Dfrg",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "optimizationFileSystem",
+      "label": "优化文件系统结构，提升数据读取效率",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "cpufenpeiziyuan",
+      "label": "调整系统资源分配策略，保障程序流畅运行",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "shutdownautoclose",
+      "label": "启用进程强制结束机制，提升系统关机效率",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "hungapptimeoutfun",
+      "label": "优化应用响应时间，提升系统操作体验",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "iopagelocklimit",
+      "label": "优化系统配置，释放更多可用内存",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "Tunedoptimalperformance",
+      "label": "开启最佳响应模式，全面提升系统运行效率",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "Detectingnetworkservice",
+      "label": "系统服务正常",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "partial",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "HighPerformancePowerSolutions",
+      "label": "已设置高性能电源方案",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "TurnoffAllowbackgroundapps",
+      "label": "关闭后台运行进程，减少系统负担",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "Turnoffautomaticdiskoptimisation",
+      "label": "关闭优化任务，避免高峰期占用磁盘",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "Turnofftaskbarweather",
+      "label": "关闭后台运行的插件，确保系统运行顺畅",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "NVIDIADesktopRightClickOptimisation",
+      "label": "NVIDIA桌面右键面板可能导致桌面卡死，如出现卡死建议优化",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    },
+    {
+      "module": "slowly_fix",
+      "id": "edgebrowserresidentclose",
+      "label": "关闭部分系统常驻进程，降低CPU使用",
+      "script": "scripts/slowly_fix/slowly_fix_check.data",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "basis": "literal-constant-and-prior-dump; not runtime"
+    }
+  ],
+  "optimizer_pairs": [
+    {
+      "id": "BA3iRV167Cw4",
+      "label": "优化网络性能",
+      "apply_bytes": 607409,
+      "apply_sha256": "19c845ce86c69419cb8cfdbdfefde6a39bcd7c0028fdcc0e199866a62b4d1225",
+      "revert_bytes": 606787,
+      "revert_sha256": "2d0020ba6d6a8798aa23a27b02f957adc11430b9d2a3ff5fbf3177f718516347",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "BM4LwJ5R95Jj",
+      "label": "优化集成的英特尔GPU",
+      "apply_bytes": 255,
+      "apply_sha256": "464725a127a97e69e5aff8d4242c58a7eb975681f9d726e21932944921810e9f",
+      "revert_bytes": 235,
+      "revert_sha256": "0eef029310bac659f46b3294aa0ca8cb80f9a6c5e071b4ab01511adbf8518a47",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "c80eOomhtZ0b",
+      "label": "优化Radeon控制面板设置",
+      "apply_bytes": 1338,
+      "apply_sha256": "d13580836af494fe1d138c8fae5d6302aede4fe7c7733c9b9c36b58b6d8cd58b",
+      "revert_bytes": 1102,
+      "revert_sha256": "98a0e9cd62fde932ebbecead41f9369d224220abea3922ff386433bc2d32430d",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "cfTQ5wyHkhUX",
+      "label": "禁用Windows游戏栏",
+      "apply_bytes": 5368,
+      "apply_sha256": "ddd7ab2a5f07d5d49c40702c40827bd0b45d9374e2ec94b51c160d4ff69453b1",
+      "revert_bytes": 4583,
+      "revert_sha256": "c301021fee8548e80dd86004dcd831c6599b793db01a6e0dea30837d6de9ca45",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "cPR2Xd3otCnq",
+      "label": "优化图形展示延迟",
+      "apply_bytes": 3816,
+      "apply_sha256": "5ed6fe70ffbe70a1bd4cb3b8b92281fd7bc99ed47eb77819b7c401cdbb6dd9b6",
+      "revert_bytes": 3345,
+      "revert_sha256": "e2afaeab377e84b492cf29c0b9b5324acb2786ffc07395061bf6930e23ece512",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "dJ6ked6RNg2j",
+      "label": "禁用 VBS 和 Hyper-V",
+      "apply_bytes": 1798,
+      "apply_sha256": "87db03ed5ede894c612dea975453b0ae05a6f293d6a668300e009521bdf75612",
+      "revert_bytes": 1756,
+      "revert_sha256": "b2e672599f431364839cbdec96442ea6120ead3413b16960223868860bc5c832",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "ee5f9Kf8HqO9",
+      "label": "禁用Windows服务",
+      "apply_bytes": 184,
+      "apply_sha256": "4623030a66cdcdcb8789c954319119727475c242818e832c2b01f30166212ad2",
+      "revert_bytes": 184,
+      "revert_sha256": "e6030d060afea4a072d0cabdc03c10afe0cc655065fe72cb276018cb44d4054a",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "eigRihpL4zIh",
+      "label": "恢复传统启动菜单",
+      "apply_bytes": 502,
+      "apply_sha256": "f8bf2076abf6d47b97c0a682d55824316d2d0b29c5607508c7dba44adff997e7",
+      "revert_bytes": 468,
+      "revert_sha256": "197d3e67b2a6b850342b97e4b11b9209ecc96efe7e4b95bf6262d62f54f97575",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "eujQNPckJ528",
+      "label": "禁用Windows Defender",
+      "apply_bytes": 2799,
+      "apply_sha256": "2d835f9e04d58188bf899e3d8484fe9841a7b19392570ffc4134109ff2af8dc6",
+      "revert_bytes": 2665,
+      "revert_sha256": "a49b8435690f5bd10de8695f6b62c03bf81abbf128ae8e5efc2dce3b2ba74c22",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "GmENQNmBiQQQ",
+      "label": "设置视觉效果以提高性能",
+      "apply_bytes": 1234,
+      "apply_sha256": "819e75c8e8fc0c8af66e6b579a51f8856e6b26e5aff49ce535a2248e3a082558",
+      "revert_bytes": 1198,
+      "revert_sha256": "d858f0bb82547fd372a255f01b1eea0762d2c7b7ff681ab96b9913fdb60bc814",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "hrLbuVGjy3Qb",
+      "label": "启用现代Windows内存管理",
+      "apply_bytes": 617,
+      "apply_sha256": "7602af2524fced3d209efeab540bec89f7d51fcae363f09659b09180a87eecdb",
+      "revert_bytes": 563,
+      "revert_sha256": "a7e7aff05284fb81066f4d54b573562364f80ba6098ddc448fc3d5824eac33ae",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "IblEsgTjopQW",
+      "label": "禁用浏览器硬件加速",
+      "apply_bytes": 602,
+      "apply_sha256": "8e86640ef0fce6e8cd6adc12235f4e6ad36daf1264af7ab22181ddf1dd7a347f",
+      "revert_bytes": 530,
+      "revert_sha256": "bb9d8bb1082ba968708783ff3317d10a5d19b4f838858d49bcbaceb08577161c",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "IQlzkA45RREL",
+      "label": "优化Windows资源管理器",
+      "apply_bytes": 4032,
+      "apply_sha256": "5e27f497b3bc3ebf71ee13e264cdfc800eaa837bd8f396c208df46ef80ea6e54",
+      "revert_bytes": 3634,
+      "revert_sha256": "9c582bfae77825dbe3c7e9ab8464729311115dd11eede9724325de888cc23ea7",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "jfZUbelAjgbx",
+      "label": "禁用休眠",
+      "apply_bytes": 577,
+      "apply_sha256": "80b5ab6ea8c231477ae34c909c6224f8cff313bac64ba4c42ab6c3abd0d67afd",
+      "revert_bytes": 510,
+      "revert_sha256": "6dc9ce0c90b1060d3b8dce62277d7a5ca317dc91ccbd939eac992ee97f713792",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "jh8P3TS8RlPm",
+      "label": "禁用动态中断引导",
+      "apply_bytes": 419,
+      "apply_sha256": "7e88dd1fc5b9e6c167c46dae3621db4147e518ef256a1e113eb828bd7a344406",
+      "revert_bytes": 383,
+      "revert_sha256": "4cd7481251d630f6064e64001a2e33db84154ad19b71dd304b78013f22078d49",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "JYoNZ2MNg7Nt",
+      "label": "优化存储和内存",
+      "apply_bytes": 92778,
+      "apply_sha256": "d475fda3db690fed9aa78890f8249733087bc6e732f5b6efc0bfec23423971de",
+      "revert_bytes": 78191,
+      "revert_sha256": "603aa388ffd0576c49fbb9dc93b530fe19f53382a4a3c7e22fbe4733bca56176",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "NwJhRblbKVp1",
+      "label": "禁用Superfetch（Sysmain）",
+      "apply_bytes": 610,
+      "apply_sha256": "291a2e6a913470f3580bb1957d08d78d2b2500dac0ea90455c060d2c710e6e54",
+      "revert_bytes": 574,
+      "revert_sha256": "3de95a5157748d0eef1b1d56683ca8bb5548f999475f05c3edd6a20f033533b0",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "oBY409HXW27Q",
+      "label": "禁用 OneDrive",
+      "apply_bytes": 278,
+      "apply_sha256": "31d1bdb3caf7c90ca5faaeaf226b01577e9d5f2199f58e919f1c1ac790223dc8",
+      "revert_bytes": 260,
+      "revert_sha256": "9aa420ee73e1efee101133ab19f460b16680b80d9f0e733340a5de13fe74dbf6",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "PsawglO5BDF0",
+      "label": "优化NVIDIA性能",
+      "apply_bytes": 7119,
+      "apply_sha256": "75cbbd802c2aad89578c5e4e2964441b346deee0c8edf9717f248976c486522d",
+      "revert_bytes": 6138,
+      "revert_sha256": "84484e2fa416e64fa28f8226a0674e77b793febfa14425714a098cd97509eb3c",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "puLmzTLNzeo8",
+      "label": "禁用大发送卸载",
+      "apply_bytes": 1490,
+      "apply_sha256": "50dfcb569b49e054ed30b0108278cb5139fe6f3f14bca209ed0c8b1dc318ed9e",
+      "revert_bytes": 1430,
+      "revert_sha256": "595e482699994020193f6875b6a0d72aff3307ea038a00828f591a356ef87553",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "QuxXAjadzrlN",
+      "label": "启用旧版NVIDIA锐化",
+      "apply_bytes": 387,
+      "apply_sha256": "1a995375b605923297b1f998c0ffcb646c39bafd5c6da8a83be927db55361859",
+      "revert_bytes": 387,
+      "revert_sha256": "c7a2edaaf81f6c7b853fbc790aaa747a6d7eaebcf8a33525ad504b8f6846f006",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "sf8e3svzeRcP",
+      "label": "优化鼠标",
+      "apply_bytes": 915,
+      "apply_sha256": "71cbf63aac24b894cac93265dfd95c1c67cae2ddbeb9432b31ac33178f435da6",
+      "revert_bytes": 881,
+      "revert_sha256": "6e0ab22526cf7ab6d41e4ef1449cc59d7cbe32efb9ed7d2d120448b3f013bb8d",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "sGYwUQ0HeRkk",
+      "label": "减少Windows后台活动",
+      "apply_bytes": 4362,
+      "apply_sha256": "01d951f655920692c7dce83d59908729d059746f1a229b5087e56c230d839c09",
+      "revert_bytes": 3804,
+      "revert_sha256": "b7c5e9fec93342485929581f8aa7e687e2e9f5b5945f8362e7984974beaab939",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "sPqAZA6x4fZU",
+      "label": "优化消息信号中断",
+      "apply_bytes": 237,
+      "apply_sha256": "2cc360b59e82061cd51cd9787a3ab206e1eebc5730c5f54d48c81740d14cebdf",
+      "revert_bytes": 237,
+      "revert_sha256": "0977047b6b7380bf2c95a1caf1bf528d79d3de34e3b6fb2adab7f36123eeec71",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "u6w2vdyd1dWt",
+      "label": "禁用缓解措施",
+      "apply_bytes": 4270,
+      "apply_sha256": "f92675be606906ba1fd7ecc83605bac2f1cd3a98e207de73ab81223401db6f77",
+      "revert_bytes": 4098,
+      "revert_sha256": "00d13ea5ab8817b49aae9885194b78afa0ba847e84bb1631015364ac841a92ad",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "v6nS2IPNIQ6P",
+      "label": "禁用Xbox",
+      "apply_bytes": 650,
+      "apply_sha256": "1a876998790cff3b029145687dc1cea6e031ec81469745a3f570354854304698",
+      "revert_bytes": 650,
+      "revert_sha256": "2472e64c74aded1755f6c9c3e2ff5f0d5ffa3905e18f6eb36f11e28ac6fce49e",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "VTdsEuH8c2aA",
+      "label": "优化设备亲和性",
+      "apply_bytes": 237,
+      "apply_sha256": "90cf921bc2629591a026131b0311fcf6f90b940b3410f1169cc6686f1b70b2e6",
+      "revert_bytes": 237,
+      "revert_sha256": "9d06e5ff57a2b0fa164cb941cb14440aeb1101732cfb5c5f33890fac55383bf5",
+      "scope": "excluded-peripheral",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "W91Su4RbifsF",
+      "label": "增强NVIDIA隐私",
+      "apply_bytes": 6308,
+      "apply_sha256": "88d29b0358e4ee0671e767d39a77dc37d0c62f5c8ba1f5fdfbb6786511b624f4",
+      "revert_bytes": 5156,
+      "revert_sha256": "ada2ed4ee356f529bee907e9e6eb020958a16a1dd6613009eebae226e2b3e5e5",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "wb3BPCsseQZA",
+      "label": "优化浏览器背景",
+      "apply_bytes": 1445,
+      "apply_sha256": "0583c5d6ea862cda618f384f2cf7c71adf59fa272ac16772eb8dc1d9b7ab684b",
+      "revert_bytes": 1229,
+      "revert_sha256": "4de72b01faeb9d3031b0a33758f6177ff5de524de629afe1a76cc5cdf9f60075",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "ygyrHPYKTpEJ",
+      "label": "优化帧率和输入延迟",
+      "apply_bytes": 8264,
+      "apply_sha256": "3303b6d58ebd1198b3aa786e2d830738e234b8ed2a92230612e2fe3d4f30f38e",
+      "revert_bytes": 8246,
+      "revert_sha256": "afb7e17a6a14a35fdb603ba24cd5e7dfaeb53eebfa00275180e80bb3671025bf",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "yS4CuIgA1Pko",
+      "label": "优化AMD GPU设置",
+      "apply_bytes": 5367,
+      "apply_sha256": "ea457a912c686cb1b2e3346cb77c5dc2ad229ac3fffce884aa555ad8d27b84d4",
+      "revert_bytes": 4214,
+      "revert_sha256": "2f7f1fc33d136316a0ff380b43ca33dbb5edf0090a917a23fa2b508c4c5c5973",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "yxXsSutE4tA1",
+      "label": "启用最大性能电源模式",
+      "apply_bytes": 2333,
+      "apply_sha256": "ed82b87c613d3890890a9cabc6c82abb0320858e911faebf42e525770c00acc5",
+      "revert_bytes": 2120,
+      "revert_sha256": "72b2b1bcf2a330e86f6700b2238497db6558a24ec48f11fe43663089f9205b67",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    },
+    {
+      "id": "ZKdZuQljeDI6",
+      "label": "禁用全屏优化",
+      "apply_bytes": 885,
+      "apply_sha256": "e2439be9964203ca0795931758bdce195c532588ea118f5bdad436ad6346a340",
+      "revert_bytes": 803,
+      "revert_sha256": "f57d75ad015b89983c5753bb0329c277d27f6aa921e89f33cbfadbaca4a0d84e",
+      "scope": "included",
+      "gamefixkit_status": "missing",
+      "behavior_evidence": "localized-label-only; payload opaque"
+    }
+  ],
+  "limitations": [
+    "Lua constant/debug dumps do not establish control flow or execution.",
+    "HDO1 payloads were not decoded; labels are declarations only.",
+    "No remote API requests or target execution.",
+    "Native decompiler providers are not configured.",
+    "Excluded peripherals include printer/device scripts, mouse, device affinity/MSI and adapter offload.",
+    "No global parity percentage: scripts, rules, dynamic items and UI labels have different denominators."
+  ]
+}

@@ -1,0 +1,117 @@
+# VERIFICATION — 测试与验收证据
+
+## 2026-11-04 上传前最终验收
+
+新增本地 DLL 架构线索、CLR/AnyCPU 不确定性、64 个本地 DLL 总限额与缓存、自动发现拒绝 UNC，以及无 Content-Length 下载流量上限/临时文件清理后，完整测试 **122/122 通过（11.403 秒）**、selftest **9/9**，scan JSON、代理干跑、GUI smoke 均 rc=0。JSON 结构不变，107 findings/16 games，无 detect-error。新增系统写路径仍使用 mock；未执行真实修复。历史测试数量保留如下。
+
+> 全部证据在 `docs/evidence/`；命令均可复跑。测试环境：Windows 11（10.0.26300，26H2）、Python 3.13.5、**非管理员**会话。
+> 运行时目录用临时 `GAMEFIX_HOME` 隔离，不污染真实 `%LOCALAPPDATA%\GameFixKit`。
+
+## 2026-11-03：REA 对齐复核与 dry-run 回归
+
+### 后续功能扩展的最终回归
+
+- **114/114 unittest 通过（10.802 秒）**，selftest **9/9**；没有 skip 掩盖失败。新增覆盖运行环境、PAC/连接结构/代理下载、设置备份回滚、游戏 PE/目录限额/发现、CLI 和高风险保护。
+- 指定 Python 3.13，设置 `PYTHONUTF8=1` / `PYTHONDONTWRITEBYTECODE=1` / 临时 `GAMEFIX_HOME`，通过 context-mode 的测试执行环境运行。`scan` / `scan --json` / `proxy-reset --dry-run --yes` / `gui --smoke` 全部 rc=0；真实只读 JSON 为 **107 findings / 16 games**，无 detect-error；顶层及 finding 字段不变。不同权限环境能读到的注册项/游戏数可能不同。
+- 独立全新 GAMEFIX_HOME 的代理干跑与 game-check 均 rc=0，目录仍不存在。23 个新增设置 plan 各有主动差异 dry-run、备份先于写入、精确回滚测试；WinINET 默认/旧连接的每个字节除标志外保持，宽字符 hosts 拒绝修改。
+- `net-reset --yes` 必须保留二次确认；无法读取/保存重置前目录则不执行 reset。新增 tests 用 mock，仅 fixtures/HKCU 探针和回环 HTTP 有真实允许副作用。
+- 受限 shell 测试曾因 **WinError 5 / 10013** 阻止 HKCU 探针和回环连接而失败（并非跳过）；原始失败记录保留在 `evidence/11-alignment-verification-2026-11-03.json`。随后的完整通过结果见 [最终回归摘要](evidence/13-final-alignment-verification-2026-11-03.md)。
+- 当前功能边界与未完成项见 [ALIGNMENT_STATUS](ALIGNMENT_STATUS.md)。测试全绿不代表未解密载荷、远端规则或真实系统修复已验证。
+
+- 功能证据与差距见 [REPAIRMASTER_PARITY.md](REPAIRMASTER_PARITY.md)；按用户要求排除外接设备/打印机，未执行目标程序或真实修复。
+- 本轮发现旧“零写盘”证据只断言 `backup.db` 不存在，未覆盖日志/缓存目录；不能据旧证据证明完全零写盘。现已修复 Executor 日志、安装器缓存路径、网络/hosts 预览路径、回滚 DB 和 CLI 回滚列表预览。
+- `core.app_home/app_paths/backup_db_path(create=False)` 只解析路径；dry-run 日志只输出控制台且不向文件 logger 传播；回滚预览用 SQLite `mode=ro`，不存在 DB 时不创建；安装包预览不启动验签子进程。
+- 新增 `tests/test_dry_run.py` 4 个回归：7 个计划（网络重置带显式授权参数，系统执行全 mock）、现有离线包预览、不存在 DB 的回滚/列表、已有 DB 的回滚/列表；断言目录不存在或全部文件字节不变、无下载/命令执行、hosts fixture 不变。
+- 完整 unittest **42/42 通过**；selftest **9/9**；scan、proxy-reset dry-run、GUI smoke 均 rc=0。scan JSON 顶层仍为 `app/findings/games/system`，finding 字段仍为 `category/code/detail/evidence/repair_id/status/title`，本机 23 findings / 13 games。
+- 独立 CLI 子进程在全新不存在的 `GAMEFIX_HOME` 执行 `repair proxy-reset --dry-run --yes`，rc=0，目录执行后仍不存在。
+- `git diff --check` 通过。无新增依赖，无真实安装/网络重置/服务写入。实际系统修复效果不在本轮验收范围。
+
+命令、环境和结果汇总：[evidence/09-parity-verification-2026-11-03.md](evidence/09-parity-verification-2026-11-03.md)。以下 §1–§7 保留初版历史记录，38 项测试数量是当时结果。
+
+## 1. 测试矩阵（38 个 unittest + 9 项自检）
+
+| # | 类型 | 命令 | 结果 | 证据 |
+|---|---|---|---|---|
+| 1 | 单元/集成 | `python -m unittest discover -s tests -v` | **Ran 38 tests — OK** | `evidence/06-unittest.txt` |
+| 2 | 自检 | `python -m gamefixkit selftest` | **9/9 PASS** | `evidence/05-selftest.txt` |
+| 3 | 真实体检 | `python -m gamefixkit scan` | rc=0；23 findings / 13 games；结论 2 项关注 | `evidence/01-scan.txt` |
+| 4 | 游戏库 | `python -m gamefixkit games --json` | rc=0；Steam 13 个（路径存在） | `evidence/02-games.txt` |
+| 5 | 修复计划 | `python -m gamefixkit plan` | rc=0；7 个修复项 + 风险/管理员/重启 | `evidence/03-plan.txt` |
+| 6 | 干跑 ×7 | `repair <id> --dry-run --yes` | 全部 rc=0；**零写盘**（见 §2） | `evidence/04a~04g` |
+| 7 | GUI 冒烟 | `python -m gamefixkit gui --smoke` | rc=0（构造界面→800ms 后自动关闭） | `evidence/07-gui-smoke.txt` |
+| 8 | 跨进程持久化 | 见 §3 | 备份记录跨 4 个进程可读、可回滚、状态落盘 | `evidence/08-persistence.txt` |
+
+### 测试覆盖（38 个用例的分布）
+
+- `test_parsers.py`（10）：catalog 不变量、官方 URL、服务白名单、Steam vdf/acf、VC 年份/架构分类（含 2022/v14 新命名）、hosts 异常行（含默认行不误报）、DirectX 覆盖/非覆盖划分、修复别名、未知 id。
+- `test_backup_rollback.py`（6）：备份库增查改、注册表快照/恢复、**dry-run 零写盘**、注册表回滚、文件回滚、非 applied 状态拒绝回滚。
+- `test_download.py`（4）：回环 HTTP 下载+SHA 校验、SHA 不匹配拒绝、404 抛错、offline-dir 优先。
+- `test_repair_exec.py`（4）：**mock 验证安装命令构造**（`vc_redist /install /quiet /norestart`、`directx /c /t: /q` → `DXSETUP.exe /silent`）、已安装时跳过、服务全正常时跳过。
+- `test_cli.py`（10）：`--version`、`scan --json`、`plan --json`、`games --json`、dry-run 无写入、未知 id 非 0、net-reset 带 flag 干跑、rollback --list、`selftest --quiet`、GUI smoke。
+
+## 2. dry-run 零写盘（回归重点）
+
+`proxy-reset --dry-run --yes` 前后对 `HKCU\...\Internet Settings\ProxyEnable` 取快照对比：
+
+- 单元测试 `test_dry_run_creates_no_store_and_no_write`：断言值不变 **且** `backup.db` 未创建；
+- 设计修正：`Executor` 在 dry-run 下 `store=None`（早期版本会建 DB —— 这是测试发现的缺陷之一，见 §5）；
+- `net-reset --dry-run` 同样只打印计划（`04g`）。
+
+## 3. 持久化 / 重启（跨进程）
+
+```
+1) 进程A: 写入备份记录（op#1, kind=registry）
+2) 进程B: python -m gamefixkit rollback --list   -> 看到 op#1/applied
+3) 进程C: python -m gamefixkit rollback --last   -> 回滚成功，状态 rolled_back
+4) 进程D: rollback --list                        -> 状态持久化为 rolled_back
+```
+
+证据：`evidence/08-persistence.txt`。
+
+## 4. 依赖集成缝隙（契约两侧）
+
+| 缝 | 验证方式 | 结果 |
+|---|---|---|
+| CLI ↔ core/detect/repair | 子进程真实调用（`test_cli.py`） | rc/JSON 结构一致 |
+| repair ↔ BackupStore | `test_repair_exec`（mock run）+ `test_backup_rollback` | 每次写操作先记录；op 数与执行数一致 |
+| repair ↔ 注册表 | 快照→改→恢复（`test_registry_snapshot_restore`） | 值可还原，无残留 |
+| repair ↔ 子进程 | `core.run` 返回 `CommandResult`；mock 校验参数 | 命令拼接正确 |
+| GUI ↔ 核心 | `gui --smoke` 构造/销毁 | 无异常 |
+| 下载 ↔ 本地文件 | 回环 HTTP server（非外网） | SHA 一致、失败清理 `.part` |
+
+## 5. 开发过程中"测试发现并修复"的缺陷（留痕）
+
+| # | 缺陷 | 发现方式 | 修复 |
+|---|---|---|---|
+| 1 | VC++ 2022/v14 被误报缺失（Win11 实际是 `Microsoft Visual C++ 2022 X64 ...` / `v14 ...`） | 用真实卸载项核对，发现扫描结论与事实不符 | 扩充年份正则（`2022`/`v14`），加回归用例 |
+| 2 | `d3dcompiler_44..47` 被当成"可由 Jun2010 修复" | 查系统实际 DLL 与 Jun2010 覆盖范围 | 新增 `DIRECTX_NOT_COVERED`，拆成"仅提示" |
+| 3 | dry-run 仍创建备份库/记录 | 单元测试断言失败 | dry-run 下 `store=None`、`_record` 不落库 |
+| 4 | `_track` 递归调用自己（批量替换引入） | 阅读 diff 时发现 | 改回 `operation_ids.append` |
+| 5 | `plan --json` 混入人类可读输出导致 JSON 解析失败 | `test_plan_json` 失败 | 拆成 if/else 两条输出路径 |
+| 6 | hosts 解析把 `127.0.0.1 <域名>` 误判为默认 | 单元测试断言 2 行只返回 1 行 | 规则改为"只有全部目标为 localhost 才算默认" |
+| 7 | 未安装时也生成 installer 记录/执行 | 新增"已安装则跳过"用例 | `_missing_vcredist_arches` 不再回退到默认两架构 |
+
+## 6. 未测（明确声明）
+
+| 未测项 | 原因 | 用户侧验收方式 |
+|---|---|---|
+| 真实安装 VC++/DirectX 安装包 | 需要管理员 + 会真实改系统；本机官方源当前不可达（HTTPS 超时/SSL 失败），`--offline-dir` 也需用户提供官方包 | 联网/放好离线包后：`python -m gamefixkit repair vcredist --yes`，完成后重跑 `scan` 看是否转 OK |
+| 真实 `netsh winsock reset` / `int ip reset` | 会重置网络栈、需重启，风险高 | 仅网络异常时：`repair net-reset --yes --i-understand-network-reset`，重启后复查 |
+| GUI 手动交互（点选/线程更新/提权弹窗） | 自动化只做了 `--smoke` 构造 | 双击 `run_gui.cmd`：体检→选中可修复项→确认→看日志 |
+| 其他游戏平台（Epic/Ubisoft/EA/WeGame） | 本机只检出 Steam 库 | 有对应平台后重跑 `games` 核对 |
+| Win10 / 不同分辨率 | 只在 Win11 26H2 测试 | 需要时补测（差异点在注册表命名与 CEF/运行库版本） |
+| 安装包 Authenticode 真实路径 | 没有真实官方包可验 | 首次真实修复时看日志 `authenticity=Valid`；非 Valid 会默认中止 |
+
+## 7. 复跑全部证据
+
+```powershell
+cd D:\Projects\OpenSource\GameFixKit
+$env:PYTHONUTF8 = '1'
+$env:GAMEFIX_HOME = "$env:TEMP\gamefixkit-verify"
+python -m unittest discover -s tests -v
+python -m gamefixkit selftest
+python -m gamefixkit scan
+python -m gamefixkit plan
+python -m gamefixkit repair proxy-reset --dry-run --yes
+python -m gamefixkit gui --smoke
+```

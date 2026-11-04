@@ -1,0 +1,4 @@
+[dry-run] 将记录备份: kind=network target=netsh winsock reset + netsh int ip reset
+
+[dry-run] 修复结果: net-reset
+  OK  [dry-run] netsh winsock reset / int ip reset

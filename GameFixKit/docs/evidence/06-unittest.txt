@@ -1,0 +1,23 @@
+.[dry-run] 将记录备份: kind=registry target=HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+[dry-run] reg write HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ProxyEnable = 0 (4)
+.................使用离线安装包: C:\Users\48163\AppData\Local\Temp\gamefixkit-dl-yj7bm_du\serve\pkg.exe
+安装包: pkg.exe sha256=a63a3390167f3b620dada18d25b81200582b840a7eedbced276fafacda2a5a6b authenticity=Unknown
+................使用离线安装包: C:\Users\48163\AppData\Local\Temp\gamefixkit-exec-nlbswj8r\offline\directx_Jun2010_redist.exe
+安装包: directx_Jun2010_redist.exe sha256=cff998b6485de9a3f6acb7ecb3cb940b8fd78fedfcb2ad930bb340b47f0e8491 authenticity=Valid
+备份已记录: op#1 kind=installer target=C:\Users\48163\AppData\Local\Temp\gamefixkit-exec-nlbswj8r\offline\directx_Jun2010_redist.exe
+..使用离线安装包: C:\Users\48163\AppData\Local\Temp\gamefixkit-exec-nlbswj8r\offline\vc_redist.x64.exe
+安装包: vc_redist.x64.exe sha256=cff998b6485de9a3f6acb7ecb3cb940b8fd78fedfcb2ad930bb340b47f0e8491 authenticity=Valid
+备份已记录: op#2 kind=installer target=C:\Users\48163\AppData\Local\Temp\gamefixkit-exec-nlbswj8r\offline\vc_redist.x64.exe
+使用离线安装包: C:\Users\48163\AppData\Local\Temp\gamefixkit-exec-nlbswj8r\offline\vc_redist.x86.exe
+安装包: vc_redist.x86.exe sha256=cff998b6485de9a3f6acb7ecb3cb940b8fd78fedfcb2ad930bb340b47f0e8491 authenticity=Valid
+备份已记录: op#3 kind=installer target=C:\Users\48163\AppData\Local\Temp\gamefixkit-exec-nlbswj8r\offline\vc_redist.x86.exe
+..
+----------------------------------------------------------------------
+Ran 38 tests in 6.590s
+
+OK
+回滚文件: C:\Users\48163\AppData\Local\Temp\gamefixkit-test-dantc9xo\hosts-like.txt <- C:\Users\48163\AppData\Local\Temp\gamefixkit-test-dantc9xo\hosts-like.bak
+已回滚操作 #1（file: C:\Users\48163\AppData\Local\Temp\gamefixkit-test-dantc9xo\hosts-like.txt）
+回滚注册表: 恢复 1 个值 -> HKCU\Software\GameFixKit\selftest
+已回滚操作 #2（registry: HKCU\Software\GameFixKit\selftest）
+操作 #3 状态为 rolled_back，无需回滚

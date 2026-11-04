@@ -1,0 +1,11 @@
+=== 1) 进程 A：写入一条备份记录 ===
+added op 1
+=== 2) 进程 B：rollback --list（验证跨进程持久化） ===
+  ID  时间                   类型          状态            目标
+   1  2026-11-01T23:12:29  registry    applied       HKCU\Software\GameFixKit\persist
+=== 3) 进程 C：rollback --last（验证回滚并落状态） ===
+回滚注册表: 恢复 1 个值 -> HKCU\Software\GameFixKit\persist
+已回滚操作 #1（registry: HKCU\Software\GameFixKit\persist）
+=== 4) 进程 D：rollback --list（状态应为 rolled_back） ===
+  ID  时间                   类型          状态            目标
+   1  2026-11-01T23:12:29  registry    rolled_back   HKCU\Software\GameFixKit\persist

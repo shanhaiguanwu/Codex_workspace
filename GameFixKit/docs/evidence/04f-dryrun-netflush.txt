@@ -1,0 +1,5 @@
+[dry-run] 将记录备份: kind=network target=ipconfig /flushdns
+[dry-run] ipconfig.exe /flushdns
+
+[dry-run] 修复结果: net-flush
+  OK  ipconfig /flushdns

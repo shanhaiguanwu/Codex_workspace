@@ -1,0 +1,20 @@
+# 运行时数据（不进版本库）
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# 本工具自己的运行时目录（默认在 %LOCALAPPDATA%，若用 GAMEFIX_HOME 指向项目内则忽略）
+data/
+logs/
+backups/
+
+# 本地测试/临时产物
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+rea-ghidra-*/

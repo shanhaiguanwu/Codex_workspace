@@ -1,0 +1,54 @@
+
+== 可执行的修复项（共 7 个）==
+
+[vcredist] 补齐 VC++ 2015-2022 (x64/x86) 官方运行库
+  管理员: 需要 | 重启: 不需要 | 离线包: 支持
+  风险: 低：官方微软安装包，静默安装；可在控制面板卸载
+    - VC++ v14 已安装，无需修复
+    - 检测缺失的架构
+    - 下载/使用官方 vc_redist 安装包
+    - 校验 SHA-256 + Authenticode
+    - 静默安装 /install /quiet /norestart
+
+[directx] 补齐 DirectX 9/10/11 旧组件（官方 Jun2010 redist）
+  管理员: 需要 | 重启: 不需要 | 离线包: 支持
+  风险: 低：官方微软安装包；只安装旧版 DirectX 运行库，不替换系统新组件
+    - 旧组件已齐全，无需修复
+    - 检测缺失的旧版 DLL
+    - 下载/使用官方 directx_Jun2010_redist.exe
+    - 自解压到临时目录
+    - 运行 DXSETUP.exe /silent
+
+[services] 启动被禁用/停止的核心系统服务
+  管理员: 需要 | 重启: 不需要 | 离线包: 否
+  风险: 中：会修改服务启动类型（先备份原值，可回滚）
+    - 待处理服务: 无
+    - 读取当前启动类型
+    - 把 disabled 改为 manual
+    - sc start 启动服务
+    - 记录备份
+
+[net-flush] 刷新 DNS 缓存
+  管理员: 需要 | 重启: 不需要 | 离线包: 否
+  风险: 无：只清空 DNS 缓存
+    - ipconfig /flushdns
+
+[net-reset] 重置网络栈（winsock + TCP/IP）
+  管理员: 需要 | 重启: 需要 | 离线包: 否
+  风险: 高：会重置 Winsock/TCP-IP 配置（可能影响 VPN/加速器/自定义网络设置），需重启
+    - 备份 netsh winsock show catalog 输出
+    - netsh winsock reset
+    - netsh int ip reset
+
+[proxy-reset] 重置系统代理设置
+  管理员: 不需要 | 重启: 不需要 | 离线包: 否
+  风险: 低：只把 ProxyEnable 置 0，原值已备份，可一键回滚
+    - 备份 HKCU Internet Settings 代理相关值
+    - ProxyEnable=0
+
+[hosts-restore] 修复 hosts 里的非默认映射
+  管理员: 需要 | 重启: 不需要 | 离线包: 否
+  风险: 中：会改写 hosts（先备份原文件，可回滚）
+    - 备份 hosts 原文件
+    - 注释掉非默认映射行
+    - 写回 hosts

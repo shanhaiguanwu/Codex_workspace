@@ -1,0 +1,80 @@
+[
+  {
+    "name": "Aimlabs",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\Aim Lab",
+    "exists": true
+  },
+  {
+    "name": "Aseprite",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\Aseprite",
+    "exists": true
+  },
+  {
+    "name": "Counter-Strike 2",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\Counter-Strike Global Offensive",
+    "exists": true
+  },
+  {
+    "name": "Human Fall Flat",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\Human Fall Flat",
+    "exists": true
+  },
+  {
+    "name": "Party Animals",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\Party Animals",
+    "exists": true
+  },
+  {
+    "name": "Steamworks Common Redistributables",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\Steamworks Shared",
+    "exists": true
+  },
+  {
+    "name": "Wallpaper Engine",
+    "store": "Steam",
+    "path": "a:\\program files\\steam\\steamapps\\common\\wallpaper_engine",
+    "exists": true
+  },
+  {
+    "name": "common_apps",
+    "store": "WeGame(目录启发)",
+    "path": "A:\\WeGameApps\\common_apps",
+    "exists": true
+  },
+  {
+    "name": "downloading",
+    "store": "WeGame(目录启发)",
+    "path": "A:\\WeGameApps\\downloading",
+    "exists": true
+  },
+  {
+    "name": "Game",
+    "store": "WeGame(目录启发)",
+    "path": "A:\\WeGameApps\\Game",
+    "exists": true
+  },
+  {
+    "name": "rail_apps",
+    "store": "WeGame(目录启发)",
+    "path": "A:\\WeGameApps\\rail_apps",
+    "exists": true
+  },
+  {
+    "name": "rail_user_data",
+    "store": "WeGame(目录启发)",
+    "path": "A:\\WeGameApps\\rail_user_data",
+    "exists": true
+  },
+  {
+    "name": "英雄联盟（含经典模式）",
+    "store": "WeGame(目录启发)",
+    "path": "A:\\WeGameApps\\英雄联盟（含经典模式）",
+    "exists": true
+  }
+]

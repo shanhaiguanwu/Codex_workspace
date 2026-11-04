@@ -1,0 +1,5 @@
+[dry-run] 将记录备份: kind=registry target=HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+[dry-run] reg write HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ProxyEnable = 0 (4)
+
+[dry-run] 修复结果: proxy-reset
+  OK  ProxyEnable=0
