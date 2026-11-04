@@ -1,5 +1,11 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-04 第二轮：剩余写动作
+
+六个新增 setting 计划接入备份/回滚后，完整 unittest **124/124 通过（10.922 秒）**，selftest **9/9**；scan、scan --json、代理 dry-run、GUI smoke 全部 rc=0，JSON 字段保持原结构，108 findings/16 games，无 detect-error。测试覆盖所有 29 个设置的主动差异干跑、备份先于写入、精确类型/字节回滚、快照失效拒绝写入、HKLM 未提权拒绝操作、二进制类型/长度检查与 JSON 序列化。没有执行真实系统修复。
+
+本轮 REA 与 Lua 调用参数证据见 [16-lua-action-verification](evidence/16-lua-action-verification-2026-11-04.md)，动作范围见 [17-action-scope](evidence/17-action-scope-2026-11-04.json)，执行记录见 [18-action-verification](evidence/18-action-verification-2026-11-04.md)。只读项不计作修复；涉及目标 Explorer 重启的项仅计部分写动作。
+
 ## 2026-11-04 上传前最终验收
 
 新增本地 DLL 架构线索、CLR/AnyCPU 不确定性、64 个本地 DLL 总限额与缓存、自动发现拒绝 UNC，以及无 Content-Length 下载流量上限/临时文件清理后，完整测试 **122/122 通过（11.403 秒）**、selftest **9/9**，scan JSON、代理干跑、GUI smoke 均 rc=0。JSON 结构不变，107 findings/16 games，无 detect-error。新增系统写路径仍使用 mock；未执行真实修复。历史测试数量保留如下。

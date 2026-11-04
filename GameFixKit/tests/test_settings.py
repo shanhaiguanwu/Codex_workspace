@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import logging
 import os
 import tempfile
@@ -12,6 +13,10 @@ from unittest import mock
 from gamefixkit import core, repair, settings
 
 
+def differing_value(setting):
+    return b"\x1a\x00\x00\x00" if isinstance(setting.value, bytes) else (1 if setting.value == 0 else 0)
+
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="gamefixkit-settings-")
@@ -20,6 +25,9 @@ class SettingsTests(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"GAMEFIX_HOME": str(self.home)})
         env.start()
         self.addCleanup(env.stop)
+        admin = mock.patch.object(core, "is_admin", return_value=True)
+        admin.start()
+        self.addCleanup(admin.stop)
         self.log = logging.Logger("settings-test")
         self.log.addHandler(logging.NullHandler())
 
@@ -31,7 +39,7 @@ class SettingsTests(unittest.TestCase):
         return executor
 
     def test_every_preference_dry_run_exercises_a_difference_without_writes(self):
-        raw = {(s.path, s.name): (1 if s.value == 0 else 0, core.winreg.REG_DWORD)
+        raw = {(s.path, s.name): (differing_value(s), s.reg_type)
                for s in settings.SETTINGS}
         with mock.patch.object(core, "reg_read_raw", side_effect=lambda path, name, *args: raw.get((path, name))), \
              mock.patch.object(core, "reg_write", wraps=core.reg_write) as write, \
@@ -47,12 +55,12 @@ class SettingsTests(unittest.TestCase):
                     self.assertTrue(result.executed)
                     self.assertEqual(result.operation_ids, [])
                     self.assertFalse(self.home.exists())
-                    self.assertEqual(write.call_args.args[:4], (setting.path, setting.name, setting.value, core.winreg.REG_DWORD))
+                    self.assertEqual(write.call_args.args[:4], (setting.path, setting.name, setting.value, setting.reg_type))
                     self.assertTrue(write.call_args.kwargs["dry_run"])
             self.assertEqual(write.call_count, len(settings.REPAIR_SETTINGS))
 
-    def test_every_preference_records_before_write_and_rolls_back_exact_dword(self):
-        registry = {(s.path, s.name): (1 if s.value == 0 else 0, core.winreg.REG_DWORD)
+    def test_every_preference_records_before_write_and_rolls_back_exact_value_and_type(self):
+        registry = {(s.path, s.name): (differing_value(s), s.reg_type)
                     for s in settings.SETTINGS}
         original = dict(registry)
         executor = self.executor()
@@ -62,7 +70,7 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(kwargs.get("dry_run", False))
             operation = executor.store.get(executor.result.operation_ids[-1])
             self.assertEqual(operation["before"]["values"][name],
-                             {"value": original[(path, name)][0], "type": core.winreg.REG_DWORD})
+                             {"value": core._jsonable(original[(path, name)][0]), "type": original[(path, name)][1]})
             writes.append((path, name, value, typ))
             registry[(path, name)] = (value, typ)
 
@@ -74,7 +82,7 @@ class SettingsTests(unittest.TestCase):
                     result = executor.repair(rid)
                     self.assertTrue(result.ok, result.failed)
                     self.assertEqual(len(result.operation_ids), 1)
-                    self.assertEqual(registry[(setting.path, setting.name)], (setting.value, core.winreg.REG_DWORD))
+                    self.assertEqual(registry[(setting.path, setting.name)], (setting.value, setting.reg_type))
                     self.assertEqual(repair.rollback(op_id=result.operation_ids[0], logger=self.log), 0)
                     self.assertEqual(registry[(setting.path, setting.name)], original[(setting.path, setting.name)])
                     self.assertEqual(executor.store.get(result.operation_ids[0])["status"], "rolled_back")
@@ -123,7 +131,7 @@ class SettingsTests(unittest.TestCase):
         self.assertIn("fixture denied", result.failed[0])
 
     def test_preference_difference_is_information_not_a_fault(self):
-        raw = {(s.path, s.name): (1 if s.value == 0 else 0, core.winreg.REG_DWORD)
+        raw = {(s.path, s.name): (differing_value(s), s.reg_type)
                for s in settings.SETTINGS}
         with mock.patch.object(core, "reg_read_raw", side_effect=lambda path, name, *args: raw.get((path, name))), \
              mock.patch.object(Path, "read_text", return_value="{}"):
@@ -131,6 +139,26 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(all(f.status == "info" for f in findings))
         self.assertEqual({f.repair_id for f in findings if f.repair_id}, set(settings.REPAIR_SETTINGS))
         self.assertTrue(all("不是故障" in f.detail for f in findings if f.repair_id))
+
+    def test_binary_preference_rejects_other_registry_types_and_serializes_evidence(self):
+        setting = settings.REPAIR_SETTINGS["setting-fixicontxt"]
+        executor = self.executor()
+        for raw in (None, (0, core.winreg.REG_DWORD), ("00,00,00,00", core.winreg.REG_SZ),
+                    (b"\x00", core.winreg.REG_BINARY), (b"\x00" * 8, core.winreg.REG_BINARY)):
+            with self.subTest(raw=raw), mock.patch.object(core, "reg_read_raw", return_value=raw), \
+                 mock.patch.object(executor, "_record", side_effect=AssertionError("binary type mismatch recorded")), \
+                 mock.patch.object(core, "reg_write", side_effect=AssertionError("binary type mismatch written")):
+                result = executor.repair("setting-fixicontxt")
+                self.assertTrue(result.skipped)
+                self.assertFalse(result.operation_ids)
+        with mock.patch.object(core, "reg_read_raw", return_value=(b"\x1a\x00\x00\x00", core.winreg.REG_BINARY)), \
+             mock.patch.object(Path, "read_text", return_value="{}"):
+            findings = settings.detect_settings()
+        report = json.loads(json.dumps([f.to_dict() for f in findings]))
+        binary = next(f for f in report if f["repair_id"] == "setting-fixicontxt")
+        self.assertEqual(core._unjsonable(binary["evidence"]["current"]), b"\x1a\x00\x00\x00")
+        self.assertEqual(core._unjsonable(binary["evidence"]["desired"]), setting.value)
+        self.assertEqual(binary["evidence"]["type"], core.winreg.REG_BINARY)
 
     def test_service_executor_leaves_stopped_manual_services_alone(self):
         executor = self.executor()
@@ -142,6 +170,18 @@ class SettingsTests(unittest.TestCase):
             result = executor.repair("services", {"findings": []})
         self.assertTrue(result.ok, result.failed)
         self.assertEqual(result.operation_ids, [])
+
+    def test_machine_preferences_require_elevation_before_recording_or_writing(self):
+        executor = self.executor()
+        machine = {rid for rid, setting in settings.REPAIR_SETTINGS.items() if setting.path.startswith("HKLM\\")}
+        self.assertTrue(machine)
+        with mock.patch.object(core, "is_admin", return_value=False), \
+             mock.patch.object(executor, "_record", side_effect=AssertionError("unprivileged record")), \
+             mock.patch.object(core, "reg_write", side_effect=AssertionError("unprivileged write")):
+            for rid in machine:
+                with self.subTest(plan=rid), self.assertRaises(repair.NeedElevation):
+                    executor.repair(rid)
+        self.assertTrue(all(repair.PLANS[rid].requires_admin for rid in machine))
 
 
 if __name__ == "__main__":

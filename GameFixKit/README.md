@@ -16,7 +16,7 @@
    - `ipconfig /flushdns`（安全）；
    - `netsh winsock reset` / `netsh int ip reset`（**需重启、高风险，需显式 flag**）；
    - 代理重置（备份原值，可回滚）、hosts 异常行修复（先备份原文件）；
-   - 23 项当前用户设置偏好（`setting-*`）：单独选择、只改已有受支持 DWORD，不自动创建未知设置，不把偏好当成游戏故障；
+   - 29 项设置偏好（`setting-*`）：单独选择、只改已有且类型匹配的白名单值，支持 DWORD 和快捷方式命名的 REG_BINARY，不自动创建未知设置；Edge 后台/启动增强和任务栏机器策略需要管理员，不把偏好当成游戏故障；
 4. **备份与回滚**：所有写操作落 `%LOCALAPPDATA%\GameFixKit\backup.db`（SQLite），支持一键回滚。
 
 ## 安全边界（设计约束）

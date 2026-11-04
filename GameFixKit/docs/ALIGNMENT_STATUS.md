@@ -4,7 +4,11 @@
 
 ## 当前结论
 
-首次报告列出的已确认代码问题已修复；现有 **30 个独立修复计划（7 项基础 + 23 个可选设置）**、按架构运行环境、接口网络报告、游戏发现和指定目录专项检查。外接设备/打印机不新增检测或修复；已有基础音频/DCOM/PnP 服务保留。
+2026-11-04 第二轮：新增六个独立写入计划（网站语言权限、任务栏资讯偏好及策略、快捷方式命名、Edge 后台及启动增强），每项支持备份、干跑和回滚；不是把原先的只读项改个标签。Edge 两项和任务栏机器策略需要管理员。任务栏/快捷方式不执行目标请求的 Explorer 重启，因此只算部分动作覆盖。精确参数、静态分析局限和验收见本轮证据。
+
+快捷方式另有证据边界：Lua 将字符串 00,00,00,00 以类型码 REG_BINARY 传给宿主，宿主的转换实现未验证。本工具明确写四个零字节并支持精确回滚，仅提供可选命名偏好，不声称已证明与宿主输出等价。本轮完整回归为124项全绿、自检9/9；15/16/17/18号证据分别保存REA身份、Lua调用事实、动作处置和测试结果。
+
+首次报告列出的已确认代码问题已修复；现有 **36 个独立修复计划（7 项基础 + 29 个可选设置）**、按架构运行环境、接口网络报告、游戏发现和指定目录专项检查。外接设备/打印机不新增检测或修复；已有基础音频/DCOM/PnP 服务保留。
 
 **仍不能宣称与 RepairMaster 完整功能对齐。** 只读观察、修复动作、排除和未验证分别记账；不把查看状态冒充等价修复，也不把 mock 测试全绿等同真实系统修复已验收。受保护载荷、远端规则与少量检测判据仍缺证据。
 
@@ -31,7 +35,7 @@
 
 - 历史 VC++ 逐版本/架构、Desktop/.NET/ASP.NET、Framework、MSXML/XNA/OpenAL/PhysX/Java/GFWL/AppLocale/Silverlight、UCRT/Vulkan/媒体文件只读清单。不把未识别可选旧组件当故障，不自动安装过时产品。
 - 11 项基础/网络服务，Spooler 不再属于白名单，没有新增打印机/蓝牙/HID/驱动修复。
-- 23 个已有 HKCU DWORD 偏好，各有 plan、当前值、影响说明；快照与初次读取不一致则拒绝写入，全部接入 _record 和 registry rollback。32 个额外设置状态覆盖区域/桌面、兼容性、错误报告、调度/分页、电源和浏览器等。
+- 29 个已有且类型匹配的白名单偏好（含需管理员的 HKLM 策略及快捷方式 REG_BINARY），各有 plan、当前值、影响说明；快照与初次读取不一致则拒绝写入，全部接入 _record 和 registry rollback。27 个额外设置状态覆盖区域/桌面、兼容性、错误报告、调度/分页、电源和浏览器等。
 - Rail/Tencent 明确游戏注册项、平台卸载项回退、显式 GameExplorer 包声明；现代 UWP 缺游戏分类时保守遗漏，不猜普通应用、不改 WindowsApps ACL。
 - CLI game-check 和 GUI“游戏专项”：只读 PE 架构/普通导入与运行库线索、平台完整性验证引导，不执行游戏或声称替代平台文件验证。
 
@@ -47,18 +51,18 @@
 | network_fix | `resetwinsock` | 修复 | net-reset：显式 flag + 强制二次确认；不可完全撤销 |
 | network_fix | `fixdns` | 只读 | net-dns / net-flush：配置与缓存；不按 ping 选 DNS |
 | optimize_fix | `系统路径设置` | 只读 | setting-系统路径设置：仅观察，不等价于目标写操作 |
-| optimize_fix | `websitlrec` | 只读 | setting-websitlrec：仅观察，不等价于目标写操作 |
+| optimize_fix | `websitlrec` | 写动作 | setting-websitlrec：已有 DWORD=1，备份/回滚 |
 | optimize_fix | `wintrackapp` | 修复 | setting-wintrackapp：仅已有 DWORD，可选偏好 |
 | optimize_fix | `appadidperm` | 修复 | setting-appadidperm：仅已有 DWORD，可选偏好 |
-| optimize_fix | `taskbarweather` | 只读 | setting-taskbarweather：仅观察，不等价于目标写操作 |
-| optimize_fix | `fixexplorer` | 未验证 | 缺目标完整判据，不凭名称实现通用任务栏修复 |
+| optimize_fix | `taskbarweather` | 部分动作 | setting-taskbarweather 与 setting-taskbarweather-policy：两处值；不执行目标 Explorer 重启 |
+| optimize_fix | `fixexplorer` | 排除宿主动作 | Lua 仅检查 explorer.exe 并请求 Reexplorer；不实现进程重启，native 回调未知 |
 | optimize_fix | `Cortana` | 只读 | setting-Cortana：仅观察，不等价于目标写操作 |
 | optimize_fix | `cwindowlnk` | 排除 | 用户排除：设备/笔输入 |
 | optimize_fix | `taskviewicon` | 修复 | setting-taskviewicon：仅已有 DWORD，可选偏好 |
 | optimize_fix | `startmenul` | 修复 | setting-startmenul：仅已有 DWORD，可选偏好 |
 | optimize_fix | `notifareaicon` | 修复 | setting-notifareaicon：仅已有 DWORD，可选偏好 |
 | optimize_fix | `fixicon` | 只读 | setting-fixicon：仅观察，不等价于目标写操作 |
-| optimize_fix | `fixicontxt` | 只读 | setting-fixicontxt：仅观察，不等价于目标写操作 |
+| optimize_fix | `fixicontxt` | 部分动作 | setting-fixicontxt：link 四个零字节；只影响新快捷方式，不重启 Explorer或重命名现有文件 |
 | optimize_fix | `mycomputer` | 修复 | setting-mycomputer：仅已有 DWORD，可选偏好 |
 | optimize_fix | `connectnet` | 修复 | setting-connectnet：仅已有 DWORD，可选偏好 |
 | optimize_fix | `trashcanicon` | 修复 | setting-trashcanicon：仅已有 DWORD，可选偏好 |
@@ -104,7 +108,7 @@
 | slowly_fix | `Turnoffautomaticdiskoptimisation` | 排除 | 目标涉及禁用维护任务，不自动执行 |
 | slowly_fix | `Turnofftaskbarweather` | 只读 | setting-taskbarweather：资讯偏好 |
 | slowly_fix | `NVIDIADesktopRightClickOptimisation` | 排除 | 目标含改 ACL/删键，禁止复制 |
-| slowly_fix | `edgebrowserresidentclose` | 只读 | setting-edgebrowserresidentclose：仅观察，不等价于目标写操作 |
+| slowly_fix | `edgebrowserresidentclose` | 写动作 | setting-edgebrowserresidentclose 与 setting-edge-startup：两处已有 HKLM DWORD；管理员，未验证真实策略生效 |
 
 ## 可选设置入口
 
@@ -135,13 +139,19 @@
 | `setting-turnoffallowbackgroundapps` | 限制后台应用 |
 | `setting-tunedoptimalperformance` | 视觉效果选择性能优先 |
 | `setting-desktoplivepreview` | 关闭桌面透视预览 |
+| `setting-websitlrec` | 禁止网站读取 Windows 语言列表 |
+| `setting-taskbarweather` | 隐藏 Windows 10 任务栏资讯 |
+| `setting-edgebrowserresidentclose` | 禁止 Edge 关闭后继续后台运行 |
+| `setting-edge-startup` | 关闭 Edge 启动增强 |
+| `setting-taskbarweather-policy` | 关闭 Windows 10 任务栏资讯策略 |
+| `setting-fixicontxt` | 不为新建快捷方式添加名称前缀 |
 
 ## 尚未完成的部分
 
 1. **33 对 HDO1 专项载荷**：REA 更深静态调查单独留证；未知真实写入和撤销语义时不能照搬 GPU、调度、网络或内存优化。设备相关按用户要求排除；Defender、缓解措施、VBS 等不纳入自动执行。
 2. **远端专项规则**：本地入口和“1000+”文案不能证明实际内容；未调用私有接口、未复制脚本/密钥，未实现未证实的自动游戏专项修复。
 3. **DHCP/DNS 动作**：已有配置诊断，未实现切换固定 IP/DNS或自动测速选 DNS；此类操作可能断网，不能把只读报告算作动作覆盖。
-4. **其它设置/卡顿动作**：旧参数、错误报告、调试、同步和维护功能等只观察；不以没有性能证据的批量写入换取对齐数字。任务栏异常的判据仍待验证。
+4. **其它设置/卡顿动作**：旧参数、错误报告、调试、同步和维护功能等只观察；不以没有性能证据的批量写入换取对齐数字。Lua 中任务栏修复是宿主 Reexplorer 通知，未实现进程重启，native 回调仍未验证。
 5. **回滚**：完整撤销可能要按 ID 倒序回滚多条记录；服务只恢复启动类型，不强制停止。安装器/网络栈重置不自动撤销，DirectX 不承诺控制面板完整卸载。
 6. **真实效果**：自动化未执行真实安装/服务/代理/hosts/网络重置；新增系统动作使用 fake registry、文件 fixture 和 mock，真实只读扫描和 CLI/GUI 冒烟单独验证。
 

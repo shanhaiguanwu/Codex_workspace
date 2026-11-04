@@ -97,10 +97,10 @@ PLANS: dict[str, Plan] = {
 
 for _rid, _setting in settings.REPAIR_SETTINGS.items():
     PLANS[_rid] = Plan(
-        _rid, _setting.title + "（可选偏好）", requires_admin=False, requires_reboot=False,
-        risk="中：仅修改该项已有的当前用户设置；" + _setting.consequence + "；原值备份，可回滚。不保证性能收益。",
-        steps=[f"核对现有 DWORD：{_setting.path}\\{_setting.name}",
-               f"备份原值，然后设置为 {_setting.value}", "需要时由用户重新登录；不自动重启进程"],
+        _rid, _setting.title + "（可选偏好）", requires_admin=_setting.path.startswith("HKLM\\"), requires_reboot=False,
+        risk="中：仅修改该项已有的注册表设置；" + _setting.consequence + "；原值备份，可回滚。不保证性能收益。",
+        steps=[f"核对现有注册表类型 {_setting.reg_type}：{_setting.path}\\{_setting.name}",
+               f"备份原值，然后设置为 {_setting.value!r}", "需要时由用户重新登录；不自动重启进程"],
     )
 
 REPAIR_ALIASES = {
@@ -267,21 +267,22 @@ class Executor:
     def _do_setting(self, setting: settings.Setting) -> None:
         assert self.result
         raw = core.reg_read_raw(setting.path, setting.name)
-        if raw is None or raw[1] != core.winreg.REG_DWORD:
-            self.result.skipped.append("未读到受支持的 DWORD 值；不创建或覆盖未知设置")
+        if raw is None or raw[1] != setting.reg_type or (
+                isinstance(setting.value, bytes) and (not isinstance(raw[0], bytes) or len(raw[0]) != len(setting.value))):
+            self.result.skipped.append("未读到受支持类型的值；不创建或覆盖未知设置")
             return
         if raw[0] == setting.value:
             self.result.skipped.append("当前已是所选值")
             return
         before = core.registry_snapshot(setting.path, [setting.name])
-        if before.get("values", {}).get(setting.name) != {"value": raw[0], "type": raw[1]}:
+        if before.get("values", {}).get(setting.name) != {"value": core._jsonable(raw[0]), "type": raw[1]}:
             self.result.failed.append("读取备份时设置已变化或无法读取；未写入，请重新体检")
             return
         op_id = self._record("registry", setting.path, before=before,
-                             after={setting.name: setting.value}, note=setting.title)
+                             after={setting.name: core._jsonable(setting.value)}, note=setting.title)
         self._track(op_id)
         try:
-            core.reg_write(setting.path, setting.name, setting.value, core.winreg.REG_DWORD,
+            core.reg_write(setting.path, setting.name, setting.value, setting.reg_type,
                            dry_run=self.dry_run, logger=self.log)
         except OSError as exc:
             self.result.failed.append(f"{setting.title}: {exc}；备份操作 #{op_id} 可用于恢复")

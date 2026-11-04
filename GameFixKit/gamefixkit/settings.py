@@ -16,8 +16,12 @@ class Setting:
     title: str
     path: str
     name: str
-    value: int
+    value: int | bytes
     consequence: str = "可能需重新登录或手动重启资源管理器后生效"
+
+    @property
+    def reg_type(self) -> int:
+        return core.winreg.REG_BINARY if isinstance(self.value, bytes) else core.winreg.REG_DWORD
 
 
 EXPLORER = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer"
@@ -46,6 +50,12 @@ SETTINGS = [
     Setting("TurnoffAllowbackgroundapps", "限制后台应用", r"HKCU\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", 1, "可能影响后台消息；不同 Windows 版本支持不同"),
     Setting("Tunedoptimalperformance", "视觉效果选择性能优先", EXPLORER + r"\VisualEffects", "VisualFXSetting", 2, "仅改变效果方案偏好，部分效果可能需在系统性能选项中应用"),
     Setting("desktoplivepreview", "关闭桌面透视预览", EXPLORER + r"\Advanced", "DisablePreviewDesktop", 1),
+    Setting("websitlrec", "禁止网站读取 Windows 语言列表", r"HKCU\Control Panel\International\User Profile", "HttpAcceptLanguageOptOut", 1, "网站将按浏览器语言选择内容；不修改系统区域或代码页"),
+    Setting("taskbarweather", "隐藏 Windows 10 任务栏资讯", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Feeds", "ShellFeedsTaskbarViewMode", 2, "仅修改已有资讯偏好；不停止服务或禁用计划任务，Windows 11 Widgets 不在此项范围"),
+    Setting("edgebrowserresidentclose", "禁止 Edge 关闭后继续后台运行", r"HKLM\Software\Policies\Microsoft\Edge", "BackgroundModeEnabled", 0, "修改已有的本机 Edge 策略，影响所有用户；不终止浏览器，重新启动 Edge 后生效"),
+    Setting("edge-startup", "关闭 Edge 启动增强", r"HKLM\Software\Policies\Microsoft\Edge", "StartupBoostEnabled", 0, "修改已有的本机 Edge 策略，可能减慢冷启动；不终止浏览器，重新启动 Edge 后生效"),
+    Setting("taskbarweather-policy", "关闭 Windows 10 任务栏资讯策略", r"HKLM\Software\Policies\Microsoft\Windows\Windows Feeds", "EnableFeeds", 0, "仅修改已有的本机资讯策略，影响所有用户；不重启资源管理器，Windows 11 Widgets 不在此项范围"),
+    Setting("fixicontxt", "不为新建快捷方式添加名称前缀", EXPLORER, "link", b"\x00\x00\x00\x00", "只修改已有的快捷方式命名偏好，不改现有文件名，不自动重启资源管理器；系统版本可能影响实际效果"),
 ]
 REPAIR_SETTINGS = {"setting-" + s.rule.lower(): s for s in SETTINGS}
 
@@ -53,13 +63,10 @@ REPAIR_SETTINGS = {"setting-" + s.rule.lower(): s for s in SETTINGS}
 OBSERVATIONS = [
     ("autorestartshell", "资源管理器自动恢复策略", r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", "AutoRestartShell"),
     ("languagefix", "区域设置", r"HKCU\Control Panel\International", "LocaleName"),
-    ("websitlrec", "网站语言列表偏好", r"HKCU\Control Panel\International\User Profile", "HttpAcceptLanguageOptOut"),
     ("系统路径设置", "桌面目录", EXPLORER + r"\User Shell Folders", "Desktop"),
-    ("taskbarweather", "任务栏资讯偏好", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Feeds", "ShellFeedsTaskbarViewMode"),
     ("Cortana", "Cortana 策略", r"HKLM\Software\Policies\Microsoft\Windows\Windows Search", "AllowCortana"),
     ("startmenutype", "开始菜单布局", EXPLORER + r"\Advanced", "Start_Layout"),
     ("rkeymenu", "经典右键菜单设置", r"HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", ""),
-    ("fixicontxt", "快捷方式名称偏好", EXPLORER, "link"),
     ("fixicon", "快捷方式箭头覆盖", r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons", "29"),
     ("ConsentStore", "应用定位权限", r"HKLM\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location", "Value"),
     ("nolowdiskspacechecks", "低磁盘空间提醒策略", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoLowDiskSpaceChecks"),
@@ -71,8 +78,6 @@ OBSERVATIONS = [
     ("iopagelocklimit", "旧版内存参数", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", "IoPageLockLimit"),
     ("virtual-memory", "分页文件配置", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", "PagingFiles"),
     ("HighPerformancePowerSolutions", "当前电源方案", r"HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", "ActivePowerScheme"),
-    ("edgebrowserresidentclose", "Edge 后台策略", r"HKLM\Software\Policies\Microsoft\Edge", "BackgroundModeEnabled"),
-    ("edge-startup", "Edge 启动增强策略", r"HKLM\Software\Policies\Microsoft\Edge", "StartupBoostEnabled"),
     ("disprocomass", "程序兼容性助手启动类型", r"HKLM\SYSTEM\CurrentControlSet\Services\PcaSvc", "Start"),
     ("dooptoff", "传递优化下载模式策略", r"HKLM\Software\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode"),
     ("iesafecheck", "旧版浏览器签名检查偏好", r"HKCU\Software\Microsoft\Internet Explorer\Download", "CheckExeSignatures"),
@@ -92,15 +97,17 @@ def detect_settings():
     findings = []
     for rid, setting in REPAIR_SETTINGS.items():
         raw = core.reg_read_raw(setting.path, setting.name)
-        supported = raw is not None and raw[1] == core.winreg.REG_DWORD
+        supported = raw is not None and raw[1] == setting.reg_type and (
+            not isinstance(setting.value, bytes) or isinstance(raw[0], bytes) and len(raw[0]) == len(setting.value))
         current = raw[0] if raw else None
         change = supported and current != setting.value
-        detail = (f"当前值={current!r}，可选值={setting.value}。" if supported else "未读到受支持的 DWORD 值；不自动创建或推断默认值。")
+        detail = (f"当前值={current!r}，可选值={setting.value!r}。" if supported else "未读到受支持类型的值；不自动创建或推断默认值。")
         findings.append(Finding("setting-" + setting.rule, "设置偏好", setting.title, STATUS_INFO,
                                 detail + "这是偏好/兼容性选项，不是故障。" + setting.consequence,
                                 repair_id=rid if change else None,
                                 evidence={"rule": setting.rule, "path": setting.path, "name": setting.name,
-                                          "current": current, "desired": setting.value, "supported": supported}))
+                                          "current": core._jsonable(current), "desired": core._jsonable(setting.value),
+                                          "type": setting.reg_type, "supported": supported}))
     for rule, title, path, name in OBSERVATIONS:
         raw = core.reg_read_raw(path, name)
         value = core._jsonable(raw[0]) if raw else None

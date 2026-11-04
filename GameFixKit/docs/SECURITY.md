@@ -24,7 +24,7 @@
 - 只读体检：**不需要**管理员；
 - 修复项：`vcredist` / `directx` / `services` / `net-flush` / `net-reset` / `hosts-restore` 需要管理员，CLI 自动 `runas` 提权（UAC 由系统确认）；`proxy-reset` 仅写 HKCU，不需要管理员；
 - 提权后仍逐项确认（`--yes` 只跳过交互，不跳过备份/校验）。
-- `setting-*` 只改静态白名单内已存在且类型为 DWORD 的 HKCU 值；先复核快照与读取值一致，再记录备份，不改安全软件/设备/打印机。读取不到或类型不支持就跳过，不自动创建键值。
+- `setting-*` 只改静态白名单内已有且类型匹配的值（DWORD；快捷方式 link 为 REG_BINARY）。HKLM Edge 后台/启动增强及 Windows Feeds 策略必须管理员；其余为 HKCU。先复核快照与读取值一致，再记录备份，不改安全软件/设备/打印机。读取不到或类型不支持就跳过，不自动创建键值。二进制前后值以 base64 保存，回滚还原精确类型/字节，不重启或终止 Explorer/Edge。
 - `net-reset` 必须显式 flag，并再次交互确认；`--yes` 无法跳过这个高风险确认。GUI 不执行带额外 flag 的高风险计划。无法读取或保存重置前 Winsock 目录时，不执行重置。
 
 ## 4. 备份与可审计
