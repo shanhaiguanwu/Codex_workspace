@@ -2,6 +2,10 @@
 
 当前 EXE 发布版本为 **1.3.0**，完整安装包和校验文件见 [GitHub Release](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.0)，变更见 [RELEASE-1.3.0.md](RELEASE-1.3.0.md)。
 
+本地新构建 **1.3.1** 位于 [build-1.3.1](build-1.3.1/)，含两处“打开方式”功能；安装包、SHA-256 和验证记录均保存在该目录。此构建未发布到 GitHub，变更见 [RELEASE-1.3.1.md](RELEASE-1.3.1.md)。
+
+最新 EXE 安装包 **1.3.2** 见 [GitHub Release](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.2)，修复表格文字拖选夹带其他行及相邻列的问题；变更及边界见 [RELEASE-1.3.2.md](RELEASE-1.3.2.md)。本地构建、安装与验证记录位于 build-1.3.2。
+
 `build_msix.py` 构建完整应用包，包含 C# 程序、原生菜单扩展、Python 运行环境、OCR 和 Office 预览模块。请先完成根目录 README.md 中的依赖设置，并通过 tools/setup_office.py 配置项目内 ONLYOFFICE Community 转换器。
 
 使用项目 Python 运行：

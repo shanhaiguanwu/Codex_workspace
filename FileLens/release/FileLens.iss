@@ -1,10 +1,10 @@
-﻿#ifndef PayloadDir
+#ifndef PayloadDir
   #error PayloadDir must point to the self-contained payload
 #endif
 #ifndef OutputPath
   #error OutputPath must point to the output directory
 #endif
-#define AppVersion "1.3.0"
+#define AppVersion "1.3.2"
 [Setup]
 AppId={{691B2E61-FE55-46B7-8440-9B43237F86A9}
 AppName=FileLens
@@ -32,12 +32,13 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+ChangesAssociations=yes
 InfoBeforeFile=installer-notes.txt
 [Languages]
 Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
-Name: "contextmenu"; Description: "添加“使用 FileLens 预览”右键菜单（Windows 11 位于“显示更多选项”）"; GroupDescription: "集成选项："
+Name: "contextmenu"; Description: "添加 FileLens 右键菜单和“打开方式”入口"; GroupDescription: "集成选项："
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension
@@ -45,6 +46,31 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{userprograms}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [Registry]
+Root: HKCU; Subkey: "Software\Classes\FileLens.Document"; ValueType: string; ValueName: ""; ValueData: "FileLens 文件预览"; Tasks: contextmenu; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\FileLens.Document\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FileLens"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\FileLens.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\FileLens.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\FileLens.Document\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FileLens.exe"" ""%1"""; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\.txt\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.log\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.json\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.xml\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.csv\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.tsv\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.doc\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.docx\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.xls\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.xlsx\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.ppt\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pptx\OpenWithProgids"; ValueType: string; ValueName: "FileLens.Document"; ValueData: ""; Tasks: contextmenu; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview"; ValueType: string; ValueName: ""; ValueData: "使用 FileLens 预览"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\FileLens.exe"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: contextmenu

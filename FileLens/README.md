@@ -10,9 +10,11 @@ Windows 本地只读文件识别和预览原型。通过 Magika 识别内容，�
 
 ### 安装包
 
-当前版本 **1.3.0**：[下载安装包](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.0)。本轮加入“纸间”阅读界面、独立图片预览、滚轮缩放与拖动、图片文字选择复制；详见 [1.3.0 更新记录](release/RELEASE-1.3.0.md)。
+当前版本 **1.3.2**：[下载安装包](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.2)。修复表格文字拖选混入其他行、相邻列的问题，包含 1.3.1 的“打开方式”集成；详见 [1.3.2 更新记录](release/RELEASE-1.3.2.md)。
 
 完整 MSIX 的本地构建和验证状态见 [release 说明](release/README.md)。EXE 安装包通过 GitHub Release 分发；未进行代码签名。MSIX 构建另见 release 说明。
+
+本地新版 **1.3.1**：[安装包](release/build-1.3.1/FileLens-1.3.1-win-x64-Setup.exe)，包含程序内“打开方式…”与资源管理器“打开方式”集成；安装时保留菜单集成选项即可启用。详见 [1.3.1 更新记录](release/RELEASE-1.3.1.md)。尚未发布到 GitHub。
 
 源码运行请先完成下方“构建方法”中的环境准备，再启动 `FileLens.exe`。
 
@@ -20,7 +22,7 @@ Windows 本地只读文件识别和预览原型。通过 Magika 识别内容，�
 
 - 左侧“上一文件 / 下一文件”，或 Alt+← / Alt+→，浏览当前文件所在目录的普通文件；按 Windows 自然文件名顺序排列（例如 2 在 10 前）。不递归子目录，不循环越过首尾；显示当前位置和文件总数。切换时重新读取目录，并取消旧文件待执行的重试；异步结果不会覆盖新文件。
 - PDF、Office 等分页预览可在底部输入从 1 开始的页码，按 Enter 或点击“跳转”。超出范围、非整数和空值会提示，当前页不重复加载。原来的上一页 / 下一页按钮继续保留。
-- “默认应用打开”通过 Windows 文件关联打开原文件；“定位源文件”在资源管理器中选中原文件。路径包含空格、中文、逗号或百分号时仍按完整路径处理。源文件已删除或无法访问时给出提示。这两个入口不会打开预览缓存副本。
+- “默认应用打开”通过 Windows 文件关联打开原文件；“打开方式…”弹出 Windows 应用选择器，可选择其他应用打开；“定位源文件”在资源管理器中选中原文件。路径包含空格、中文、逗号或百分号时仍按完整路径处理。未选文件时按钮不可用，源文件已删除或无法访问时给出提示；取消应用选择即可返回预览。这些入口均使用原文件。
 
 ### 当前页查找
 
@@ -98,7 +100,7 @@ Ctrl+F 打开查找栏，输入关键词后 Enter / F3 查找下一处，Shift+E
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install-context-menu.ps1
 ```
 
-右键文件选择“使用 FileLens 预览”；Windows 11 通常位于“显示更多选项”。菜单仅注册到当前用户，只支持选中一个文件；移动目录后需重新安装。卸载：
+右键文件选择“使用 FileLens 预览”；Windows 11 通常位于“显示更多选项”。同时将 FileLens 加入 PDF、常用图片、Office 和文本文件的“打开方式”子菜单与应用选择列表，不更改默认应用。已有安装也可重新运行上述脚本更新注册；菜单未立即更新时关闭菜单后重试。菜单仅注册到当前用户，只支持选中一个文件；移动目录后需重新安装。卸载会移除这两类入口，保留其他应用的关联：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall-context-menu.ps1

@@ -21,10 +21,14 @@ class NavigationTests {
  static void Pump(){for(int i=0;i<5;i++){Application.DoEvents();Thread.Sleep(20);}}
  static object Span(string text,string before,int line,double y){return new Dictionary<string,object>{{"text",text},{"before",before},{"line",line},{"box",new object[]{.1,y,.3,.04}}};}
  static void SourceAndFileTests(FeatureWindow w,string folder){
+  var openWith=(Button)Get(w,"openWith");Check(!openWith.Enabled&&openWith.AccessibleName=="打开方式…","Open With is accessible and disabled without a source");
+  Call(w,"OpenSource",false,true);Check(!openWith.Enabled&&((Label)Get(w,"documentMeta")).Text.Contains("源文件不存在"),"Open With rejects an empty source before showing the system dialog");
   Directory.CreateDirectory(folder);Directory.CreateDirectory(Path.Combine(folder,"3 subfolder"));
   string a=Path.Combine(folder,"01 中文.txt"),b=Path.Combine(folder,"2 空格.txt"),c=Path.Combine(folder,"10%, file.txt");
   File.WriteAllText(a,"first Alpha alpha");File.WriteAllText(b,"second Beta beta");File.WriteAllText(c,"third");
   Call(w,"LoadFile",a);Check((string)Get(w,"currentPath")==a,"Loads first source");
+  Check(openWith.Enabled,"Open With enabled for a valid Unicode source");
+  Check(openWith.Bounds.Bottom<=((Button)Get(w,"locateSource")).Top&&((Button)Get(w,"locateSource")).Bottom<((Control)Get(w,"recentFiles")).Top,"Source actions and recent files do not overlap");
   Check(!((Button)Get(w,"previousFile")).Enabled&&((Button)Get(w,"nextFile")).Enabled,"First file boundary");
   Check(((List<string>)Get(w,"directoryFiles")).Count==3,"Only same-directory regular files");
   w.Key(Keys.Alt|Keys.Right);Check((string)Get(w,"currentPath")==b,"Natural numeric ordering and Alt+Right");
@@ -33,12 +37,14 @@ class NavigationTests {
   Check((string)Get(w,"currentPath")==b&&((RichTextBox)Get(w,"preview")).Text.Contains("second"),"Late asynchronous results cannot overwrite switched file");
   Call(w,"NavigateFile",1);Wait(()=>!(bool)Get(w,"loadingPage"));
   Check((string)Get(w,"currentPath")==c&&!((Button)Get(w,"nextFile")).Enabled,"Last file boundary");
+  Check(openWith.Enabled,"Open With stays enabled after switching files");
   Call(w,"NavigateFile",1);Check((string)Get(w,"currentPath")==c,"No wrapping at end");
   var open=(ProcessStartInfo)Call(w,"SourceAction",false);var locate=(ProcessStartInfo)Call(w,"SourceAction",true);
   Check(open.UseShellExecute&&open.FileName==c&&open.WorkingDirectory==folder,"Default app uses original absolute source");
   Check(locate.UseShellExecute&&Path.GetFileName(locate.FileName)=="explorer.exe"&&Path.IsPathRooted(locate.FileName)&&locate.Arguments=="/select,\""+c+"\"","Explorer selection quotes spaces, Unicode, comma and percent safely");
   Check(File.ReadAllText(a)=="first Alpha alpha"&&File.ReadAllText(b)=="second Beta beta","Sources unchanged");
-  File.Delete(c);Call(w,"UpdateFileNavigation");Check(!((Button)Get(w,"openDefault")).Enabled&&!((Button)Get(w,"locateSource")).Enabled,"Deleted source disables shell actions");
+  File.Delete(c);openWith.PerformClick();Check(!openWith.Enabled&&((Label)Get(w,"documentMeta")).Text.Contains("源文件不存在"),"Clicking Open With rechecks a deleted source");
+  Call(w,"UpdateFileNavigation");Check(!((Button)Get(w,"openDefault")).Enabled&&!((Button)Get(w,"locateSource")).Enabled,"Deleted source disables shell actions");
   bool rejected=false;try{Call(w,"SourceAction",false);}catch(TargetInvocationException e){rejected=e.InnerException is IOException;}Check(rejected,"Missing source rejected without launching an application");
  }
  static void SearchTests(FeatureWindow w){
@@ -86,9 +92,11 @@ class NavigationTests {
   Check(number.Text=="2"&&!((Button)Get(w,"next")).Enabled&&((Button)Get(w,"previous")).Enabled,"Jump renders actual page two and updates boundaries");
   number.Text="1";((Button)Get(w,"jumpPage")).PerformClick();Wait(()=>!(bool)Get(w,"loadingPage")&&(int)Get(w,"currentPage")==0);Check(((List<int>)Get(w,"findMatches")).Count==0,"Page changes clear prior search results");
  }
- [STAThread]static int Main(){string temp=Path.Combine(Path.GetTempPath(),"FileLensNavigation-"+Guid.NewGuid().ToString("N"));
+ [STAThread]static int Main(string[] args){string temp=Path.Combine(Path.GetTempPath(),"FileLensNavigation-"+Guid.NewGuid().ToString("N"));
   try {Control.CheckForIllegalCrossThreadCalls=true;Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Directory.CreateDirectory(temp);
-   using(var w=new FeatureWindow(new PreviewCache(Path.Combine(temp,"cache")))){w.StartPosition=FormStartPosition.Manual;w.Location=new Point(-3000,-3000);w.Show();Pump();SourceAndFileTests(w,Path.Combine(temp,"files"));SearchTests(w);PageAndImageTests(w);RealPdfTests(w,"Assets/test-fixtures/two-pages.pdf");w.Close();}
+   using(var w=new FeatureWindow(new PreviewCache(Path.Combine(temp,"cache")))){w.StartPosition=FormStartPosition.Manual;w.Location=new Point(-3000,-3000);w.Show();Pump();SourceAndFileTests(w,Path.Combine(temp,"files"));
+    if(args.Length==1&&args[0]=="--source-actions-only"){w.Close();Console.WriteLine("PASS: source actions, Open With states/validation, file switching and sidebar spacing.");return 0;}
+    SearchTests(w);PageAndImageTests(w);RealPdfTests(w,"Assets/test-fixtures/two-pages.pdf");w.Close();}
    Console.WriteLine("PASS: file order/boundaries, async switching, source actions, page validation/jump, fit-width/resize, text/image search, shortcuts and narrow layout.");return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
   finally{try{Directory.Delete(temp,true);}catch(IOException){}catch(UnauthorizedAccessException){}}

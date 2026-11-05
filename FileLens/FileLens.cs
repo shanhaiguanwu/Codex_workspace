@@ -194,6 +194,9 @@ namespace FileLens {
     }
     public class SelectablePictureBox : PictureBox {
         readonly List<PageTextSpan> spans = new List<PageTextSpan>();
+        readonly List<List<int>> visualRows = new List<List<int>>();
+        List<int> pointerSelection;
+        int[] spanRows = new int[0];
         int anchor = -1, head = -1;
         bool dragging, panning, panKey;
         bool panMode;
@@ -237,7 +240,12 @@ namespace FileLens {
             get { var text=new StringBuilder(); for(int i=0;i<spans.Count;i++){if(i>0)text.Append(spans[i].Line!=spans[i-1].Line ? "\r\n" : spans[i].Before);text.Append(spans[i].Text);}return text.ToString(); }
         }
         public RectangleF SelectionBounds {
-            get { RectangleF result=RectangleF.Empty;if(!HasSelection)return result;for(int i=Math.Min(anchor,head);i<=Math.Max(anchor,head);i++)result=result.IsEmpty?ScreenBox(spans[i]):RectangleF.Union(result,ScreenBox(spans[i]));return result; }
+            get { RectangleF result=RectangleF.Empty;foreach(int i in SelectedIndices())result=result.IsEmpty?ScreenBox(spans[i]):RectangleF.Union(result,ScreenBox(spans[i]));return result; }
+        }
+        IEnumerable<int> SelectedIndices() {
+            if(!HasSelection)yield break;
+            if(pointerSelection!=null) { foreach(int i in pointerSelection)yield return i; }
+            else for(int i=Math.Min(anchor,head);i<=Math.Max(anchor,head);i++)yield return i;
         }
         public bool SelectTextRange(int start,int length) {
             if(start<0||length<=0)return false;
@@ -247,23 +255,27 @@ namespace FileLens {
                 if(offset<start+length && offset+spans[i].Text.Length>start){if(first<0)first=i;last=i;}
                 offset+=spans[i].Text.Length;
             }
-            if(first<0)return false;CancelPan();anchor=first;head=last;Changed();return true;
+            if(first<0)return false;CancelPan();pointerSelection=null;anchor=first;head=last;Changed();return true;
         }
         public string SelectedText {
             get {
                 if (!HasSelection) return "";
                 var text = new StringBuilder();
-                int first = Math.Min(anchor,head), last = Math.Max(anchor,head);
-                for (int i=first; i<=last; i++) {
-                    if (i>first) text.Append(spans[i].Line != spans[i-1].Line ? "\r\n" : spans[i].Before);
+                int previous=-1;
+                foreach(int i in SelectedIndices()) {
+                    if(previous>=0) {
+                        if(pointerSelection==null)text.Append(spans[i].Line!=spans[previous].Line ? "\r\n" : spans[i].Before);
+                        else text.Append(spanRows[i]!=spanRows[previous] ? "\r\n" : WideGap(previous,i) ? "\t" : spans[i].Before);
+                    }
                     text.Append(spans[i].Text);
+                    previous=i;
                 }
                 return text.ToString();
             }
         }
         void Changed() { Invalidate(); if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty); }
-        public void ClearSelection() { anchor = head = -1; CancelPan(); Changed(); }
-        public void SelectAllText() { if (spans.Count > 0) { anchor=0; head=spans.Count-1; Changed(); } }
+        public void ClearSelection() { anchor = head = -1; pointerSelection=null; CancelPan(); Changed(); }
+        public void SelectAllText() { if (spans.Count > 0) { pointerSelection=null; anchor=0; head=spans.Count-1; Changed(); } }
         public void SetTextLayer(object data) {
             ClearSelection(); spans.Clear();
             var rows = data as System.Collections.IEnumerable;
@@ -285,7 +297,51 @@ namespace FileLens {
                                                 Line=line, Box=bounds });
                 } catch (FormatException) {} catch (InvalidCastException) {} catch (OverflowException) {}
             }
+            BuildVisualRows();
             Invalidate();
+        }
+        bool WideGap(int left,int right) {
+            return (spans[right].Box.Left-spans[left].Box.Right)*(Image==null?Width:Image.Width)>
+                   Math.Max(spans[left].Box.Height,spans[right].Box.Height)*(Image==null?Height:Image.Height)*2;
+        }
+        void BuildVisualRows() {
+            visualRows.Clear();spanRows=new int[spans.Count];
+            var order=new List<int>();for(int i=0;i<spans.Count;i++)order.Add(i);
+            order.Sort(delegate(int a,int b){return (spans[a].Box.Top+spans[a].Box.Height/2).CompareTo(spans[b].Box.Top+spans[b].Box.Height/2);});
+            float center=0,height=0;
+            foreach(int i in order) {
+                RectangleF box=spans[i].Box;float y=box.Top+box.Height/2;
+                if(visualRows.Count==0||Math.Abs(y-center)>Math.Min(height,box.Height)*.5f) {
+                    visualRows.Add(new List<int>());center=y;height=box.Height;
+                }
+                spanRows[i]=visualRows.Count-1;visualRows[visualRows.Count-1].Add(i);
+            }
+            foreach(var row in visualRows)row.Sort(delegate(int a,int b){return spans[a].Box.Left.CompareTo(spans[b].Box.Left);});
+        }
+        void UpdatePointerSelection() {
+            pointerSelection=new List<int>();if(!HasSelection)return;
+            int first=anchor,last=head;
+            if(spanRows[first]>spanRows[last]||(spanRows[first]==spanRows[last]&&spans[first].Box.Left>spans[last].Box.Left)){first=head;last=anchor;}
+            float left=0,right=1;
+            // shortcut: infer columns from visible text gaps; use cell metadata when the renderer supplies it.
+            if(spanRows[first]!=spanRows[last]) {
+                float start=Math.Min(spans[first].Box.Left,spans[last].Box.Left),end=Math.Max(spans[first].Box.Right,spans[last].Box.Right);
+                for(int r=spanRows[first];r<=spanRows[last];r++) {
+                    var row=visualRows[r];
+                    for(int j=1;j<row.Count;j++)if(WideGap(row[j-1],row[j])) {
+                        RectangleF a=spans[row[j-1]].Box,b=spans[row[j]].Box;float boundary=(a.Right+b.Left)/2;
+                        if(b.Left<=start)left=Math.Max(left,boundary);
+                        if(a.Right>=end)right=Math.Min(right,boundary);
+                    }
+                }
+            }
+            for(int r=spanRows[first];r<=spanRows[last];r++)foreach(int i in visualRows[r]) {
+                RectangleF box=spans[i].Box;float x=box.Left+box.Width/2;
+                if(x<left||x>right)continue;
+                if(r==spanRows[first]&&box.Left<spans[first].Box.Left)continue;
+                if(r==spanRows[last]&&box.Left>spans[last].Box.Left)continue;
+                pointerSelection.Add(i);
+            }
         }
         int Nearest(Point point) {
             RectangleF image=ImageBounds;
@@ -317,7 +373,7 @@ namespace FileLens {
             if (!ImageBounds.Contains(e.Location)) return;
             anchor=head=Nearest(e.Location);
             if (anchor<0) return;
-            dragStart=e.Location; dragging=true; Capture=true; Changed();
+            UpdatePointerSelection();dragStart=e.Location; dragging=true; Capture=true; Changed();
         }
         protected override void OnMouseMove(MouseEventArgs e) {
             base.OnMouseMove(e);
@@ -331,7 +387,7 @@ namespace FileLens {
             }
             if (dragging) {
                 int next=Nearest(e.Location);
-                if (next>=0 && next!=head) { head=next; Changed(); }
+                if (next>=0 && next!=head) { head=next; UpdatePointerSelection(); Changed(); }
             } else {
                 int nearest=Nearest(e.Location);
                 Cursor=panMode||panKey||spans.Count==0 ? Cursors.SizeAll : nearest>=0 && ScreenBox(spans[nearest]).Contains(e.Location) ? Cursors.IBeam : Cursors.Default;
@@ -343,6 +399,7 @@ namespace FileLens {
             if (e.Button!=MouseButtons.Left || !dragging) return;
             head=Nearest(e.Location); dragging=false; Capture=false;
             if (Math.Abs(e.X-dragStart.X)+Math.Abs(e.Y-dragStart.Y)<3) anchor=head=-1;
+            UpdatePointerSelection();
             Changed();
         }
         protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) { dragging=false; panning=false; Cursor=panMode||panKey ? Cursors.SizeAll : Cursors.Default; } }
@@ -351,10 +408,11 @@ namespace FileLens {
             base.OnPaint(e);
             if (!HasSelection || Image==null) return;
             var rectangles=new List<RectangleF>();
-            int first=Math.Min(anchor,head), last=Math.Max(anchor,head), line=-1;
-            for (int i=first; i<=last; i++) {
-                if (spans[i].Line!=line) { rectangles.Add(spans[i].Box); line=spans[i].Line; }
+            int previous=-1;
+            foreach(int i in SelectedIndices()) {
+                if (previous<0 || spanRows[i]!=spanRows[previous] || WideGap(previous,i)) rectangles.Add(spans[i].Box);
                 else rectangles[rectangles.Count-1]=RectangleF.Union(rectangles[rectangles.Count-1],spans[i].Box);
+                previous=i;
             }
             using (var attributes=new System.Drawing.Imaging.ImageAttributes()) {
                 // Invert the selected image area to keep the black/white selection legible.
@@ -641,7 +699,7 @@ namespace FileLens {
 
         bool fitPage = true, fitWidth, layingOutPage, closing, loadingPage;
         readonly List<string> directoryFiles = new List<string>();
-        Button previousFile, nextFile, openDefault, locateSource, jumpPage;
+        Button previousFile, nextFile, openDefault, openWith, locateSource, jumpPage;
         Label filePosition = new Label { AutoEllipsis = true };
         TextBox pageNumber = new TextBox { Width=52, AccessibleName="跳转页码" };
         FlowLayoutPanel findBar = new FlowLayoutPanel { Dock=DockStyle.Top, AutoSize=true, WrapContents=true, Visible=false };
@@ -699,13 +757,14 @@ namespace FileLens {
             previousFile.Click+=delegate{NavigateFile(-1);};nextFile.Click+=delegate{NavigateFile(1);};
             filePosition.SetBounds(18,238,150,22);sidebar.Controls.Add(filePosition);
             openDefault=ActionButton("默认应用打开");openDefault.SetBounds(12,276,164,32);openDefault.Enabled=false;sidebar.Controls.Add(openDefault);
-            locateSource=ActionButton("定位源文件");locateSource.SetBounds(12,312,164,32);locateSource.Enabled=false;sidebar.Controls.Add(locateSource);
-            openDefault.Click+=delegate{OpenSource(false);};locateSource.Click+=delegate{OpenSource(true);};
+            openWith=ActionButton("打开方式…");openWith.SetBounds(12,312,164,32);openWith.Enabled=false;sidebar.Controls.Add(openWith);
+            locateSource=ActionButton("定位源文件");locateSource.SetBounds(12,348,164,32);locateSource.Enabled=false;sidebar.Controls.Add(locateSource);
+            openDefault.Click+=delegate{OpenSource(false);};openWith.Click+=delegate{OpenSource(false,true);};locateSource.Click+=delegate{OpenSource(true);};
             copyDiagnostics = ActionButton("复制诊断信息"); copyDiagnostics.Dock = DockStyle.Top; copyDiagnostics.Height = 36; copyDiagnostics.Enabled = false;
             copyDiagnostics.Click += delegate { CopyDiagnostics(); };
             details.TextChanged += delegate { copyDiagnostics.Enabled = !String.IsNullOrEmpty(currentPath) && !String.IsNullOrEmpty(details.Text); };
-            var recent = Caption("最近打开", 9, muted); recent.SetBounds(18, 370, 150, 22); sidebar.Controls.Add(recent);
-            recentFiles.SetBounds(12, 402, 164, 220);
+            var recent = Caption("最近打开", 9, muted); recent.SetBounds(18, 406, 150, 22); sidebar.Controls.Add(recent);
+            recentFiles.SetBounds(12, 438, 164, 220);
             sidebar.Resize+=delegate{recentFiles.Height=Math.Max(0,sidebar.ClientSize.Height-recentFiles.Top-54);};
             recentFiles.FlowDirection = FlowDirection.TopDown; recentFiles.WrapContents = false; recentFiles.AutoScroll = true; sidebar.Controls.Add(recentFiles);
             var local = Caption("本地处理 · 只读预览", 8, muted); local.Dock=DockStyle.Bottom;local.Height=28; sidebar.Controls.Add(local);
@@ -830,6 +889,10 @@ namespace FileLens {
         }
         [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
         static extern int StrCmpLogicalW(string a,string b);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+        struct OpenAsInfo { public string File, Class; public uint Flags; }
+        [System.Runtime.InteropServices.DllImport("shell32.dll", ExactSpelling=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int SHOpenWithDialog(IntPtr owner, ref OpenAsInfo info);
         static int CompareFiles(string a,string b) {int order=StrCmpLogicalW(Path.GetFileName(a),Path.GetFileName(b));return order!=0?order:StringComparer.OrdinalIgnoreCase.Compare(a,b);}
         static bool IsSourceFile(string path) {
             try {var attrs=File.GetAttributes(path);return (attrs&(FileAttributes.Directory|FileAttributes.Device|FileAttributes.ReparsePoint))==0;}
@@ -837,7 +900,7 @@ namespace FileLens {
         }
         void UpdateFileNavigation() {
             directoryFiles.Clear();previousFile.Enabled=nextFile.Enabled=false;filePosition.Text="";
-            openDefault.Enabled=locateSource.Enabled=!String.IsNullOrEmpty(currentPath)&&IsSourceFile(currentPath);
+            openDefault.Enabled=openWith.Enabled=locateSource.Enabled=!String.IsNullOrEmpty(currentPath)&&IsSourceFile(currentPath);
             if(String.IsNullOrEmpty(currentPath))return;
             try {
                 foreach(string file in Directory.EnumerateFiles(Path.GetDirectoryName(currentPath)))if(IsSourceFile(file))directoryFiles.Add(file);
@@ -873,9 +936,17 @@ namespace FileLens {
                 documentMeta.Text = "图片预览暂时无法打开，请重新打开文件后重试。";
             }
         }
-        void OpenSource(bool locate) {
-            try {using(var process=Process.Start(SourceAction(locate))) {} }
+        void OpenSource(bool locate, bool chooseApp=false) {
+            try {
+                var start=SourceAction(locate);
+                if(chooseApp) {
+                    var info=new OpenAsInfo {File=start.FileName,Flags=0x00000004}; // OAIF_EXEC opens with the selected application.
+                    int result=SHOpenWithDialog(Handle,ref info);
+                    if(result<0 && result!=unchecked((int)0x800704C7))System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(result);
+                } else using(var process=Process.Start(start)) {}
+            }
             catch(System.ComponentModel.Win32Exception e){documentMeta.Text="系统打开失败："+e.Message;}
+            catch(System.Runtime.InteropServices.ExternalException e){documentMeta.Text="打开方式失败："+e.Message;}
             catch(IOException e){documentMeta.Text=e.Message;UpdateFileNavigation();}
             catch(UnauthorizedAccessException e){documentMeta.Text="无法访问源文件："+e.Message;}
         }

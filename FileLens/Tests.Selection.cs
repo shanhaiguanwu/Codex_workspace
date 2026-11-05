@@ -33,10 +33,30 @@ class SelectionTests {
    using(var bitmap=new Bitmap(picture.Width,picture.Height))picture.DrawToBitmap(bitmap,new Rectangle(Point.Empty,picture.Size));
    picture.Drag(new Point(2,2),new Point(20,2));Check(!picture.HasSelection,"Dragging outside the image clears selection");
    picture.SelectAllText();Check(picture.SelectedText=="A 😀中\r\nB","Select all");
+   // PDF/OCR storage order can walk a cell or column before returning to the next cell.
+   picture.SetTextLayer(new object[]{Span("A","",0,.1,.2),Span("C","",1,.1,.32),Span("B","",2,.6,.2),Span("D","",3,.6,.32),Span("E","",4,.1,.5)});
+   picture.Drag(Center(picture,0),Center(picture,2));Check(picture.SelectedText=="A\tB","Same visual row excludes intervening stored rows");
+   picture.Drag(Center(picture,2),Center(picture,0));Check(picture.SelectedText=="A\tB","Reverse row selection uses visual order");
+   picture.Drag(Center(picture,0),Center(picture,1));Check(picture.SelectedText=="A\r\nC","Multiline left cell excludes adjacent column");
+   Check(picture.SelectionBounds.Right==picture.ScreenBox(picture.TextLayer[1]).Right,"Selection bounds exclude adjacent column");
+   picture.Drag(Center(picture,3),Center(picture,2));Check(picture.SelectedText=="B\r\nD","Reverse multiline right cell excludes adjacent column");
+   picture.Drag(Center(picture,0),Center(picture,3));Check(picture.SelectedText=="A\tB\r\nC\tD","Deliberate cross-column drag includes both columns in row order");
+   using(var bitmap=new Bitmap(picture.Width,picture.Height)) {
+    using(var graphics=Graphics.FromImage(image))graphics.Clear(Color.White);
+    picture.DrawToBitmap(bitmap,new Rectangle(Point.Empty,picture.Size));
+    var a=picture.ScreenBox(picture.TextLayer[0]);var b=picture.ScreenBox(picture.TextLayer[2]);
+    Check(bitmap.GetPixel((int)((a.Right+b.Left)/2),(int)(a.Top+a.Height/2)).ToArgb()==Color.White.ToArgb(),"Highlight does not bridge the gap between table cells");
+   }
+   picture.SelectAllText();Check(picture.SelectedText==picture.SearchableText,"Select all clears spatial filtering");
+   Check(picture.SelectTextRange(picture.SearchableText.IndexOf("B"),1)&&picture.SelectedText=="B","Search clears spatial filtering");
+   picture.SetTextLayer(new object[]{Span("A","",0,.1,.2),Span("a","",0,.17,.2),Span("B","",1,.6,.2),Span("C","",2,.1,.32),Span("c","",2,.17,.32),Span("D","",3,.6,.32)});
+   picture.Drag(Center(picture,1),Center(picture,4));Check(picture.SelectedText=="a\r\nCc","Partial multiline cell preserves endpoint ranges");
+   picture.Size=new Size(800,500);Application.DoEvents();
+   picture.Drag(Center(picture,4),Center(picture,1));Check(picture.SelectedText=="a\r\nCc","Column filtering survives resize and reverse drag");
    picture.SetTextLayer(new object[]{Span("invalid","",-1,.2,.2)});Check(picture.TextLayer.Count==0,"Invalid line metadata rejected");
    picture.SetTextLayer(null);Check(!picture.HasSelection && picture.TextLayer.Count==0,"New page clears stale selection");
    form.Close();
   }
-  Console.WriteLine("Selection checks passed: forward/reverse Unicode drag, cross-line spaces, resize geometry, painting, outside-image drag, select-all, invalid metadata, page reset.");
+  Console.WriteLine("Selection checks passed: Unicode, visual table rows, multiline columns, reverse/partial drag, cell highlight gaps, resize, search/select-all, invalid metadata and page reset.");
  }
 }
