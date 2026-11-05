@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-05T06:40:15.083Z",
+  "title": "Design System: GameFixKit",
+  "extensions": {
+    "colorMeta": {
+      "background": {
+        "role": "neutral",
+        "displayName": "冷白背景",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252629",
+          "#434549",
+          "#64666a",
+          "#87898e",
+          "#abaeb2",
+          "#d3d4d6",
+          "#eeeeef"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "白色工作面",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d4d4d4",
+          "#eeeeee"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "浅蓝导航面",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#24272a",
+          "#41454b",
+          "#61676d",
+          "#848a91",
+          "#a9aeb5",
+          "#d2d4d8",
+          "#edeef0"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "深蓝正文",
+        "tonalRamp": [
+          "#060b15",
+          "#1b273a",
+          "#334564",
+          "#4f678d",
+          "#728ab3",
+          "#98afd5",
+          "#c9d5e9",
+          "#eaeff7"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "辅助文字",
+        "tonalRamp": [
+          "#070b11",
+          "#1e2733",
+          "#384659",
+          "#56677f",
+          "#798ba4",
+          "#9fafc7",
+          "#ccd5e2",
+          "#ebeff4"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "控件边界",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#23272c",
+          "#40454e",
+          "#606771",
+          "#828a95",
+          "#a8aeb9",
+          "#d1d4da",
+          "#edeef1"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "操作蓝",
+        "tonalRamp": [
+          "#010921",
+          "#072354",
+          "#133f8e",
+          "#2b61c0",
+          "#4e86e9",
+          "#79adff",
+          "#b9d5ff",
+          "#e4efff"
+        ]
+      },
+      "selected": {
+        "role": "primary",
+        "displayName": "浅蓝选中面",
+        "tonalRamp": [
+          "#080b10",
+          "#212730",
+          "#3c4654",
+          "#5b6779",
+          "#7d8a9d",
+          "#a3afc1",
+          "#ced5de",
+          "#eceff2"
+        ]
+      },
+      "success": {
+        "role": "semantic",
+        "displayName": "正常绿",
+        "tonalRamp": [
+          "#010f06",
+          "#032f1a",
+          "#095332",
+          "#27774e",
+          "#4f9c70",
+          "#7cc097",
+          "#bcdec8",
+          "#e5f2ea"
+        ]
+      },
+      "warning": {
+        "role": "semantic",
+        "displayName": "警告琥珀",
+        "tonalRamp": [
+          "#170600",
+          "#401b00",
+          "#6d3200",
+          "#995100",
+          "#c07434",
+          "#e29c66",
+          "#f2ccb0",
+          "#faebe1"
+        ]
+      },
+      "danger": {
+        "role": "semantic",
+        "displayName": "错误红",
+        "tonalRamp": [
+          "#1d0103",
+          "#4d050e",
+          "#810f1f",
+          "#b22e38",
+          "#dc565a",
+          "#ff8383",
+          "#ffc0be",
+          "#ffe7e6"
+        ]
+      },
+      "button-hover": {
+        "role": "neutral",
+        "displayName": "按钮悬停面",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#24272b",
+          "#41454c",
+          "#61666f",
+          "#848992",
+          "#a9aeb7",
+          "#d2d4d9",
+          "#edeef0"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "主操作悬停蓝",
+        "tonalRamp": [
+          "#020a1d",
+          "#0d254c",
+          "#1d4281",
+          "#3664b1",
+          "#5988d8",
+          "#82aef8",
+          "#bdd6fd",
+          "#e6efff"
+        ]
+      },
+      "disabled-background": {
+        "role": "neutral",
+        "displayName": "禁用背景",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#23272c",
+          "#40454e",
+          "#606671",
+          "#838994",
+          "#a8aeb8",
+          "#d1d4da",
+          "#edeef1"
+        ]
+      },
+      "disabled-text": {
+        "role": "neutral",
+        "displayName": "禁用文字",
+        "tonalRamp": [
+          "#080b10",
+          "#202731",
+          "#3b4656",
+          "#59677c",
+          "#7c8aa0",
+          "#a2afc3",
+          "#cdd5e0",
+          "#eceff3"
+        ]
+      },
+      "navigation-hover": {
+        "role": "neutral",
+        "displayName": "导航悬停面",
+        "tonalRamp": [
+          "#090b0e",
+          "#23272d",
+          "#3f454f",
+          "#5f6773",
+          "#828a96",
+          "#a7aeba",
+          "#d0d4db",
+          "#edeef1"
+        ]
+      },
+      "heading-background": {
+        "role": "neutral",
+        "displayName": "表头背景",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#24272a",
+          "#42454a",
+          "#62666c",
+          "#858990",
+          "#aaaeb4",
+          "#d2d4d7",
+          "#eeeef0"
+        ]
+      },
+      "scrollbar": {
+        "role": "neutral",
+        "displayName": "滚动条",
+        "tonalRamp": [
+          "#090b0f",
+          "#21272f",
+          "#3c4653",
+          "#5b6778",
+          "#7e8a9c",
+          "#a4afbf",
+          "#cfd5de",
+          "#eceff2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "页面标题",
+        "purpose": "当前页面标题，18pt 粗体。"
+      },
+      "brand": {
+        "displayName": "品牌",
+        "purpose": "左侧产品名称，17pt 粗体。"
+      },
+      "title": {
+        "displayName": "分组标题",
+        "purpose": "表单分组和商品详情，12pt 粗体。"
+      },
+      "body": {
+        "displayName": "正文",
+        "purpose": "中文内容、按钮与普通导航。"
+      },
+      "label-strong": {
+        "displayName": "选中导航",
+        "purpose": "当前位置，10pt 粗体。"
+      },
+      "table-heading": {
+        "displayName": "表头",
+        "purpose": "数据列标签，9pt 粗体。"
+      }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "普通按钮",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "用于刷新、读取和一般操作。",
+      "html": "<button class=\"ds-button\">刷新任务</button>",
+      "css": ".ds-button{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;padding:8px 12px;border:1px solid #d6deea;border-radius:0;background:#ffffff;color:#172b4d;}.ds-button:hover{background:#eaf0fa}.ds-button:focus-visible{outline:2px solid #2459b8;outline-offset:2px}.ds-button:disabled{color:#67758a}"
+    },
+    {
+      "name": "主要操作",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "用于当前页面的主要保存操作。",
+      "html": "<button class=\"ds-primary\">保存任务</button>",
+      "css": ".ds-primary{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;padding:8px 12px;border:1px solid #d6deea;border-radius:0;background:#ffffff;color:#172b4d;background:#2459b8;color:#ffffff;border-color:#2459b8}.ds-primary:hover{background:#19458f}.ds-primary:focus-visible{outline:2px solid #2459b8;outline-offset:2px}.ds-primary:disabled{background:#dae1ed;color:#67758a}"
+    },
+    {
+      "name": "删除操作",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "删除按钮的文字采用语义危险色。",
+      "html": "<button class=\"ds-danger\">删除任务</button>",
+      "css": ".ds-danger{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;padding:8px 12px;border:1px solid #d6deea;border-radius:0;background:#ffffff;color:#172b4d;color:#ad2834}.ds-danger:hover{background:#eaf0fa}.ds-danger:focus-visible{outline:2px solid #2459b8;outline-offset:2px}"
+    },
+    {
+      "name": "工作区导航",
+      "kind": "nav",
+      "refersTo": "navigation-selected",
+      "description": "工作区及页面导航，使用浅蓝连续选中面。",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-nav-item\">选品结果</button><button class=\"ds-nav-item ds-nav-current\" aria-current=\"page\">监控任务</button></nav>",
+      "css": ".ds-nav{background:#eaf0f8;padding:8px;width:192px}.ds-nav-item{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;display:block;text-align:left;width:100%;padding:10px 14px;border:0;border-radius:0;background:#eaf0f8;color:#172b4d}.ds-nav-item:hover{background:#dfe8f6}.ds-nav-current,.ds-nav-current:hover{background:#d9e7fc;color:#2459b8;font-weight:700}.ds-nav-item:focus-visible{outline:2px solid #2459b8;outline-offset:2px}"
+    },
+    {
+      "name": "单行输入",
+      "kind": "input",
+      "refersTo": "entry",
+      "description": "标签与输入保持明确对应，键盘焦点可见。",
+      "html": "<label class=\"ds-field\">任务名称<input value=\"RTX 4070 SUPER\"></label>",
+      "css": ".ds-field{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;display:grid;gap:8px;color:#172b4d}.ds-field input{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;padding:7px;border:1px solid #d6deea;border-radius:0;background:#ffffff;color:#172b4d}.ds-field input:focus-visible{outline:2px solid #2459b8;outline-offset:1px}.ds-field input:disabled{color:#67758a}"
+    },
+    {
+      "name": "结果表格",
+      "kind": "custom",
+      "refersTo": "table-row",
+      "description": "表头、固定行高和选中行的设计面板示意。",
+      "html": "<table class=\"ds-table\"><thead><tr><th>商品</th><th>售价</th></tr></thead><tbody><tr aria-selected=\"true\"><td>演示商品</td><td>演示价格</td></tr></tbody></table>",
+      "css": ".ds-table{font-family:\"Microsoft YaHei UI\",sans-serif;font-size:10pt;border-collapse:collapse;width:100%;border:1px solid #d6deea;color:#172b4d}.ds-table th{background:#eef3fa;color:#53647c;font-size:9pt;font-weight:700;text-align:left;padding:9px 10px}.ds-table td{height:34px;padding:0 10px}.ds-table tr[aria-selected=\"true\"]{background:#d9e7fc;color:#172b4d}"
+    }
+  ],
+  "narrative": {
+    "northStar": "浅色 Windows 个人工作台",
+    "overview": "视觉规则从现有 Tkinter 实现提取，服务于中文桌面操作。\n环境体检与闲鱼选品使用同一主窗口和导航方式，业务能力和安全约束由 PRODUCT.md 与后文架构说明维护。",
+    "keyCharacteristics": [
+      "浅蓝导航、白色工作面与深色文字形成明确分区。",
+      "蓝色用于主操作、当前位置和焦点，状态使用语义色。",
+      "标准桌面控件承担输入、选择、表格和确认操作。",
+      "页面状态、编辑内容和异步请求有明确的保留与关闭行为。"
+    ],
+    "rules": [],
+    "dos": [
+      "Do 复用 theme.py 的颜色与控件样式。",
+      "Do 通过统一导航注册页面，提供对应标题、说明、读取动作和状态处理。",
+      "Do 在新表单中保留键盘遍历、滚动、修改检测和请求期间的禁用行为。",
+      "Do 让新的空状态和失败提示说明可以采取的下一步。"
+    ],
+    "donts": [
+      "Don't 把模拟结果呈现为真实商品分析。",
+      "Don't 在工作区切换时重新创建页面并丢弃未保存编辑。",
+      "Don't 用视觉状态代替真实连接、请求或系统修复结果。",
+      "Don't 把尚未完成的截图检查写成通过记录。"
+    ]
+  }
+}
