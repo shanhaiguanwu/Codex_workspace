@@ -1,5 +1,46 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-05：统一桌面工作台重设计
+
+按照用户确认的方向，环境体检与闲鱼选品并列进入同一个浅色 Windows 主窗口。
+Windows Python 3.13.3 下，完整 unittest **142/142 通过（13.590 秒）**，
+selftest **9/9**；scan、scan --json、代理 dry-run 和 GUI smoke 全部 rc=0。
+JSON 字段保持一致，108 findings / 4 games，0 detect-error；
+独立 dry-run 的临时 GAMEFIX_HOME 未创建。
+
+新增交互测试覆盖主窗口嵌入两个工作区、跨页面保留未保存修改、
+退出与丢弃编辑可取消、请求期间编辑控件禁用后恢复、
+加载中切换页面后的自动读取，以及导航注册与页面清单一致。
+启动服务进程后需要真实 API 响应才显示已连接，相关回归检查通过。
+主窗口销毁时取消轮询回调，当前完整回归没有遗留 Tcl 回调报错。
+监控端四个配置与数据文件校验值保持一致。
+
+第一轮任务页面已查看；电脑控制随后收到 Esc 停止信号，
+用户明确选择“先完成代码测试，稍后由我查看界面”。
+最终视觉验收和基于最终截图的 finish review 尚未进行，
+代码测试通过不等于视觉验收通过。
+记录见 [重设计验证](evidence/20-desktop-redesign-2026-11-05.md)。
+
+## 2026-11-05：软件内闲鱼选品工作台
+
+Windows Python 3.13.3 下，完整 unittest **138/138 通过（12.378 秒）**，
+selftest **9/9**，scan、scan --json、代理 dry-run 和 GUI smoke 全部 rc=0。
+JSON 顶层和 finding 字段结构一致，108 findings / 4 games，无 detect-error。
+独立 dry-run 临时目录执行后仍不存在。
+
+工作台测试覆盖任务增删改与启停、AI 异步生成状态、生成后恢复用户选择的启用状态与
+Cron、登录态导入、密钥保留/显式清除、日志/提示词、结果分页与状态标记、
+出错后的按钮恢复和窗口关闭，以及固定回环服务启动参数。
+HTTP 写请求另用本机回环测试服务验证 UTF-8 JSON 与 202 响应。
+CSV 导出检查了原子替换失败时保留原文件、临时文件清理和公式转义。
+
+原生任务页面已显示并检查排版；后续电脑控制被 Esc 停止，其他页面的交互通过自动化测试验证。
+impeccable detect 返回空列表。原生默认沙箱无法读取本机 Tcl 安装文件，
+GUI 验证通过 context-mode 的本机执行环境完成。
+本机监控端 .env、config.json、docker-compose.yaml 和 app.sqlite3 的校验值保持一致。
+未执行真实闲鱼任务、模型/通知外部调用或系统修复。
+详细范围见 [工作台验证记录](evidence/19-monitor-workbench-2026-11-05.md)。
+
 ## 2026-11-04 第二轮：剩余写动作
 
 六个新增 setting 计划接入备份/回滚后，完整 unittest **124/124 通过（10.922 秒）**，selftest **9/9**；scan、scan --json、代理 dry-run、GUI smoke 全部 rc=0，JSON 字段保持原结构，108 findings/16 games，无 detect-error。测试覆盖所有 29 个设置的主动差异干跑、备份先于写入、精确类型/字节回滚、快照失效拒绝写入、HKLM 未提权拒绝操作、二进制类型/长度检查与 JSON 序列化。没有执行真实系统修复。

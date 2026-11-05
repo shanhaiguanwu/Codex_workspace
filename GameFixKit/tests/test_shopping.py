@@ -1,12 +1,40 @@
 import http.client
 import json
 import unittest
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from gamefixkit import shopping
 
 
 class ShoppingTests(unittest.TestCase):
+    def test_loopback_json_write_roundtrip(self):
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(202)
+                self.end_headers()
+                self.wfile.write(b'{"job":{"job_id":"local"}}')
+
+            def log_message(self, *args):
+                pass
+
+        original = http.client.HTTPConnection
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch("gamefixkit.shopping.http.client.HTTPConnection",
+                           side_effect=lambda *_args, **kwargs: original("127.0.0.1", server.server_port, **kwargs)):
+                    result = shopping.request("/api/tasks/generate", "POST", {"keyword": "显卡"})
+                self.assertEqual(result["job"]["job_id"], "local")
+                self.assertEqual(received, [("/api/tasks/generate", {"keyword": "显卡"})])
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
     @patch("gamefixkit.shopping.http.client.HTTPConnection")
     def test_paginated_results_use_local_get(self, connect):
         response = connect.return_value.getresponse.return_value
@@ -20,7 +48,8 @@ class ShoppingTests(unittest.TestCase):
         self.assertEqual(shopping.result_page(shopping.EXAMPLE, 2), ([item], 2))
         connect.assert_called_with("127.0.0.1", 8000, timeout=5)
         connect.return_value.request.assert_called_with(
-            "GET", f"/api/results/{shopping.EXAMPLE}?page=2&limit=20"
+            "GET", f"/api/results/{shopping.EXAMPLE}?page=2&limit=20",
+            body=None, headers={"Content-Type": "application/json"},
         )
 
     @patch("gamefixkit.shopping.http.client.HTTPConnection")
@@ -28,7 +57,8 @@ class ShoppingTests(unittest.TestCase):
         connect.return_value.getresponse.return_value.status = http.client.FOUND
         with self.assertRaisesRegex(ValueError, "302"):
             shopping.result_files()
-        connect.return_value.request.assert_called_once_with("GET", "/api/results/files")
+        connect.return_value.request.assert_called_once_with(
+            "GET", "/api/results/files", body=None, headers={"Content-Type": "application/json"})
 
     def test_only_goofish_https_links_are_accepted(self):
         link = "https://www.goofish.com/item?id=123"
@@ -36,3 +66,16 @@ class ShoppingTests(unittest.TestCase):
         for value in ("javascript:alert(1)", "https://www.goofish.com@elsewhere.test/item",
                       "https://www.goofish.com.evil.test/item", "https://["):
             self.assertEqual(shopping.product_link(value), "")
+
+    @patch("gamefixkit.shopping.http.client.HTTPConnection")
+    def test_json_mutations_and_async_accepted_response(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 202
+        response.read.return_value = b'{"job":{"job_id":"example"}}'
+        self.assertEqual(shopping.request("/api/tasks/generate", "POST", {"keyword": "显卡"})["job"]["job_id"], "example")
+        args, kwargs = connect.return_value.request.call_args
+        self.assertEqual(args, ("POST", "/api/tasks/generate"))
+        self.assertEqual(json.loads(kwargs["body"]), {"keyword": "显卡"})
+        with self.assertRaises(ValueError):
+            shopping.request("https://elsewhere.test/api/tasks", "POST")
+        self.assertEqual(connect.return_value.request.call_count, 1)

@@ -1,4 +1,233 @@
+---
+name: GameFixKit
+description: 浅色 Windows 个人工作台的共享视觉系统
+colors:
+  background: "#f2f5fa"
+  surface: "#ffffff"
+  rail: "#eaf0f8"
+  ink: "#172b4d"
+  muted: "#53647c"
+  border: "#d6deea"
+  accent: "#2459b8"
+  selected: "#d9e7fc"
+  success: "#176b43"
+  warning: "#995100"
+  danger: "#ad2834"
+  button-hover: "#eaf0fa"
+  accent-hover: "#19458f"
+  disabled-background: "#dae1ed"
+  disabled-text: "#67758a"
+  navigation-hover: "#dfe8f6"
+  heading-background: "#eef3fa"
+  scrollbar: "#bdcadd"
+typography:
+  headline:
+    fontFamily: "Microsoft YaHei UI"
+    fontSize: "18pt"
+    fontWeight: 700
+  brand:
+    fontFamily: "Microsoft YaHei UI"
+    fontSize: "17pt"
+    fontWeight: 700
+  title:
+    fontFamily: "Microsoft YaHei UI"
+    fontSize: "12pt"
+    fontWeight: 700
+  body:
+    fontFamily: "Microsoft YaHei UI"
+    fontSize: "10pt"
+    fontWeight: 400
+  label-strong:
+    fontFamily: "Microsoft YaHei UI"
+    fontSize: "10pt"
+    fontWeight: 700
+  table-heading:
+    fontFamily: "Microsoft YaHei UI"
+    fontSize: "9pt"
+    fontWeight: 700
+spacing:
+  compact: "6px"
+  field: "8px"
+  pane: "10px"
+  control: "12px"
+  navigation: "14px"
+  section: "18px"
+  shell-block: "20px"
+  shell-inline: "24px"
+components:
+  button:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    padding: "8px 12px"
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.surface}"
+    typography: "{typography.body}"
+    padding: "8px 12px"
+  button-primary-hover:
+    backgroundColor: "{colors.accent-hover}"
+    textColor: "{colors.surface}"
+  button-danger:
+    textColor: "{colors.danger}"
+    typography: "{typography.body}"
+    padding: "8px 12px"
+  navigation:
+    backgroundColor: "{colors.rail}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    padding: "10px 14px"
+  navigation-selected:
+    backgroundColor: "{colors.selected}"
+    textColor: "{colors.accent}"
+    typography: "{typography.label-strong}"
+    padding: "10px 14px"
+  entry:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    padding: "7px"
+  table-heading:
+    backgroundColor: "{colors.heading-background}"
+    textColor: "{colors.muted}"
+    typography: "{typography.table-heading}"
+    padding: "9px 10px"
+  table-row:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    height: "34px"
+---
+
 # DESIGN — GameFixKit 设计说明
+
+## Overview
+
+**Creative North Star: "浅色 Windows 个人工作台"**
+
+视觉规则从现有 Tkinter 实现提取，服务于中文桌面操作。
+环境体检与闲鱼选品使用同一主窗口和导航方式，业务能力和安全约束由 PRODUCT.md 与后文架构说明维护。
+
+**Key Characteristics**
+
+- 浅蓝导航、白色工作面与深色文字形成明确分区。
+- 蓝色用于主操作、当前位置和焦点，状态使用语义色。
+- 标准桌面控件承担输入、选择、表格和确认操作。
+- 页面状态、编辑内容和异步请求有明确的保留与关闭行为。
+
+记录依据为 gamefixkit/theme.py、ui.py、market.py 和 shopping.py。
+用户已选择稍后自行检查界面，本轮文档不代表视觉验收通过。
+下列尺寸来自 Tkinter 源码，正数字号为点，布局距离为像素。
+
+## Colors
+
+调色板以冷白和浅蓝为工作背景，深蓝文字维持阅读层级。
+sidecar 中的合成色阶与 HTML/CSS 片段用于设计面板预览，原生实现以 theme.py 为准。
+
+### Primary
+
+accent 用于主要保存操作、导航当前位置和焦点。
+selected 用于选中的导航项、表格行和文本选择。
+accent-hover 用于主按钮悬停，navigation-hover 用于普通导航悬停。
+
+### Neutral
+
+surface 用于工作区域和输入区域，rail 用于导航背景。
+ink 用于主要内容，muted 用于说明、状态和表头。
+border 用于控件轮廓，heading-background 用于表格表头。
+disabled-background 与 disabled-text 用于不可操作的控件。
+background 与 scrollbar 承担滚动区域和滚动条的色调。
+
+### Status
+
+success、warning、danger 分别表示正常、警告和错误。
+Danger.TButton 使用 danger 标记删除操作。
+
+## Typography
+
+界面复用 Microsoft YaHei UI 的中文桌面字形。
+页面标题、品牌、分组标题、正文和表头的角色在 frontmatter 中定义。
+日志仍使用现有 Consolas 等宽字体，不能据此扩展出新的标题字体。
+
+窗口标题来自当前页面，说明位于标题下方。
+品牌和页面标题保持独立角色，普通按钮与导航使用正文层级。
+
+## Layout
+
+主窗口由固定左侧导航和可伸缩工作区组成。导航宽度为 192px，
+主工作区使用横向 24px、上方 20px、下方 12px 的留白。
+窗口最小为 1000×680，初始尺寸根据屏幕范围限制在上限 1280×820 内。
+
+主窗口中的监控面板隐藏 Notebook 标签，由左侧导航选择已注册页面。
+直接打开兼容的 MonitorWindow 时保留 Notebook。
+现有页面对象在切换工作区时保留，表单、检测结果与结果页位置随之保留。
+
+结果页使用可调整宽度的列表与详情分区，伸缩权重为 3 比 2。
+任务页使用任务列表与分组表单，伸缩权重为 2 比 3。
+表单使用滚动区域，字段聚焦时只在必要位置调整滚动。
+关键词模式隐藏 AI 需求、图片分析和提示词字段。
+
+## Elevation & Depth
+
+界面使用平面色块、控件轮廓和原生分隔条建立层级。
+源码没有实现自定义阴影或装饰性动效，文档不新增这些规则。
+不定进度条仅在请求进行时显示，并在请求完成后停止。
+
+## Shapes
+
+按钮、输入框、表格和分隔条继承 Tkinter clam 主题的桌面轮廓。
+主题配置了细边框和文本框焦点轮廓，没有声明圆角令牌。
+颜色令牌和控件样式由 theme.py 集中维护。
+
+## Components
+
+### Buttons
+
+普通按钮使用白底、细边框和正文层级。
+主要保存操作与商品原页入口使用 Primary.TButton。
+删除操作使用 Danger.TButton，文字与确认流程共同表达风险。
+请求期间管理按钮禁用，处理结束后恢复。
+
+### Inputs / Fields
+
+单行输入和下拉框分别复用 TEntry 与 TCombobox。
+多行编辑框使用边框和聚焦颜色。密钥使用遮罩，并提供单独的清除选择。
+Form 的修改判断用于关闭、刷新和切换编辑对象时的提示。
+异步管理请求期间，表单与相关输入暂时禁用。
+
+### Navigation
+
+Nav.TButton 与 Selected.Nav.TButton 提供普通、悬停、选中和焦点状态。
+当前页由 PAGE_TITLES 和 PAGE_HINTS 提供标题与说明。
+监控页面通过 pages 注册；新增页面同时维护左侧导航、读取入口和状态处理。
+
+### Tables and details
+
+表格复用统一行高与表头样式，选中行使用 selected 和 ink。
+选品列表的详情区展示商品标题、筛选理由、价格参考与原页入口。
+没有选中商品或没有结果时显示下一步提示。
+
+### Loading and feedback
+
+管理页面显示本机连接状态和操作状态。
+请求结果通过后台队列和 after 回到主线程，失败后恢复控件。
+日志和提示词使用可滚动文本区域。
+关闭时按当前编辑和请求状态提示，已有安全确认继续由业务入口处理。
+
+## Do's and Don'ts
+
+### Do
+
+- Do 复用 theme.py 的颜色与控件样式。
+- Do 通过统一导航注册页面，提供对应标题、说明、读取动作和状态处理。
+- Do 在新表单中保留键盘遍历、滚动、修改检测和请求期间的禁用行为。
+- Do 让新的空状态和失败提示说明可以采取的下一步。
+
+### Don't
+
+- Don't 把模拟结果呈现为真实商品分析。
+- Don't 在工作区切换时重新创建页面并丢弃未保存编辑。
+- Don't 用视觉状态代替真实连接、请求或系统修复结果。
+- Don't 把尚未完成的截图检查写成通过记录。
 
 ## 1. 目标与非目标
 
@@ -77,6 +306,14 @@ CLI (cli.py) / GUI (ui.py)
 - 子进程统一经 `core.run()`，返回 `CommandResult`，超时/缺失命令有明确 rc。
 
 ## 7. 扩展点（后续）
+
+主窗口通过 `ui.py` 的左侧导航切换环境与选品工作区，嵌入 `market.py` 的 MonitorPanel。
+监控页面由 PAGE_TITLES、PAGE_HINTS 和 pages 注册，内部 Notebook 在嵌入模式下隐藏标签。
+兼容入口 MonitorWindow 保留直接打开工作台的能力。
+`shopping.py` 提供固定回环 API 客户端和结果面板。
+耗时请求在后台线程执行，结果通过 queue/after 回到 Tk 主线程；
+请求期间管理按钮禁用，关闭窗口取消排队的界面回调。
+本机监控服务保留独立的虚拟环境、持久化数据和任务进程。
 
 2026-11-03 增量：`settings.py` 集中声明 23 个可选 HKCU DWORD 偏好与只读系统状态；`Executor` 为每个选项生成独立 plan、校验已读值与备份快照一致，并沿用 registry 类型回滚。`game_checks.py` 用只读 mmap 解析有界 PE 数据并有界遍历游戏目录；`game_discovery.py` 从明确平台/清单补充游戏发现。CLI 与 GUI 共用同一组检测和执行入口，GUI 后台结果继续通过 queue/after 更新主线程。当前实现范围与历史差距的处置见 [ALIGNMENT_STATUS](ALIGNMENT_STATUS.md)。
 

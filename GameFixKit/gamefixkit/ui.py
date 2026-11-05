@@ -12,7 +12,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import catalog, core, detect, repair
-from .shopping import ShoppingWindow
+from .market import MonitorPanel, PAGE_TITLES
+from .theme import COLORS, apply_theme
 
 STATUS_TEXT = {"ok": "正常", "warn": "注意", "error": "异常", "info": "信息"}
 STATUS_TAG = {"ok": "ok", "warn": "warn", "error": "error", "info": "info"}
@@ -25,11 +26,18 @@ class GameFixApp:
         self.q: queue.Queue = queue.Queue()
         self.findings: dict[str, dict] = {}
         self.busy = False
-        root.title(f"{catalog.APP_NAME} {catalog.APP_VERSION} · 游戏文件修复（个人版）")
-        root.geometry("1080x680")
-        root.minsize(820, 520)
+        self.market_panel = None
+        self.current_workspace = "environment"
+        apply_theme(root)
+        root.title(f"{catalog.APP_NAME} · 个人工作台")
+        window_width = max(1000, min(1280, root.winfo_screenwidth() - 80))
+        window_height = max(680, min(820, root.winfo_screenheight() - 100))
+        root.geometry(f"{window_width}x{window_height}")
+        root.minsize(1000, 680)
         self._build()
-        self.root.after(100, self._poll)
+        self.poll_id = self.root.after(100, self._poll)
+        self.root.bind("<Destroy>", self._on_destroy, add="+")
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.log("提示：体检只读；修复前会先备份并可回滚。未点「修复」不会改动系统。")
         if core.is_admin():
             self.log("已以管理员身份运行。")
@@ -38,49 +46,116 @@ class GameFixApp:
 
     # ---------------------------------------------------------------- UI
     def _build(self) -> None:
-        top = ttk.Frame(self.root, padding=(10, 8))
-        top.pack(fill="x")
-        ttk.Label(top, text=f"{catalog.APP_NAME}", font=("Microsoft YaHei UI", 14, "bold")).pack(side="left")
-        ttk.Label(top, text="个人使用的游戏运行环境体检与修复", foreground="#666").pack(side="left", padx=8)
-        self.admin_var = tk.StringVar(value="管理员：是" if core.is_admin() else "管理员：否（修复时会提权）")
-        ttk.Label(top, textvariable=self.admin_var, foreground="#0a7").pack(side="right")
+        shell = ttk.Frame(self.root)
+        shell.pack(fill="both", expand=True)
+        rail = ttk.Frame(shell, style="Rail.TFrame", width=192, padding=(14, 20))
+        rail.pack(side="left", fill="y")
+        rail.pack_propagate(False)
+        ttk.Label(rail, text=catalog.APP_NAME, style="Brand.TLabel").pack(anchor="w")
+        ttk.Label(rail, text="个人工作台", style="Rail.TLabel", padding=(0, 4, 0, 22)).pack(anchor="w")
+        self.navigation = {}
+        ttk.Label(rail, text="环境工具", style="Rail.TLabel", padding=(8, 12, 0, 6)).pack(anchor="w")
+        button = ttk.Button(rail, text="环境体检与修复", style="Selected.Nav.TButton", command=self.show_environment)
+        button.pack(fill="x")
+        self.navigation["environment"] = button
+        ttk.Label(rail, text="闲鱼选品", style="Rail.TLabel", padding=(8, 22, 0, 6)).pack(anchor="w")
+        for key in ("results", "tasks", "accounts"):
+            self._navigation_button(rail, key)
+        ttk.Label(rail, text="监控管理", style="Rail.TLabel", padding=(8, 22, 0, 6)).pack(anchor="w")
+        for key in ("ai", "notifications", "rotation", "logs", "prompts"):
+            self._navigation_button(rail, key)
+        ttk.Label(rail, text="设置与数据保存在本机", style="Rail.TLabel", wraplength=160).pack(side="bottom", anchor="w", pady=10)
+        self.main = ttk.Frame(shell, padding=(24, 20, 24, 12))
+        self.main.pack(side="left", fill="both", expand=True)
+        self.page_title = tk.StringVar(value="环境体检")
+        self.page_hint = tk.StringVar(value="先了解运行环境，再选择需要处理的项目。")
+        ttk.Label(self.main, textvariable=self.page_title, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(self.main, textvariable=self.page_hint, style="Muted.TLabel", padding=(0, 6, 0, 18)).pack(anchor="w")
+        self.content = ttk.Frame(self.main)
+        self.content.pack(fill="both", expand=True)
+        self.environment_page = ttk.Frame(self.content)
+        self.environment_page.pack(fill="both", expand=True)
+        self._build_environment()
 
-        bar = ttk.Frame(self.root, padding=(10, 0))
+    def _navigation_button(self, parent, key):
+        button = ttk.Button(parent, text=PAGE_TITLES[key], style="Nav.TButton", command=lambda: self.show_market(key))
+        button.pack(fill="x")
+        self.navigation[key] = button
+
+    def _select_navigation(self, key):
+        for name, button in self.navigation.items():
+            button.configure(style="Selected.Nav.TButton" if name == key else "Nav.TButton")
+
+    def show_environment(self):
+        if self.market_panel is not None:
+            self.market_panel.pack_forget()
+        self.environment_page.pack(fill="both", expand=True)
+        self.current_workspace = "environment"
+        self.page_title.set("环境体检")
+        self.page_hint.set("先了解运行环境，再选择需要处理的项目。")
+        self._select_navigation("environment")
+
+    def show_market(self, key="results"):
+        if self.market_panel is None:
+            self.market_panel = MonitorPanel(self.content, embedded=True)
+        self.environment_page.pack_forget()
+        self.market_panel.pack(fill="both", expand=True)
+        self.market_panel.select_page(key)
+        self.current_workspace = "market"
+        self.page_title.set(PAGE_TITLES[key])
+        self.page_hint.set(self.market_panel.page_description(key))
+        self._select_navigation(key)
+
+    def close(self):
+        if self.busy:
+            messagebox.showinfo("操作进行中", "请等待当前操作结束后再退出。", parent=self.root)
+            return
+        if self.market_panel is not None and not self.market_panel.confirm_close():
+            return
+        self.root.destroy()
+
+    def _build_environment(self):
+        page = self.environment_page
+        self.admin_var = tk.StringVar(value="管理员：是" if core.is_admin() else "管理员：否（修复时会提权）")
+        ttk.Label(page, textvariable=self.admin_var, style="Muted.TLabel").pack(anchor="w", pady=(0, 12))
+
+        bar = ttk.Frame(page)
         bar.pack(fill="x")
-        self.btn_scan = ttk.Button(bar, text="① 环境体检（只读）", command=self.on_scan)
+        self.btn_scan = ttk.Button(bar, text="开始只读体检", style="Primary.TButton", command=self.on_scan)
         self.btn_scan.pack(side="left")
-        ttk.Button(bar, text="② 游戏库", command=self.on_games).pack(side="left", padx=6)
+        ttk.Button(bar, text="查看游戏库", command=self.on_games).pack(side="left", padx=6)
         ttk.Button(bar, text="游戏专项", command=self.on_game_check).pack(side="left")
-        self.btn_fix = ttk.Button(bar, text="③ 修复选中项", command=self.on_repair_selected)
+        self.btn_fix = ttk.Button(bar, text="修复选中项", command=self.on_repair_selected)
         self.btn_fix.pack(side="left", padx=6)
         ttk.Button(bar, text="备份与回滚", command=self.on_rollback).pack(side="left")
-        ttk.Button(bar, text="打开日志目录", command=self.on_open_logs).pack(side="left", padx=6)
-        ttk.Button(bar, text="关于/安全边界", command=self.on_about).pack(side="left")
-        ttk.Button(bar, text="二手选品", command=lambda: ShoppingWindow(self.root)).pack(side="left", padx=6)
+        help_bar = ttk.Frame(page)
+        help_bar.pack(fill="x", pady=(10, 8))
+        ttk.Label(help_bar, text="首次使用？点击「开始只读体检」。", style="Muted.TLabel").pack(side="left")
+        ttk.Button(help_bar, text="安全说明", command=self.on_about).pack(side="right")
+        ttk.Button(help_bar, text="打开日志", command=self.on_open_logs).pack(side="right", padx=6)
 
-        body = ttk.PanedWindow(self.root, orient="vertical")
-        body.pack(fill="both", expand=True, padx=10, pady=8)
+        body = ttk.PanedWindow(page, orient="vertical")
+        body.pack(fill="both", expand=True, pady=8)
 
         table_frame = ttk.Frame(body)
         cols = ("status", "category", "title", "detail")
         self.tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=16)
-        for col, text, width in (("status", "状态", 70), ("category", "分类", 90),
-                                 ("title", "检测项", 260), ("detail", "详情", 560)):
+        for col, text, width in (("status", "状态", 65), ("category", "分类", 85),
+                                 ("title", "检测项", 200), ("detail", "详情", 390)):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, anchor="w", stretch=(col == "detail"))
-        self.tree.tag_configure("ok", foreground="#0a7")
-        self.tree.tag_configure("warn", foreground="#b8860b")
-        self.tree.tag_configure("error", foreground="#c00")
-        self.tree.tag_configure("info", foreground="#555")
+        for status, color in (("ok", "success"), ("warn", "warning"), ("error", "danger"), ("info", "muted")):
+            self.tree.tag_configure(status, foreground=COLORS[color])
         scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         self.tree.bind("<Double-1>", lambda _e: self.on_repair_selected())
+        self.tree.bind("<<TreeviewSelect>>", lambda _e: self._update_repair_button())
         body.add(table_frame, weight=4)
 
         log_frame = ttk.LabelFrame(body, text="日志")
-        self.log_text = tk.Text(log_frame, height=10, wrap="word", state="disabled",
+        self.log_text = tk.Text(log_frame, height=5, wrap="word", state="disabled",
                                 font=("Consolas", 9))
         log_scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=log_scroll.set)
@@ -89,7 +164,13 @@ class GameFixApp:
         body.add(log_frame, weight=2)
 
         self.status_var = tk.StringVar(value="就绪")
-        ttk.Label(self.root, textvariable=self.status_var, anchor="w", relief="sunken").pack(fill="x", side="bottom")
+        ttk.Label(page, textvariable=self.status_var, style="Muted.TLabel", padding=(0, 8)).pack(fill="x")
+        self._update_repair_button()
+
+    def _update_repair_button(self):
+        selected = self.tree.selection()
+        repair_id = self.findings.get(selected[0], {}).get("repair_id") if selected else None
+        self.btn_fix.configure(state="normal" if repair_id and not self.busy else "disabled")
 
     def log(self, msg: str) -> None:
         self.log_text.configure(state="normal")
@@ -97,7 +178,13 @@ class GameFixApp:
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
+    def _on_destroy(self, event):
+        if event.widget == self.root and self.poll_id is not None:
+            self.root.after_cancel(self.poll_id)
+            self.poll_id = None
+
     def _poll(self) -> None:
+        self.poll_id = None
         try:
             while True:
                 kind, payload = self.q.get_nowait()
@@ -120,13 +207,14 @@ class GameFixApp:
                     self._set_busy(bool(payload))
         except queue.Empty:
             pass
-        self.root.after(100, self._poll)
+        self.poll_id = self.root.after(100, self._poll)
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
         state = "disabled" if busy else "normal"
         for b in (self.btn_scan, self.btn_fix):
             b.configure(state=state)
+        self._update_repair_button()
         self.status_var.set("执行中…" if busy else "就绪")
 
     # ---------------------------------------------------------------- 动作
@@ -135,6 +223,9 @@ class GameFixApp:
             return
         self._set_busy(True)
         threading.Thread(target=fn, daemon=True).start()
+
+    def on_market(self) -> None:
+        self.show_market("results")
 
     def on_scan(self) -> None:
         def work():
