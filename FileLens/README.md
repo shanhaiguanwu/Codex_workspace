@@ -10,7 +10,7 @@ Windows 本地只读文件识别和预览原型。通过 Magika 识别内容，�
 
 ### 安装包
 
-当前版本 **1.3.2**：[下载安装包](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.2)。修复表格文字拖选混入其他行、相邻列的问题，包含 1.3.1 的“打开方式”集成；详见 [1.3.2 更新记录](release/RELEASE-1.3.2.md)。
+当前版本 **1.3.3** 修复 Word、Excel 预览中窄列表格和行尾空白处的文字串选。见 [下载安装包](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.3)及 [1.3.3 更新记录](release/RELEASE-1.3.3.md)。
 
 完整 MSIX 的本地构建和验证状态见 [release 说明](release/README.md)。EXE 安装包通过 GitHub Release 分发；未进行代码签名。MSIX 构建另见 release 说明。
 

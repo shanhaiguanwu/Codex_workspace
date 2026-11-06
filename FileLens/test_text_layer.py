@@ -11,6 +11,16 @@ import worker
 ROOT = Path(__file__).parent
 
 class TextLayerTests(unittest.TestCase):
+    def test_word_table_borders_attach_distinct_cells_to_text(self):
+        source = ROOT/"Assets/test-fixtures/office/layout.docx"
+        result = worker.run({"path": str(source)})
+        cells = {}
+        for span in result["text_spans"]:
+            if "cell" in span:
+                cells.setdefault(tuple(span["cell"]), []).append(span["text"])
+        self.assertCountEqual(["".join(chars) for chars in cells.values()],
+                              ["项目", "计划", "实际", "设计", "80", "92", "验证", "60", "75"])
+
     def check_boxes(self, result):
         spans = result["text_spans"]
         self.assertTrue(spans)

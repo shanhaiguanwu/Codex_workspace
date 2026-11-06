@@ -20,7 +20,51 @@ WORD_NAMESPACES = {
     "http://purl.oclc.org/ooxml/wordprocessingml/main",
 }
 
+def mark_table_cells(image, spans):
+    import cv2
+    import numpy as np
+
+    # shortcut: only closed, axis-aligned borders are detected; borderless tables need source layout metadata.
+    sample = image.convert("L")
+    sample.thumbnail((1600, 1600))
+    width, height = sample.size
+    ink = (np.asarray(sample) < 230).astype(np.uint8)
+    length = max(15, min(width, height)//50)
+    horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, length), np.uint8))
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((length, 1), np.uint8))
+    if not horizontal.any() or not vertical.any():
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(1 - (horizontal | vertical), connectivity=4)
+    candidates = {}
+    for label, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        if x > 0 and y > 0 and x+w < width and y+h < height and w >= 12 and h >= 8 and area >= .9*w*h:
+            candidates[label] = (int(x), int(y), int(w), int(h))
+    cells = {}
+    for label, (x, y, w, h) in candidates.items():
+        # A nearby enclosed neighbor across a border distinguishes a grid from a glyph or frame.
+        neighbors = set(labels[y+h//2, max(0,x-6):x])
+        neighbors.update(labels[y+h//2, x+w:x+w+6])
+        neighbors.update(labels[max(0,y-6):y, x+w//2])
+        neighbors.update(labels[y+h:y+h+6, x+w//2])
+        if any(other != label and other in candidates for other in neighbors):
+            cells[label] = [round(x/width, 7), round(y/height, 7), round(w/width, 7), round(h/height, 7)]
+    if not cells:
+        return
+    for span in spans:
+        x, y, w, h = span["box"]
+        label = labels[min(height-1, int((y+h/2)*height)), min(width-1, int((x+w/2)*width))]
+        if label in cells:
+            cx, cy, cw, ch = cells[label]
+            if cx <= x+w*.15 and cy <= y+h*.15 and cx+cw >= x+w*.85 and cy+ch >= y+h*.85:
+                span["cell"] = cells[label]
+
+
 def add_reflow(image, result, page=None, bitmap=None):
+    try:
+        mark_table_cells(image, result["text_spans"])
+    except Exception:
+        # Selection still works with the text boxes if border detection fails.
+        pass
     try:
         from reflow_preview import build_blocks, pdf_figures
         figures = pdf_figures(page, bitmap) if page is not None else None

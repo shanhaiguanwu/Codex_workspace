@@ -190,7 +190,7 @@ namespace FileLens {
     public class PageTextSpan {
         public string Text, Before;
         public int Line;
-        public RectangleF Box;
+        public RectangleF Box, Cell;
     }
     public class SelectablePictureBox : PictureBox {
         readonly List<PageTextSpan> spans = new List<PageTextSpan>();
@@ -232,9 +232,11 @@ namespace FileLens {
             }
         }
         public RectangleF ScreenBox(PageTextSpan span) {
-            RectangleF image = ImageBounds;
-            return new RectangleF(image.Left+span.Box.X*image.Width, image.Top+span.Box.Y*image.Height,
-                                  span.Box.Width*image.Width, span.Box.Height*image.Height);
+            return ScreenBox(span.Box, ImageBounds);
+        }
+        static RectangleF ScreenBox(RectangleF box, RectangleF image) {
+            return new RectangleF(image.Left+box.X*image.Width, image.Top+box.Y*image.Height,
+                                  box.Width*image.Width, box.Height*image.Height);
         }
         public string SearchableText {
             get { var text=new StringBuilder(); for(int i=0;i<spans.Count;i++){if(i>0)text.Append(spans[i].Line!=spans[i-1].Line ? "\r\n" : spans[i].Before);text.Append(spans[i].Text);}return text.ToString(); }
@@ -265,7 +267,7 @@ namespace FileLens {
                 foreach(int i in SelectedIndices()) {
                     if(previous>=0) {
                         if(pointerSelection==null)text.Append(spans[i].Line!=spans[previous].Line ? "\r\n" : spans[i].Before);
-                        else text.Append(spanRows[i]!=spanRows[previous] ? "\r\n" : WideGap(previous,i) ? "\t" : spans[i].Before);
+                        else text.Append(spanRows[i]!=spanRows[previous] ? "\r\n" : SeparateColumns(previous,i) ? "\t" : spans[i].Before);
                     }
                     text.Append(spans[i].Text);
                     previous=i;
@@ -283,22 +285,33 @@ namespace FileLens {
                 if (spans.Count >= 20000) break;
                 var item = row as Dictionary<string,object>;
                 if (item == null || !item.ContainsKey("box") || !item.ContainsKey("text") || !item.ContainsKey("line")) continue;
-                var box = item["box"] as System.Collections.IList;
-                if (box == null || box.Count != 4) continue;
                 try {
-                    float x=Convert.ToSingle(box[0]), y=Convert.ToSingle(box[1]), w=Convert.ToSingle(box[2]), h=Convert.ToSingle(box[3]);
-                    if (Single.IsNaN(x+y+w+h) || Single.IsInfinity(x+y+w+h) || w<=0 || h<=0) continue;
-                    RectangleF bounds=RectangleF.Intersect(new RectangleF(0,0,1,1),new RectangleF(x,y,w,h));
+                    RectangleF bounds=ReadTextBox(item["box"]);
                     string text=Convert.ToString(item["text"]);
                     if (bounds.Width<=0 || bounds.Height<=0 || String.IsNullOrEmpty(text)) continue;
                     int line=Convert.ToInt32(item["line"]);
                     if (line<0) continue;
+                    object cell;
+                    item.TryGetValue("cell",out cell);
                     spans.Add(new PageTextSpan { Text=text, Before=item.ContainsKey("before") ? Convert.ToString(item["before"]) : "",
-                                                Line=line, Box=bounds });
+                                                Line=line, Box=bounds, Cell=ReadTextBox(cell) });
                 } catch (FormatException) {} catch (InvalidCastException) {} catch (OverflowException) {}
             }
             BuildVisualRows();
             Invalidate();
+        }
+        static RectangleF ReadTextBox(object data) {
+            var box=data as System.Collections.IList;
+            if(box==null || box.Count!=4)return RectangleF.Empty;
+            try {
+                float x=Convert.ToSingle(box[0]), y=Convert.ToSingle(box[1]), w=Convert.ToSingle(box[2]), h=Convert.ToSingle(box[3]);
+                if(Single.IsNaN(x+y+w+h) || Single.IsInfinity(x+y+w+h) || w<=0 || h<=0)return RectangleF.Empty;
+                return RectangleF.Intersect(new RectangleF(0,0,1,1),new RectangleF(x,y,w,h));
+            } catch (FormatException) {} catch (InvalidCastException) {} catch (OverflowException) {}
+            return RectangleF.Empty;
+        }
+        bool SeparateColumns(int left,int right) {
+            return spans[left].Cell!=spans[right].Cell || WideGap(left,right);
         }
         bool WideGap(int left,int right) {
             return (spans[right].Box.Left-spans[left].Box.Right)*(Image==null?Width:Image.Width)>
@@ -323,8 +336,10 @@ namespace FileLens {
             int first=anchor,last=head;
             if(spanRows[first]>spanRows[last]||(spanRows[first]==spanRows[last]&&spans[first].Box.Left>spans[last].Box.Left)){first=head;last=anchor;}
             float left=0,right=1;
+            RectangleF cell=spans[first].Cell;
+            bool insideCell=!cell.IsEmpty && cell==spans[last].Cell;
             // shortcut: infer columns from visible text gaps; use cell metadata when the renderer supplies it.
-            if(spanRows[first]!=spanRows[last]) {
+            if(!insideCell && spanRows[first]!=spanRows[last]) {
                 float start=Math.Min(spans[first].Box.Left,spans[last].Box.Left),end=Math.Max(spans[first].Box.Right,spans[last].Box.Right);
                 for(int r=spanRows[first];r<=spanRows[last];r++) {
                     var row=visualRows[r];
@@ -336,6 +351,7 @@ namespace FileLens {
                 }
             }
             for(int r=spanRows[first];r<=spanRows[last];r++)foreach(int i in visualRows[r]) {
+                if(insideCell && spans[i].Cell!=cell)continue;
                 RectangleF box=spans[i].Box;float x=box.Left+box.Width/2;
                 if(x<left||x>right)continue;
                 if(r==spanRows[first]&&box.Left<spans[first].Box.Left)continue;
@@ -347,13 +363,18 @@ namespace FileLens {
             RectangleF image=ImageBounds;
             if (image.IsEmpty || spans.Count==0) return -1;
             double best=Double.MaxValue; int found=-1;
+            RectangleF start=dragging ? ScreenBox(spans[anchor].Box,image) : RectangleF.Empty;
+            bool onStartRow=point.Y>=start.Top && point.Y<start.Bottom;
+            int bestPriority=-1;
             for (int i=0; i<spans.Count; i++) {
-                RectangleF normalized=spans[i].Box;
-                RectangleF box=new RectangleF(image.Left+normalized.X*image.Width,image.Top+normalized.Y*image.Height,normalized.Width*image.Width,normalized.Height*image.Height);
+                bool hitsCell=ScreenBox(spans[i].Cell,image).Contains(point);
+                int priority=hitsCell ? 2 : onStartRow && spanRows[i]==spanRows[anchor] ? 1 : 0;
+                if(priority<bestPriority)continue;
+                RectangleF box=ScreenBox(spans[i].Box,image);
                 double dx=Math.Max(Math.Max(box.Left-point.X,0),point.X-box.Right);
                 double dy=Math.Max(Math.Max(box.Top-point.Y,0),point.Y-box.Bottom);
                 double distance=dx*dx+dy*dy;
-                if (distance<best) { best=distance; found=i; }
+                if (priority>bestPriority || distance<best) { bestPriority=priority; best=distance; found=i; }
             }
             return found;
         }
@@ -410,7 +431,7 @@ namespace FileLens {
             var rectangles=new List<RectangleF>();
             int previous=-1;
             foreach(int i in SelectedIndices()) {
-                if (previous<0 || spanRows[i]!=spanRows[previous] || WideGap(previous,i)) rectangles.Add(spans[i].Box);
+                if (previous<0 || spanRows[i]!=spanRows[previous] || SeparateColumns(previous,i)) rectangles.Add(spans[i].Box);
                 else rectangles[rectangles.Count-1]=RectangleF.Union(rectangles[rectangles.Count-1],spans[i].Box);
                 previous=i;
             }
