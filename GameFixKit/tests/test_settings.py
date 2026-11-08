@@ -14,6 +14,8 @@ from gamefixkit import core, repair, settings
 
 
 def differing_value(setting):
+    if isinstance(setting.value, str):
+        return "1"
     return b"\x1a\x00\x00\x00" if isinstance(setting.value, bytes) else (1 if setting.value == 0 else 0)
 
 
@@ -129,6 +131,44 @@ class SettingsTests(unittest.TestCase):
         operation = executor.store.get(result.operation_ids[0])
         self.assertEqual(operation["before"]["values"][setting.name], {"value": 1, "type": core.winreg.REG_DWORD})
         self.assertIn("fixture denied", result.failed[0])
+
+    def test_silent_write_failure_or_wrong_type_cannot_report_success(self):
+        setting = settings.REPAIR_SETTINGS["setting-consentstore"]
+        for after in (None, ("Allow", core.winreg.REG_SZ), ("Deny", core.winreg.REG_EXPAND_SZ)):
+            with self.subTest(after=after):
+                executor = self.executor()
+                before = {"path": setting.path, "values": {"Value": {"value": "Allow", "type": core.winreg.REG_SZ}}}
+                with mock.patch.object(core, "reg_read_raw", side_effect=[("Allow", core.winreg.REG_SZ), after]), \
+                     mock.patch.object(core, "registry_snapshot", return_value=before), \
+                     mock.patch.object(core, "reg_write"):
+                    result = executor.repair("setting-consentstore")
+                self.assertFalse(result.ok)
+                self.assertFalse(result.executed)
+                self.assertEqual(executor.store.get(result.operation_ids[0])["before"], before)
+
+    def test_rollback_readback_failure_keeps_record_retryable(self):
+        executor = self.executor()
+        setting = settings.REPAIR_SETTINGS["setting-consentstore"]
+        before = {"path": setting.path, "values": {"Value": {"value": "Allow", "type": core.winreg.REG_SZ}}}
+        op = executor.store.add("registry", setting.path, before, {})
+        with mock.patch.object(core, "registry_restore", return_value=1), \
+             mock.patch.object(core, "reg_read_raw", return_value=("Deny", core.winreg.REG_SZ)), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(repair.rollback(op_id=op), 1)
+        self.assertEqual(executor.store.get(op)["status"], "applied")
+
+    def test_privacy_actions_have_distinct_scope_and_reject_wrong_types(self):
+        cortana = settings.REPAIR_SETTINGS["setting-cortana"]
+        location = settings.REPAIR_SETTINGS["setting-consentstore"]
+        self.assertEqual((cortana.name, cortana.value, cortana.reg_type), ("ShowCortanaButton", 0, core.winreg.REG_DWORD))
+        self.assertTrue(cortana.path.startswith("HKCU\\"))
+        self.assertEqual((location.name, location.value, location.reg_type), ("Value", "Deny", core.winreg.REG_SZ))
+        self.assertTrue(repair.PLANS["setting-consentstore"].requires_admin)
+        executor = self.executor()
+        for raw in (None, (1, core.winreg.REG_DWORD), ("Allow", core.winreg.REG_EXPAND_SZ)):
+            with mock.patch.object(core, "reg_read_raw", return_value=raw), \
+                 mock.patch.object(executor, "_record", side_effect=AssertionError("invalid type recorded")):
+                self.assertTrue(executor.repair("setting-consentstore").skipped)
 
     def test_preference_difference_is_information_not_a_fault(self):
         raw = {(s.path, s.name): (differing_value(s), s.reg_type)

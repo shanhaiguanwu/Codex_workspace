@@ -1,5 +1,17 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-08：剩余隐私动作与写入/回滚复核
+
+当前45个计划（37项设置）。完整unittest **154/154通过（16.546秒）**；selftest **9/9**；scan、scan --json、proxy-reset及两项新增设置的dry-run、gui --smoke均rc=0。JSON顶层仍为app/system/findings/games，本机112 findings、17 games。三个独立干跑GAMEFIX_HOME均未创建。新增测试覆盖静默写入未生效、类型读回不一致、回滚失败保留可重试状态，以及两个隐私动作的真实参数/权限/错误类型拒绝；全部37项设置继续由参数化测试覆盖备份先于写入和精确回滚。
+
+没有执行真实修复或HKLM写入；自检只使用并恢复许可HKCU探针。分析与范围：[32页面文件](evidence/32-pagefile-safety-analysis-2026-11-08.md)、[33隐私动作](evidence/33-privacy-actions-analysis-2026-11-08.md)、[34实现记录](evidence/34-remaining-actions-implementation-2026-11-08.md)。
+
+## 2026-11-08：接入 REA 已确认的安全动作
+
+新增高性能电源切换与6个独立设置计划，现有43个计划（8项基础/电源、35项设置）。最终完整 unittest **151/151通过（16.490秒）**，selftest **9/9**；scan、scan --json、代理干跑、电源干跑、GUI smoke 全部 rc=0。JSON 顶层仍为 app/system/findings/games，本机111 findings、17 games。两个干跑使用独立不存在的 GAMEFIX_HOME，执行后目录仍不存在。
+
+新增电源测试覆盖持久备份先于写入、原GUID精确回滚、失败/复核不一致保留备份、未知状态拒绝切换、已满足跳过、备份失败阻止切换、回滚预览及失败状态、扫描入口。原有设置参数化测试覆盖全部35项的干跑、先备份和精确类型回滚，包括新增 REG_SZ。未执行真实电源切换、HKLM写入或任何修复；自检仅使用许可的HKCU探针并恢复。范围、命令与限制见 [31号验收记录](evidence/31-rea-actions-implementation-2026-11-08.md)。
+
 ## 2026-11-05：统一桌面工作台重设计
 
 按照用户确认的方向，环境体检与闲鱼选品并列进入同一个浅色 Windows 主窗口。

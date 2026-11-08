@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,6 +53,12 @@ class RepairResult:
 
 
 PLANS: dict[str, Plan] = {
+    "power-high-performance": Plan(
+        "power-high-performance", "切换到高性能电源方案（可选偏好）", requires_admin=False,
+        requires_reboot=False, risk="中：可能增加耗电、发热和风扇噪声；先备份原方案，可回滚；不保证 FPS 收益",
+        steps=["读取并备份当前电源方案 GUID", "powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+               "检查退出码并重新读取当前方案；不创建或导入不存在的方案"],
+    ),
     "vcredist": Plan(
         "vcredist", "补齐 VC++ 2015-2022 (x64/x86) 官方运行库", requires_admin=True,
         requires_reboot=False, risk="低：官方微软安装包，静默安装；可在控制面板卸载",
@@ -163,6 +171,27 @@ def concrete_steps(repair_id: str, report: dict | None = None) -> list[str]:
 
 
 # ------------------------------------------------------------------ 执行
+
+HIGH_PERFORMANCE_GUID = settings.HIGH_PERFORMANCE_GUID
+
+
+def _active_power_scheme() -> str:
+    result = core.run(["powercfg", "/getactivescheme"])
+    guids = re.findall(r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", result.stdout)
+    if not result.ok or len(guids) != 1:
+        raise RepairAborted("无法可靠读取当前电源方案；未继续操作")
+    return str(uuid.UUID(guids[0]))
+
+
+def _set_power_scheme(guid: str, *, dry_run: bool, logger=None) -> None:
+    if not isinstance(guid, str):
+        raise RepairAborted("电源方案备份缺少有效 GUID")
+    guid = str(uuid.UUID(guid))
+    result = core.run(["powercfg", "/setactive", guid], dry_run=dry_run, logger=logger)
+    if not result.ok:
+        raise RepairAborted(f"电源方案切换失败 rc={result.returncode}；可使用备份恢复原方案")
+    if not dry_run and _active_power_scheme() != guid:
+        raise RepairAborted("电源方案复核不一致；可使用备份恢复原方案")
 
 class Executor:
     def __init__(self, *, dry_run: bool = False, assume_yes: bool = False, offline_dir: str | None = None,
@@ -284,10 +313,32 @@ class Executor:
         try:
             core.reg_write(setting.path, setting.name, setting.value, setting.reg_type,
                            dry_run=self.dry_run, logger=self.log)
+            if not self.dry_run and core.reg_read_raw(setting.path, setting.name) != (setting.value, setting.reg_type):
+                self.result.failed.append(f"{setting.title}: 写入后复核失败；备份操作 #{op_id} 可用于恢复")
+                return
         except OSError as exc:
             self.result.failed.append(f"{setting.title}: {exc}；备份操作 #{op_id} 可用于恢复")
             return
         self.result.executed.append(setting.title + "；" + setting.consequence)
+
+    def _do_power_high_performance(self, plan: Plan, report: dict) -> None:
+        assert self.result
+        if self.dry_run:
+            _set_power_scheme(HIGH_PERFORMANCE_GUID, dry_run=True, logger=self.log)
+            self.result.executed.append("预览：实际执行时读取并持久备份原方案，再切换及复核；不创建缺失方案")
+            return
+        try:
+            previous = _active_power_scheme()
+            if previous == HIGH_PERFORMANCE_GUID:
+                self.result.skipped.append("当前已是高性能电源方案")
+                return
+            op_id = self._record("power_scheme", "active", before={"guid": previous},
+                                 after={"guid": HIGH_PERFORMANCE_GUID}, note=plan.title)
+            self._track(op_id)
+            _set_power_scheme(HIGH_PERFORMANCE_GUID, dry_run=self.dry_run, logger=self.log)
+            self.result.executed.append("已切换高性能电源方案；可能增加耗电和发热，不保证性能收益")
+        except (OSError, RepairAborted) as exc:
+            self.result.failed.append(str(exc))
 
     def _do_vcredist(self, plan: Plan, report: dict) -> None:
         assert self.result
@@ -523,8 +574,17 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
     kind = op["kind"]
     before = op.get("before") or {}
     try:
-        if kind == "registry":
+        if kind == "power_scheme":
+            _set_power_scheme(before["guid"], dry_run=dry_run, logger=log)
+            print(f"回滚电源方案: {before['guid']}")
+        elif kind == "registry":
             changed = core.registry_restore(before, dry_run=dry_run, logger=log)
+            if not dry_run:
+                for name, entry in (before.get("values") or {}).items():
+                    if entry is not None and core.reg_read_raw(before["path"], name, int(before.get("view", core.VIEW_64))) != (
+                            core._unjsonable(entry["value"]), int(entry["type"])):
+                        print(f"回滚复核失败: {before['path']}\\{name}；保留备份状态，可重试")
+                        return 1
             print(f"回滚注册表: 恢复 {changed} 个值 -> {before.get('path')}")
         elif kind == "service":
             name = op["target"]
@@ -549,7 +609,7 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
         else:
             print(f"操作类型 {kind} 不支持自动回滚（{op['target']}），请人工确认")
             return 1
-    except OSError as exc:
+    except (OSError, ValueError, KeyError, RepairAborted) as exc:
         print(f"回滚失败: {exc}")
         return 1
     if not dry_run:

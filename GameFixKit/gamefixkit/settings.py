@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,16 +17,19 @@ class Setting:
     title: str
     path: str
     name: str
-    value: int | bytes
+    value: int | bytes | str
     consequence: str = "可能需重新登录或手动重启资源管理器后生效"
 
     @property
     def reg_type(self) -> int:
-        return core.winreg.REG_BINARY if isinstance(self.value, bytes) else core.winreg.REG_DWORD
+        if isinstance(self.value, bytes):
+            return core.winreg.REG_BINARY
+        return core.winreg.REG_SZ if isinstance(self.value, str) else core.winreg.REG_DWORD
 
 
 EXPLORER = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer"
 CONTENT = r"HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
+HIGH_PERFORMANCE_GUID = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 SETTINGS = [
     Setting("HideFileExt", "显示文件扩展名", EXPLORER + r"\Advanced", "HideFileExt", 0),
     Setting("showhidefolder", "显示隐藏文件", EXPLORER + r"\Advanced", "Hidden", 1, "显示隐藏文件；保持受保护系统文件隐藏"),
@@ -56,6 +60,14 @@ SETTINGS = [
     Setting("edge-startup", "关闭 Edge 启动增强", r"HKLM\Software\Policies\Microsoft\Edge", "StartupBoostEnabled", 0, "修改已有的本机 Edge 策略，可能减慢冷启动；不终止浏览器，重新启动 Edge 后生效"),
     Setting("taskbarweather-policy", "关闭 Windows 10 任务栏资讯策略", r"HKLM\Software\Policies\Microsoft\Windows\Windows Feeds", "EnableFeeds", 0, "仅修改已有的本机资讯策略，影响所有用户；不重启资源管理器，Windows 11 Widgets 不在此项范围"),
     Setting("fixicontxt", "不为新建快捷方式添加名称前缀", EXPLORER, "link", b"\x00\x00\x00\x00", "只修改已有的快捷方式命名偏好，不改现有文件名，不自动重启资源管理器；系统版本可能影响实际效果"),
+    Setting("closenonedrivesync", "禁止 OneDrive 文件同步", r"HKLM\Software\Policies\Microsoft\Windows\OneDrive", "DisableFileSyncNGSC", 1, "影响所有用户，可能停止文件上传和同步；不删除文件，使用前确认文件已同步"),
+    Setting("aedebugauto", "关闭自动启动事后调试器", r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug", "Auto", "0", "影响应用崩溃后的调试器启动；可能影响开发诊断，不修复崩溃原因"),
+    Setting("doreport", "关闭旧版错误报告发送", r"HKLM\Software\Microsoft\PCHealth\ErrorReporting", "DoReport", 0, "旧版系统偏好，可能减少故障诊断数据；不承诺当前系统支持或性能收益"),
+    Setting("doreport-ui", "隐藏旧版错误报告界面", r"HKLM\Software\Microsoft\PCHealth\ErrorReporting", "ShowUI", 0, "旧版系统偏好，可能隐藏故障提示；不关闭应用或服务"),
+    Setting("disreport-legacy-policy", "关闭旧版错误报告策略", r"HKLM\Software\Policies\Microsoft\PCHealth\ErrorReporting", "DoReport", 0, "影响所有用户，可能减少故障诊断数据；旧版策略不保证在当前系统生效"),
+    Setting("disreport", "关闭 Windows 错误报告策略", r"HKLM\Software\Policies\Microsoft\Windows\Windows Error Reporting", "Disabled", 1, "影响所有用户的 Windows 错误报告，可能减少故障诊断数据；不禁用服务或计划任务"),
+    Setting("Cortana", "隐藏 Windows 10 Cortana 任务栏按钮", EXPLORER + r"\Advanced", "ShowCortanaButton", 0, "仅隐藏已有的任务栏按钮，不禁用助手或搜索；不自动重启资源管理器，当前系统可能不支持该旧偏好"),
+    Setting("ConsentStore", "拒绝应用定位权限", r"HKLM\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location", "Value", "Deny", "影响所有用户，可能影响地图、定位和自动时区等功能；管理策略可能覆盖，不停止服务，不保证性能收益"),
 ]
 REPAIR_SETTINGS = {"setting-" + s.rule.lower(): s for s in SETTINGS}
 
@@ -64,11 +76,10 @@ OBSERVATIONS = [
     ("autorestartshell", "资源管理器自动恢复策略", r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", "AutoRestartShell"),
     ("languagefix", "区域设置", r"HKCU\Control Panel\International", "LocaleName"),
     ("系统路径设置", "桌面目录", EXPLORER + r"\User Shell Folders", "Desktop"),
-    ("Cortana", "Cortana 策略", r"HKLM\Software\Policies\Microsoft\Windows\Windows Search", "AllowCortana"),
+    ("Cortana-policy", "Cortana 策略（仅观察）", r"HKLM\Software\Policies\Microsoft\Windows\Windows Search", "AllowCortana"),
     ("startmenutype", "开始菜单布局", EXPLORER + r"\Advanced", "Start_Layout"),
     ("rkeymenu", "经典右键菜单设置", r"HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", ""),
     ("fixicon", "快捷方式箭头覆盖", r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons", "29"),
-    ("ConsentStore", "应用定位权限", r"HKLM\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location", "Value"),
     ("nolowdiskspacechecks", "低磁盘空间提醒策略", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoLowDiskSpaceChecks"),
     ("openBootOptimizeFunction", "旧版启动优化参数", r"HKLM\Software\Microsoft\Dfrg\BootOptimizeFunction", "Enable"),
     ("optimizationFileSystem", "文件系统旧参数", r"HKLM\SYSTEM\CurrentControlSet\Control\FileSystem", "ConfigFileAllocSize"),
@@ -81,10 +92,7 @@ OBSERVATIONS = [
     ("disprocomass", "程序兼容性助手启动类型", r"HKLM\SYSTEM\CurrentControlSet\Services\PcaSvc", "Start"),
     ("dooptoff", "传递优化下载模式策略", r"HKLM\Software\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode"),
     ("iesafecheck", "旧版浏览器签名检查偏好", r"HKCU\Software\Microsoft\Internet Explorer\Download", "CheckExeSignatures"),
-    ("doreport", "错误报告策略", r"HKLM\Software\Microsoft\Windows\Windows Error Reporting", "Disabled"),
     ("remoteregaccess", "远程注册表服务启动类型", r"HKLM\SYSTEM\CurrentControlSet\Services\RemoteRegistry", "Start"),
-    ("aedebugauto", "旧版自动调试配置", r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug", "Auto"),
-    ("closenonedrivesync", "OneDrive 同步策略", r"HKLM\Software\Policies\Microsoft\Windows\OneDrive", "DisableFileSyncNGSC"),
     ("netfind", "网络发现发布服务启动类型", r"HKLM\SYSTEM\CurrentControlSet\Services\FDResPub", "Start"),
     ("gamebar-capture", "游戏录制偏好", r"HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled"),
     ("browser-gpu", "Edge 硬件加速策略", r"HKLM\Software\Policies\Microsoft\Edge", "HardwareAccelerationModeEnabled"),
@@ -111,8 +119,17 @@ def detect_settings():
     for rule, title, path, name in OBSERVATIONS:
         raw = core.reg_read_raw(path, name)
         value = core._jsonable(raw[0]) if raw else None
+        repair_id = None
+        if rule == "HighPerformancePowerSolutions" and raw and raw[1] == core.winreg.REG_SZ:
+            try:
+                if str(uuid.UUID(raw[0])) != HIGH_PERFORMANCE_GUID:
+                    repair_id = "power-high-performance"
+            except (ValueError, AttributeError, TypeError):
+                pass
         findings.append(Finding("setting-" + rule, "设置状态", title, STATUS_INFO,
-                                "只读状态=" + json.dumps(value, ensure_ascii=False) + "；未配置/读取失败不表示故障，不自动调整。",
+                                "只读状态=" + json.dumps(value, ensure_ascii=False) + "；未配置/读取失败不表示故障，不自动调整。"
+                                + ("可选切换高性能方案，可能增加耗电和发热，不保证性能收益。" if repair_id else ""),
+                                repair_id=repair_id,
                                 evidence={"rule": rule, "path": path, "name": name, "current": value}))
     # 浏览器 Local State 只是用户偏好，策略可能覆盖它。
     local = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/Edge/User Data/Local State"

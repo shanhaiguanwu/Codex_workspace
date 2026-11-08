@@ -40,7 +40,10 @@ API 错误响应中的正文不会回显，以免暴露包含凭据的校验输�
 - 只读体检：**不需要**管理员；
 - 修复项：`vcredist` / `directx` / `services` / `net-flush` / `net-reset` / `hosts-restore` 需要管理员，CLI 自动 `runas` 提权（UAC 由系统确认）；`proxy-reset` 仅写 HKCU，不需要管理员；
 - 提权后仍逐项确认（`--yes` 只跳过交互，不跳过备份/校验）。
-- `setting-*` 只改静态白名单内已有且类型匹配的值（DWORD；快捷方式 link 为 REG_BINARY）。HKLM Edge 后台/启动增强及 Windows Feeds 策略必须管理员；其余为 HKCU。先复核快照与读取值一致，再记录备份，不改安全软件/设备/打印机。读取不到或类型不支持就跳过，不自动创建键值。二进制前后值以 base64 保存，回滚还原精确类型/字节，不重启或终止 Explorer/Edge。
+- `setting-*` 只改静态白名单内已有且类型匹配的值（DWORD、REG_SZ；快捷方式 link 为 REG_BINARY）。所有 HKLM 项（含 Edge、Windows Feeds、错误报告、OneDrive 和 AeDebug）必须管理员。先复核快照与读取值一致，再记录备份，不改安全软件/设备/打印机。读取不到或类型不支持就跳过，不自动创建键值。二进制前后值以 base64 保存，回滚还原精确类型/字节，不重启或终止 Explorer/Edge。关闭同步、报告或自动调试会影响相应功能，必须单独选择，不承诺性能收益。
+- `power-high-performance` 用 powercfg 读取一个明确的当前方案 GUID，成功持久记录为 power_scheme 后才请求切换，并检查退出码及回读 GUID。查询不确定或备份失败不切换；切换/复核失败保留原 GUID 供恢复。回滚同样检查退出码和回读，不导入或创建方案；原方案被用户删除时会报告恢复失败。干跑不启动 powercfg，只预览；不自动重启。
+- `setting-cortana` 仅修改已有HKCU ShowCortanaButton DWORD，不写AllowCortana策略、不重启Explorer；`setting-consentstore` 仅修改已有HKLM location\Value REG_SZ为Deny，需管理员，可能影响所有用户的定位功能。不修改ACL或强行取得受保护键的写权限，系统拒绝时报告失败。旧系统偏好/内部存储不保证跨版本生效，也不保证阻断基于IP的推测定位。
+- 全部设置写入后核对原始值和类型，复核失败不报成功且保留原备份。注册表回滚后核对所有备份中有原值的项目，失败不标记rolled_back，可再次尝试；不存在原值的恢复仍沿用原有删除值路径，本轮新增设置不创建这种记录。读回仅证明该时刻存储值，不证明策略已应用或不存在外部并发修改。
 - `net-reset` 必须显式 flag，并再次交互确认；`--yes` 无法跳过这个高风险确认。GUI 不执行带额外 flag 的高风险计划。无法读取或保存重置前 Winsock 目录时，不执行重置。
 
 ## 4. 备份与可审计
@@ -58,6 +61,7 @@ API 错误响应中的正文不会回显，以免暴露包含凭据的校验输�
 |---|---|---|
 | `directx` / `vcredist` 安装 | 中 | 不支持自动撤销；VC++ 可按官方卸载机制处理；DirectX 旧组件不能承诺由控制面板完整卸载 |
 | `services` 改启动类型 | 中 | 可回滚（原值已记录） |
+| `power-high-performance` | 中 | 可回滚原方案；方案已被删除或外部策略阻止时恢复会失败 |
 | `proxy-reset` | 低 | 可回滚 |
 | `hosts-restore` | 中 | 可回滚（原文件备份） |
 | `net-flush` | 无 | 无需回滚 |
