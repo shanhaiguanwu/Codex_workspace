@@ -88,6 +88,7 @@ class GameFixApp:
 
     def show_environment(self):
         if self.market_panel is not None:
+            self.market_panel.active = False
             self.market_panel.pack_forget()
         self.environment_page.pack(fill="both", expand=True)
         self.current_workspace = "environment"
@@ -102,6 +103,7 @@ class GameFixApp:
             self.market_panel.bind("<<MarketResultsRequested>>", lambda _e: self.show_market("results"))
         self.environment_page.pack_forget()
         self.market_panel.pack(fill="both", expand=True)
+        self.market_panel.active = True
         self.market_panel.select_page(key)
         self.current_workspace = "market"
         self.page_title.set(PAGE_TITLES[key])

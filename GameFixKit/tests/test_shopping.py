@@ -1,6 +1,7 @@
 import http.client
 import json
 import unittest
+import tkinter as tk
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
@@ -9,6 +10,22 @@ from gamefixkit import shopping
 
 
 class ShoppingTests(unittest.TestCase):
+    def test_blacklist_editor_parses_multiline_and_commas_without_writing(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        with patch.object(shopping.BlacklistEditor, "wait_visibility"), \
+                patch.object(shopping.BlacklistEditor, "wait_window"), patch.object(shopping.BlacklistEditor, "grab_set"):
+            dialog = shopping.BlacklistEditor(root, ["维修", "配件"])
+        self.assertEqual(dialog.editor.get("1.0", "end-1c"), "维修\n配件")
+        dialog.editor.insert("end", "，维修, 故障\n\n拆机")
+        dialog.apply()
+        self.assertEqual(dialog.result, ["维修", "配件", "故障", "拆机"])
+        dialog.editor.delete("1.0", "end")
+        dialog.apply()
+        self.assertEqual(dialog.result, [])
+        dialog.destroy()
+
     def test_product_images_keep_only_approved_sources_without_duplicates(self):
         first, second = 'https://img.alicdn.com/1.jpg', 'https://gw.alicdn.com/2.png'
         record = {"商品信息": {"商品图片列表": [first, 'https://evil.test/3.jpg', first, None], "商品主图链接": second}}

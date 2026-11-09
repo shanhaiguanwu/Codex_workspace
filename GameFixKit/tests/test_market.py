@@ -5,6 +5,7 @@ import time
 import tempfile
 import tkinter as tk
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +19,36 @@ def task_values():
 
 
 class MarketValidationTests(unittest.TestCase):
+    def test_partial_task_updates_keep_account_fields_required_by_upstream(self):
+        for strategy, account in (("auto", None), ("fixed", "state/sample.json"), ("rotate", None)):
+            task = {"account_strategy": strategy, "account_state_file": account}
+            self.assertEqual(market.task_patch(task, {"enabled": True}), {**task, "enabled": True})
+            self.assertEqual(market.task_patch(task, {"account_strategy": "auto", "account_state_file": None}),
+                             {"account_strategy": "auto", "account_state_file": None})
+        with self.assertRaises(ValueError):
+            market.task_patch({"account_strategy": "fixed"}, {"enabled": True})
+
+    def test_schedule_uses_server_time_and_handles_missing_disabled_and_due_tasks(self):
+        now = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)
+        task = {"enabled": True, "cron": "*/5 * * * *", "next_run_at": (now + timedelta(days=1, seconds=65)).isoformat()}
+        self.assertIn("1天 00:01:05", market.task_schedule(task, now))
+        self.assertIn("即将执行", market.task_schedule({**task, "next_run_at": now.isoformat()}, now))
+        self.assertEqual(market.task_schedule({**task, "enabled": False}, now), "已停用")
+        self.assertEqual(market.task_schedule({**task, "cron": None}, now), "手动运行")
+        for timestamp in (None, "invalid", [], "999999-01-01"):
+            self.assertEqual(market.task_schedule({**task, "next_run_at": timestamp}, now), "等待调度")
+
+    def test_generation_steps_are_validated_without_echoing_backend_errors(self):
+        job = {"job_id": "demo", "status": "failed", "error": "fixture secret",
+               "steps": [{"key": "llm", "label": "fixture secret", "status": "failed", "message": "fixture secret"}]}
+        text = market.generation_summary(job)
+        self.assertIn("调用 AI 生成标准：失败", text)
+        self.assertNotIn("fixture secret", text)
+        for changes in ({"job_id": ""}, {"status": []}, {"steps": {}}, {"steps": [None]},
+                        {"steps": [{"key": "llm", "status": []}]}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                market.generation_summary({**job, **changes})
+
     def test_task_optimisation_matches_upstream_thresholds(self):
         for total, recommended, pages, published in ((0, 0, 4, "最新"), (80, 1, 4, "1天内"), (81, 0, 5, "最新")):
             values = market.task_optimisation({"total_items": total, "recommended_items": recommended})
@@ -567,6 +598,8 @@ class MarketWindowTests(unittest.TestCase):
         self.window._schedule_logs()
         self.assertIsNone(self.window.log_timer)
         self.window.auto_dashboard.set(False)
+        self.window.auto_tasks.set(False)
+        self.window.results.auto_refresh.set(False)
         self.window._schedule_dashboard()
         self.assertIsNone(self.window.dashboard_timer)
 
@@ -694,11 +727,244 @@ class MarketWindowTests(unittest.TestCase):
     def test_polling_timers_are_cancelled_on_destroy(self):
         self.window._schedule_logs()
         self.window._schedule_dashboard()
-        timers = (self.window.log_timer, self.window.dashboard_timer)
+        timers = (self.window.log_timer, self.window.dashboard_timer, self.window.schedule_timer)
         self.assertTrue(all(timers))
         self.window.destroy()
         pending = self.root.tk.call("after", "info")
         self.assertTrue(all(timer not in pending for timer in timers))
+
+    def test_task_refresh_keeps_draft_and_patch_only_sends_edited_fields(self):
+        self.tasks = [{**task_values(), "id": 0, "cron": "*/5 * * * *", "enabled": True,
+                       "account_strategy": "fixed", "account_state_file": "state/sample.json"}]
+        self.window.select_page("tasks")
+        self.wait()
+        self.window.task_table.selection_set("0")
+        self.root.update()
+        self.window.task_form.inputs["max_price"].set("3500")
+        self.tasks[0].update(task_name="服务端新名称", enabled=False, is_running=True,
+                             next_run_at="2026-11-10T08:00:00+08:00")
+        self.calls.clear()
+        with patch("gamefixkit.market.messagebox.askyesno") as confirm:
+            self.window._refresh_dashboard()
+            self.wait()
+            confirm.assert_not_called()
+        self.assertEqual(self.window.task_form.inputs["task_name"].get(), "RTX 4070 SUPER")
+        self.assertEqual(self.window.task_form.inputs["max_price"].get(), "3500")
+        self.assertEqual(self.window.task_table.set("0", "state"), "运行中")
+        self.assertEqual(self.window.task_table.set("0", "enabled"), "已停用")
+        self.assertTrue(all(method == "GET" for _path, method, _payload in self.calls))
+        self.calls.clear()
+        self.window.save_task()
+        self.wait()
+        self.assertIn(("/api/tasks/0", "PATCH", {"max_price": "3500", "account_strategy": "fixed", "account_state_file": "state/sample.json"}), self.calls)
+        self.assertEqual(self.tasks[0]["task_name"], "服务端新名称")
+        self.assertFalse(self.tasks[0]["enabled"])
+
+    def test_task_refresh_failure_and_deleted_task_preserve_unsaved_edit(self):
+        self.tasks = [{**task_values(), "id": 0}]
+        self.window.select_page("tasks")
+        self.wait()
+        self.window.task_table.selection_set("0")
+        self.root.update()
+        self.window.task_form.inputs["max_pages"].set("unfinished")
+        with patch("gamefixkit.market.request", side_effect=OSError("fixture secret")):
+            self.window.load_tasks(preserve_edits=True)
+            self.wait()
+        self.assertIn("过期", self.window.task_refresh_status.get())
+        self.assertTrue(self.window.task_table.exists("0"))
+        self.tasks = []
+        self.window.load_tasks(preserve_edits=True)
+        self.wait()
+        self.assertEqual(self.window.task_id, 0)
+        self.assertEqual(self.window.task_form.inputs["max_pages"].get(), "unfinished")
+        self.window.task_form.inputs["max_pages"].set("3")
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "删除"):
+            self.window.save_task()
+        self.assertFalse(self.calls)
+
+    def test_task_toggle_is_confirmed_and_does_not_save_other_edits(self):
+        self.tasks = [{**task_values(), "id": 0, "enabled": False, "cron": "*/5 * * * *", "account_strategy": "rotate"}]
+        self.window.select_page("tasks")
+        self.wait()
+        self.window.task_table.selection_set("0")
+        self.root.update()
+        self.window.task_form.inputs["max_price"].set("3500")
+        self.calls.clear()
+        with patch("gamefixkit.market.messagebox.askyesno", return_value=False):
+            self.window.toggle_task_enabled()
+        self.assertFalse(self.calls)
+        self.window.toggle_task_enabled()
+        self.wait()
+        writes = [(path, method, payload) for path, method, payload in self.calls if method != "GET"]
+        self.assertEqual(writes, [("/api/tasks/0", "PATCH", {"enabled": True, "account_strategy": "rotate", "account_state_file": None})])
+        self.assertEqual(self.window.task_form.inputs["max_price"].get(), "3500")
+        self.assertEqual(self.tasks[0]["max_price"], "")
+
+    def test_notebook_navigation_loads_page_and_hidden_workspace_does_not_poll(self):
+        self.window.tabs.select(self.window.pages["accounts"])
+        self.wait()
+        self.assertEqual(self.window.current_page, "accounts")
+        self.assertEqual(len(self.window.account_table.get_children()), 1)
+        self.window.select_page("logs")
+        self.wait()
+        self.window.active = False
+        self.calls.clear()
+        self.window._refresh_logs()
+        for page in ("tasks", "results", "dashboard"):
+            self.window.current_page = page
+            self.window._refresh_dashboard()
+        self.assertFalse(self.calls)
+
+    def test_live_results_keep_filters_page_selection_and_details_tab(self):
+        results = self.window.results
+        results.sort_by.set("价格")
+        results.sort_order.set("升序")
+        results.load_page(2)
+        self.wait()
+        results.table.selection_set("0")
+        self.root.update()
+        selected = copy.deepcopy(results.items[0])
+        added = {"商品信息": {"商品ID": "new", "商品标题": "新增候选"}}
+        self.calls.clear()
+        def changed(path, *args, **kwargs):
+            data = self.api(path, *args, **kwargs)
+            if "page=" in path:
+                data["items"] = [added, selected]
+            return data
+        with patch("gamefixkit.shopping.request", side_effect=changed):
+            self.window._refresh_dashboard()
+            self.wait()
+        self.assertEqual(results.page, 2)
+        self.assertEqual(results._selected()["商品信息"]["商品ID"], "123")
+        self.assertEqual(results.details.index(results.details.select()), 0)
+        self.assertIn("型号符合", results.reason.get("1.0", "end"))
+        self.assertIn("sort_by=price&sort_order=asc", next(path for path, _m, _p in self.calls if "page=" in path))
+        self.assertTrue(results.trend.points)
+        self.assertTrue(all(method == "GET" for _path, method, _payload in self.calls))
+        before = copy.deepcopy(results.items)
+        with patch("gamefixkit.shopping.request", side_effect=OSError("fixture secret")):
+            results.load_files(live=True)
+            self.wait()
+        self.assertEqual(results.items, before)
+        self.assertEqual(results._selected()["商品信息"]["商品ID"], "123")
+        self.assertNotIn("secret", results.status.get())
+
+    def test_live_results_clamp_removed_last_page_and_clear_deleted_result(self):
+        results = self.window.results
+        results.load_page(2)
+        self.wait()
+        self.calls.clear()
+        def fewer(path, *args, **kwargs):
+            data = self.api(path, *args, **kwargs)
+            if "page=" in path:
+                data["total_items"] = 1
+            return data
+        with patch("gamefixkit.shopping.request", side_effect=fewer):
+            results.load_files(live=True)
+            self.wait()
+        self.assertEqual(results.page, 1)
+        self.assertTrue(any("page=2" in path for path, _m, _p in self.calls))
+        self.assertTrue(any("page=1" in path for path, _m, _p in self.calls))
+        def deleted(path, *args, **kwargs):
+            return {"files": []} if path == "/api/results/files" else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.shopping.request", side_effect=deleted):
+            results.load_files(live=True)
+            self.wait()
+        self.assertEqual(results.filename.get(), "")
+        self.assertFalse(results.items)
+        self.assertFalse(results.trend.points)
+
+    def test_settings_tests_honor_clear_fields_without_saving_secrets(self):
+        self.window.loaded_settings["ai"] = {}
+        form = self.window.ai_form
+        form.inputs["OPENAI_API_KEY"].set("unsaved fixture key")
+        form.clear_fields["PROXY_URL"].set(True)
+        with patch("gamefixkit.market.request", return_value={"success": True}) as request:
+            self.window.test_settings("ai", form)
+            self.wait()
+        self.assertEqual(request.call_count, 1)
+        path, method, payload = request.call_args.args
+        self.assertEqual((path, method), ("/api/settings/ai/test", "POST"))
+        self.assertEqual(payload["OPENAI_API_KEY"], "unsaved fixture key")
+        self.assertEqual(payload["PROXY_URL"], "")
+        self.assertTrue(form.modified())
+        self.assertNotIn("fixture key", self.window.status.get())
+        form.clear_fields["OPENAI_API_KEY"].set(True)
+        with patch("gamefixkit.market.request") as request, self.assertRaisesRegex(ValueError, "回退"):
+            self.window.test_settings("ai", form)
+        request.assert_not_called()
+        self.window.loaded_settings["notifications"] = {}
+        self.window.notifications_form.clear_fields["BARK_URL"].set(True)
+        with patch("gamefixkit.market.request", return_value={"results": {"bark": {"success": False}}}) as request:
+            self.window.test_settings("notifications", self.window.notifications_form)
+            self.wait()
+        self.assertEqual(request.call_args.args[2]["settings"]["BARK_URL"], "")
+        self.assertNotIn("NTFY_TOPIC_URL", request.call_args.args[2]["settings"])
+
+    def test_blacklist_multiline_confirm_cancel_and_empty_rules(self):
+        results = self.window.results
+        path = f"/api/results/{shopping.EXAMPLE}/blacklist-rules"
+        def api(endpoint, method="GET", payload=None, **kwargs):
+            if endpoint == path:
+                self.calls.append((endpoint, method, copy.deepcopy(payload)))
+                return {"keywords": ["维修", "配件"]}
+            return self.api(endpoint, method, payload, **kwargs)
+        for value in (None, ["维修", "配件"], []):
+            with self.subTest(value=value), patch("gamefixkit.shopping.request", side_effect=api), \
+                    patch("gamefixkit.shopping.BlacklistEditor") as editor:
+                editor.return_value.result = value
+                self.calls.clear()
+                results.edit_blacklist()
+                self.wait()
+            self.assertFalse(results.blacklist_editing)
+            writes = [(method, payload) for endpoint, method, payload in self.calls if endpoint == path and method != "GET"]
+            self.assertEqual(writes, [] if value is None else [("PUT", {"keywords": value})])
+
+    def test_generation_progress_can_resume_and_does_not_overwrite_a_new_draft(self):
+        values = task_values()
+        values.update(decision_mode="ai", description="原始需求", enabled=False)
+        self.window.generated_form = values.copy()
+        self.window.generated_payload = market.task_payload(values)
+        self.window.task_form.set(values)
+        self.window._show_generation({"job": {"job_id": "demo", "status": "running", "steps": [
+            {"key": "llm", "status": "running"}]}})
+        self.assertIn("调用 AI 生成标准：进行中", self.window.generation_text.get("1.0", "end"))
+        self.window.generation_window.destroy()
+        with patch("gamefixkit.market.request", side_effect=OSError("fixture secret")):
+            self.window.generation_progress()
+            self.wait()
+        self.assertEqual(self.window.job_id, "demo")
+        self.assertIn("状态读取中断", self.window.generation_details)
+        self.assertNotIn("secret", self.window.generation_details)
+        self.window.task_form.inputs["task_name"].set("另一份草稿")
+        self.window.task_form.inputs["max_pages"].set("unfinished")
+        self.tasks = [{**values, "id": 0}]
+        def completed(path, *args, **kwargs):
+            return {"job": {"job_id": "demo", "status": "completed", "task": {"id": 0}}} if path.endswith("/generate-jobs/demo") else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.market.request", side_effect=completed):
+            self.window.generation_progress()
+            self.wait()
+        self.assertIsNone(self.window.job_id)
+        self.assertIsNone(self.window.task_id)
+        self.assertEqual(self.window.task_form.inputs["task_name"].get(), "另一份草稿")
+        self.assertEqual(self.window.task_form.inputs["max_pages"].get(), "unfinished")
+        self.assertTrue(self.window.task_table.exists("0"))
+
+    def test_generation_rejects_other_jobs_and_reports_schedule_failure_without_retry(self):
+        values = task_values()
+        self.window.generated_form = values.copy()
+        self.window.generated_payload = market.task_payload(values)
+        self.window._show_generation({"job": {"job_id": "demo", "status": "queued"}})
+        with self.assertRaises(ValueError):
+            self.window._show_generation({"job": {"job_id": "other", "status": "completed", "task": {"id": 0}}})
+        self.assertEqual(self.window.job_id, "demo")
+        with patch("gamefixkit.market.request", side_effect=OSError("fixture secret")) as request:
+            self.window._show_generation({"job": {"job_id": "demo", "status": "completed", "task": {"id": 0}}})
+            self.wait()
+        self.assertEqual(request.call_count, 1)
+        self.assertIn("设置未确认", self.window.generation_details)
+        self.assertNotIn("secret", self.window.generation_details)
 
     def test_invalid_price_insights_recovers_and_rule_hidden_item_cannot_restore(self):
         results = self.window.results
@@ -790,7 +1056,7 @@ class MarketWindowTests(unittest.TestCase):
     def test_ai_generation_progress_uses_job_endpoint(self):
         values = task_values()
         values.update(decision_mode="ai", description="型号 RTX 4070 SUPER，外观完整",
-                      enabled=False, cron="*/5 * * * *")
+                      enabled=False, cron="*/5 * * * *", account_strategy="fixed", account_state_file="state/sample.json")
         self.window.task_form.set(values)
         def generated(path, method="GET", payload=None, **kwargs):
             if path == "/api/tasks/generate":
@@ -809,6 +1075,8 @@ class MarketWindowTests(unittest.TestCase):
             self.assertIsNone(self.window.job_id)
             self.assertFalse(self.tasks[0]["enabled"])
             self.assertEqual(self.tasks[0]["cron"], "*/5 * * * *")
+            self.assertEqual(self.tasks[0]["account_strategy"], "fixed")
+            self.assertEqual(self.tasks[0]["account_state_file"], "state/sample.json")
 
     def test_service_start_is_explicit_and_loopback_only(self):
         with patch("gamefixkit.market.Path.is_file", return_value=True), \

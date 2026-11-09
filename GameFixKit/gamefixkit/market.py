@@ -100,6 +100,48 @@ ROTATION_FIELDS = (
 )
 
 
+def task_schedule(task, now=None):
+    if not task.get("cron"):
+        return "手动运行"
+    if not task.get("enabled"):
+        return "已停用"
+    try:
+        scheduled = datetime.fromisoformat(task["next_run_at"]).astimezone()
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return "等待调度"
+    seconds = int((scheduled - (now or datetime.now().astimezone())).total_seconds())
+    if seconds <= 0:
+        remaining = "即将执行"
+    else:
+        days, seconds = divmod(seconds, 86400)
+        hours, seconds = divmod(seconds, 3600)
+        minutes, seconds = divmod(seconds, 60)
+        remaining = f"{days}天 {hours:02}:{minutes:02}:{seconds:02}" if days else f"{hours:02}:{minutes:02}:{seconds:02}"
+    return f"{scheduled:%m-%d %H:%M:%S} · {remaining}"
+
+
+def generation_summary(job):
+    statuses = {"queued": "排队中", "running": "生成中", "completed": "已生成", "failed": "生成失败"}
+    step_states = {"pending": "等待", "running": "进行中", "completed": "完成", "failed": "失败"}
+    labels = {"prepare": "接收创建请求", "reference": "读取参考文件", "prompt": "构建提示词",
+              "llm": "调用 AI 生成标准", "persist": "保存分析标准", "task": "创建任务记录"}
+    if (not isinstance(job, dict) or not isinstance(job.get("job_id"), str) or not job["job_id"]
+            or len(job["job_id"]) > 128 or not isinstance(job.get("status"), str) or job["status"] not in statuses):
+        raise ValueError("无效的生成状态")
+    steps = job.get("steps", [])
+    if not isinstance(steps, list) or len(steps) > 32:
+        raise ValueError("无效的生成步骤")
+    lines = [statuses[job["status"]]]
+    for step in steps:
+        if (not isinstance(step, dict) or not isinstance(step.get("key"), str)
+                or not isinstance(step.get("status"), str) or step["status"] not in step_states):
+            raise ValueError("无效的生成步骤")
+        lines.append(f"{labels.get(step['key'], '其他步骤')}：{step_states[step['status']]}")
+    if job["status"] == "failed":
+        lines.append("请检查模型设置和监控日志；原始错误可能包含敏感信息，不在此显示。")
+    return "\n\n".join(lines)
+
+
 def task_optimisation(summary):
     for key in ("total_items", "recommended_items"):
         if type(summary.get(key)) is not int or summary[key] < 0:
@@ -137,6 +179,18 @@ def task_payload(values):
         values[key] = values[key] or None
     if values["account_strategy"] == "fixed" and not values["account_state_file"]:
         raise ValueError("固定账号策略需要选择闲鱼账号")
+    return values
+
+
+def task_patch(task, changes):
+    # Upstream TaskUpdate turns omitted account fields into auto/None, so preserve them explicitly.
+    account = task.get("account_state_file") or None
+    values = {"account_state_file": account,
+              "account_strategy": task.get("account_strategy") or ("fixed" if account else "auto"), **changes}
+    if (values["account_strategy"] not in ("auto", "fixed", "rotate")
+            or (values["account_state_file"] is not None and not isinstance(values["account_state_file"], str))
+            or (values["account_strategy"] == "fixed" and not values["account_state_file"])):
+        raise ValueError("任务账号策略无效，请重新读取任务后重试")
     return values
 
 
@@ -419,12 +473,17 @@ class MonitorPanel(ttk.Frame):
         self.pages = {}
         self.loaded_pages = {"results"}
         self.current_page = "results"
+        self.active = True
         self.opened_prompt_content = ""
         self.job_timer = None
         self.log_timer = None
         self.dashboard_timer = None
+        self.schedule_timer = None
         self.job_id = None
         self.generated_payload = None
+        self.generated_form = None
+        self.generation_details = ""
+        self.generation_window = None
         self.service_process = None
         header = ttk.Frame(self, padding=(12, 10))
         header.grid(row=0, column=0, sticky="ew")
@@ -452,6 +511,9 @@ class MonitorPanel(ttk.Frame):
                                       style="Muted.TLabel", wraplength=760)
         self.status_label.grid(row=3, column=0, sticky="ew")
         self.bind("<Configure>", lambda e: self.status_label.configure(wraplength=max(360, e.width - 24)))
+        self.tabs.bind("<<NotebookTabChanged>>", self._tab_selected)
+        self._schedule_dashboard()
+        self._tick_schedules()
 
     @staticmethod
     def page_description(key):
@@ -471,6 +533,11 @@ class MonitorPanel(ttk.Frame):
             }
             self.loaded_pages.add(key)
             self._action(loaders[key])
+
+    def _tab_selected(self, _event=None):
+        key = next((key for key, page in self.pages.items() if str(page) == self.tabs.select()), None)
+        if key is not None and key != self.current_page:
+            self.select_page(key)
 
     def confirm_close(self):
         dirty = any(form.modified() for form in self.forms)
@@ -533,6 +600,8 @@ class MonitorPanel(ttk.Frame):
             self.after_cancel(self.log_timer)
         if self.dashboard_timer is not None:
             self.after_cancel(self.dashboard_timer)
+        if self.schedule_timer is not None:
+            self.after_cancel(self.schedule_timer)
         super().destroy()
 
     def _tab(self, key):
@@ -680,19 +749,30 @@ class MonitorPanel(ttk.Frame):
         commands = (("刷新任务", self.load_tasks), ("新建任务", self.new_task),
                               ("保存任务", self.save_task), ("启动一次", lambda: self.task_action("start")),
                               ("停止任务", lambda: self.task_action("stop")), ("删除任务", self.delete_task),
-                              ("生成进度", self.generation_progress), ("查看任务结果", self.open_task_results))
+                              ("生成进度", self.generation_progress), ("查看任务结果", self.open_task_results),
+                              ("启用/停用任务", self.toggle_task_enabled), ("刷新状态", lambda: self.load_tasks(preserve_edits=True)))
         for index, (label, action) in enumerate(commands):
             self._button(bar, label, action, grid=(index // 4, index % 4))
+        self.auto_tasks = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="自动刷新状态", variable=self.auto_tasks,
+                        command=self._schedule_dashboard).grid(row=2, column=2, columnspan=2, sticky="w", padx=6)
         split = ttk.PanedWindow(pane, orient="horizontal")
         split.grid(row=1, column=0, sticky="nsew")
         left = ttk.Frame(split)
-        self.task_table = ttk.Treeview(left, columns=("name", "state", "recommended"), height=4, show="headings", selectmode="browse")
+        self.task_table = ttk.Treeview(left, columns=("name", "state", "recommended", "enabled", "schedule"), height=4, show="headings", selectmode="browse")
         self.task_table.heading("name", text="任务")
         self.task_table.heading("state", text="运行状态")
         self.task_table.heading("recommended", text="推荐数")
         self.task_table.column("name", width=210)
         self.task_table.column("state", width=85)
         self.task_table.column("recommended", width=65, stretch=False)
+        self.task_table.heading("enabled", text="启用状态")
+        self.task_table.column("enabled", width=75, stretch=False)
+        self.task_table.heading("schedule", text="下次执行 / 剩余时间")
+        self.task_table.column("schedule", width=290, stretch=False)
+        task_vertical = ttk.Scrollbar(left, command=self.task_table.yview)
+        self.task_table.configure(yscrollcommand=task_vertical.set)
+        task_vertical.pack(side="right", fill="y")
         task_scroll = ttk.Scrollbar(left, orient="horizontal", command=self.task_table.xview)
         task_scroll.pack(side="bottom", fill="x")
         self.task_table.configure(xscrollcommand=task_scroll.set)
@@ -709,6 +789,8 @@ class MonitorPanel(ttk.Frame):
         split.add(self.task_form, weight=3)
         ttk.Label(pane, text="保存带有 Cron 的启用任务会安排定时采集；「启动一次」会访问闲鱼。",
                   padding=(0, 8), wraplength=600).grid(row=2, column=0, sticky="w")
+        self.task_refresh_status = tk.StringVar(value="状态每 15 秒读取；列表下次执行时间由监控服务提供。")
+        ttk.Label(pane, textvariable=self.task_refresh_status, style="Muted.TLabel", wraplength=600).grid(row=3, column=0, sticky="w")
 
     def _task_mode_changed(self):
         mode = self.task_form.choices["decision_mode"].get(self.task_form.inputs["decision_mode"].get())
@@ -716,37 +798,52 @@ class MonitorPanel(ttk.Frame):
         for key in ("description", "analyze_images", "ai_prompt_base_file", "ai_prompt_criteria_file"):
             self.task_form.show_field(key, mode == "ai")
 
-    def load_tasks(self):
-        if self.task_form.modified() and not messagebox.askyesno(
+    def load_tasks(self, *, preserve_edits=False):
+        if not preserve_edits and self.task_form.modified() and not messagebox.askyesno(
                 "刷新会丢弃编辑", "任务有未保存修改，确认重新读取？", parent=self):
             return
-        self._run(lambda: (request("/api/tasks"), request("/api/accounts")), self._show_tasks)
+        self._run(lambda: (request("/api/tasks"), request("/api/accounts")),
+                  lambda data: self._show_tasks(data, preserve_edits=preserve_edits, refresh_dashboard=not preserve_edits),
+                  failed=lambda: self.task_refresh_status.set("刷新失败，任务状态可能已过期；编辑内容已保留。"))
 
-    def _show_tasks(self, data, *, refresh_dashboard=True):
+    def _show_tasks(self, data, *, refresh_dashboard=True, preserve_edits=False):
         tasks, accounts = data
         if not isinstance(tasks, list) or not isinstance(accounts, list):
             raise ValueError("无效列表")
         if (any(not isinstance(task, dict) or type(task.get("id")) is not int or task["id"] < 0
-                or not isinstance(task.get("task_name"), str) for task in tasks)
+                or not isinstance(task.get("task_name"), str)
+                or any(key in task and type(task[key]) is not bool for key in ("enabled", "is_running"))
+                or any(task.get(key) is not None and not isinstance(task[key], str) for key in ("cron", "next_run_at")) for task in tasks)
                 or any(not isinstance(account, dict) or not isinstance(account.get("name"), str)
                        or not isinstance(account.get("path"), str) for account in accounts)):
             raise ValueError("无效的任务或账号记录")
         if len({task["id"] for task in tasks}) != len(tasks):
             raise ValueError("任务 ID 重复")
+        keep_form = preserve_edits and (self.task_id is None or self.task_form.modified())
+        recommended = {key: self.task_table.set(key, "recommended") for key in self.task_table.get_children()}
         self.tasks = tasks
         self.task_table.delete(*self.task_table.get_children())
         for task in tasks:
-            self.task_table.insert("", "end", iid=str(task["id"]), values=(task["task_name"], "运行中" if task.get("is_running") else "已停止", "—"))
+            self.task_table.insert("", "end", iid=str(task["id"]), values=(task["task_name"], "运行中" if task.get("is_running") else "已停止",
+                                   recommended.get(str(task["id"]), "—"), "已启用" if task.get("enabled") else "已停用", task_schedule(task)))
         choices = {"自动选择": ""}
         choices.update({account["name"]: account["path"] for account in accounts})
+        if keep_form:
+            label = self.task_form.inputs["account_state_file"].get()
+            value = self.task_form.choices["account_state_file"].get(label)
+            if value:
+                choices[label] = value
         self.task_form.set_choices("account_state_file", choices)
         if self.task_id is not None and self.task_table.exists(str(self.task_id)):
             self.task_table.selection_set(str(self.task_id))
-            self.task_form.set(next(task for task in tasks if task["id"] == self.task_id))
-            self.select_task()
-        else:
+            if not keep_form:
+                self.task_form.set(next(task for task in tasks if task["id"] == self.task_id))
+        elif not preserve_edits:
             self.new_task(force=True)
-        self.status.set(f"已读取 {len(tasks)} 个任务。选择任务编辑，或创建新的选品任务。")
+        self.status.set(f"已读取 {len(tasks)} 个任务；" + ("编辑内容已保留。" if preserve_edits else "选择任务编辑，或创建新的选品任务。"))
+        if preserve_edits and self.task_id is not None and not self.task_table.exists(str(self.task_id)):
+            self.status.set("正在编辑的任务已被删除；编辑内容已保留，可复制后新建任务。")
+        self.task_refresh_status.set(self.status.get())
         if refresh_dashboard:
             self.load_dashboard()
 
@@ -765,17 +862,31 @@ class MonitorPanel(ttk.Frame):
         if self.dashboard_timer is not None:
             self.after_cancel(self.dashboard_timer)
             self.dashboard_timer = None
-        if self.auto_dashboard.get():
+        if self.auto_dashboard.get() or self.auto_tasks.get() or self.results.auto_refresh.get():
             self.dashboard_timer = self.after(15000, self._refresh_dashboard)
 
     def _refresh_dashboard(self):
         if self.dashboard_timer is not None:
             self.after_cancel(self.dashboard_timer)
         self.dashboard_timer = None
-        if self.current_page == "dashboard" and not self.busy and self.auto_dashboard.get():
-            self.load_dashboard()
-        else:
-            self._schedule_dashboard()
+        if self.active and not self.busy and not self.results.busy:
+            if self.current_page == "dashboard" and self.auto_dashboard.get():
+                self.load_dashboard()
+            elif self.current_page == "tasks" and self.auto_tasks.get():
+                self.load_tasks(preserve_edits=True)
+            elif self.current_page == "results" and self.results.auto_refresh.get():
+                self.results.load_files(live=True)
+        self._schedule_dashboard()
+
+    def _tick_schedules(self):
+        if self.schedule_timer is not None:
+            self.after_cancel(self.schedule_timer)
+        self.schedule_timer = None
+        if self.active and self.current_page == "tasks":
+            for task in self.tasks:
+                if self.task_table.exists(str(task["id"])):
+                    self.task_table.set(str(task["id"]), "schedule", task_schedule(task))
+        self.schedule_timer = self.after(1000, self._tick_schedules)
 
     def _show_dashboard(self, data):
         summary = data["summary"]
@@ -934,26 +1045,41 @@ class MonitorPanel(ttk.Frame):
             self.status.set(f"正在编辑「{task['task_name']}」")
 
     def save_task(self):
-        payload = task_payload(self.task_form.get())
-        if payload["enabled"] and payload["cron"] and not messagebox.askyesno(
+        values = self.task_form.get()
+        payload = task_payload(values)
+        task_id = self.task_id
+        original = next((task for task in self.tasks if task["id"] == task_id), None)
+        if task_id is not None:
+            if original is None:
+                raise ValueError("任务已被删除，请保留所需内容后新建任务")
+            payload = {key: value for key, value in payload.items() if values[key] != self.task_form.clean_values[key]}
+            if not payload:
+                self.status.set("没有待保存的任务修改。")
+                return
+        enabled = payload.get("enabled", original.get("enabled") if original else False)
+        cron = payload.get("cron", original.get("cron") if original else None)
+        if enabled and cron and not messagebox.askyesno(
                 "启用定时采集", "保存后会按定时规则访问闲鱼。继续保存？", parent=self):
             return
-        task_id = self.task_id
         if task_id is None and payload["decision_mode"] == "ai":
             if self.job_id:
                 raise ValueError("已有 AI 任务正在生成，请等待完成")
             if messagebox.askyesno("生成 AI 任务", "将调用已配置的模型生成选品标准，可能产生 API 费用。继续？", parent=self):
                 self.generated_payload = payload
+                self.generated_form = values
+                self.generation_details = ""
                 # The generation endpoint enables tasks; apply scheduling only after the job completes.
                 generated = {**payload, "cron": None}
                 self._run(lambda: request("/api/tasks/generate", "POST", generated), self._show_generation)
             return
         endpoint = "/api/tasks/" if task_id is None else f"/api/tasks/{task_id}"
-        original = next((task for task in self.tasks if task["id"] == task_id), {})
-        regenerates = task_id is not None and payload["decision_mode"] == "ai" and (
-            original.get("decision_mode") != "ai" or payload["description"] != original.get("description"))
+        regenerates = task_id is not None and payload.get("decision_mode", original.get("decision_mode")) == "ai" and (
+            ("decision_mode" in payload and original.get("decision_mode") != "ai")
+            or ("description" in payload and payload["description"] != original.get("description")))
         if regenerates and not messagebox.askyesno("重新生成 AI 标准", "更改 AI 需求会调用模型重新生成标准，可能产生 API 费用。继续？", parent=self):
             return
+        if task_id is not None:
+            payload = task_patch(original, payload)
         def saved(result):
             self.task_id = result["task"]["id"]
             self.task_form.mark_clean()
@@ -963,15 +1089,40 @@ class MonitorPanel(ttk.Frame):
 
     def _show_generation(self, data):
         job = data["job"]
+        details = generation_summary(job)
+        if self.job_id is not None and job["job_id"] != self.job_id:
+            raise ValueError("生成作业与当前请求不匹配")
+        if job["status"] == "completed" and (
+                not isinstance(job.get("task"), dict) or type(job["task"].get("id")) is not int
+                or job["task"]["id"] < 0 or self.generated_payload is None):
+            raise ValueError("无效的生成任务")
+        first = not self.generation_details
+        self.generation_details = details
+        if first:
+            self._open_generation_view()
+        self._render_generation()
+        if self.job_timer is not None:
+            self.after_cancel(self.job_timer)
+            self.job_timer = None
         self.job_id = job["job_id"]
         if job["status"] == "completed":
             self.job_id = None
-            self.task_id = job["task"]["id"]
+            task_id = job["task"]["id"]
             payload = self.generated_payload
-            self.task_form.mark_clean()
-            self._run(lambda: request(f"/api/tasks/{self.task_id}", "PATCH",
-                                      {"enabled": payload["enabled"], "cron": payload["cron"]}),
-                      lambda _r: self.load_tasks())
+            def configured(_result):
+                try:
+                    unchanged = self.task_id is None and self.task_form.get() == self.generated_form
+                except ValueError:
+                    unchanged = False
+                if unchanged:
+                    self.task_id = task_id
+                    self.task_form.mark_clean()
+                self.load_tasks(preserve_edits=True)
+            def failed():
+                self.generation_details += "\n\n任务已生成，但启用/定时设置未确认应用成功。请刷新任务核对，避免重复创建。"
+                self._render_generation()
+            self._run(lambda: request(f"/api/tasks/{task_id}", "PATCH",
+                                      task_patch(payload, {"enabled": payload["enabled"], "cron": payload["cron"]})), configured, failed=failed)
         elif job["status"] == "failed":
             self.job_id = None
             self.status.set("AI 任务生成失败，请检查模型设置和监控日志。")
@@ -979,17 +1130,51 @@ class MonitorPanel(ttk.Frame):
             self.status.set("AI 选品标准生成中，请稍候…")
             self.job_timer = self.after(1500, self._generation_status)
 
+    def _open_generation_view(self):
+        if self.generation_window is not None and self.generation_window.winfo_exists():
+            self.generation_window.deiconify()
+            self.generation_window.lift()
+            return
+        self.generation_window = tk.Toplevel(self)
+        self.generation_window.title("AI 任务生成进度")
+        self.generation_window.geometry("500x420")
+        self.generation_window.minsize(360, 300)
+        frame = ttk.Frame(self.generation_window, padding=12)
+        frame.pack(fill="both", expand=True)
+        self.generation_text = tk.Text(frame, width=32, height=10, wrap="word", state="disabled")
+        scroll = ttk.Scrollbar(frame, command=self.generation_text.yview)
+        self.generation_text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.generation_text.pack(fill="both", expand=True)
+        ttk.Button(self.generation_window, text="刷新进度", command=lambda: self._action(self.generation_progress)).pack(pady=(0, 12))
+
+    def _render_generation(self):
+        if self.generation_window is not None and self.generation_window.winfo_exists():
+            self.generation_text.configure(state="normal")
+            self.generation_text.delete("1.0", "end")
+            self.generation_text.insert("1.0", self.generation_details)
+            self.generation_text.configure(state="disabled")
+
+    def _generation_failed(self):
+        self.generation_details += "\n\n状态读取中断；可点「刷新进度」重试读取，不要重复创建任务。"
+        self._render_generation()
+
     def _generation_status(self):
         self.job_timer = None
         if self.busy:
             self.job_timer = self.after(1500, self._generation_status)
         else:
             job_id = self.job_id
-            self._run(lambda: request("/api/tasks/generate-jobs/" + quote(job_id, safe="")), self._show_generation)
+            self._run(lambda: request("/api/tasks/generate-jobs/" + quote(job_id, safe="")), self._show_generation,
+                      failed=self._generation_failed)
 
     def generation_progress(self):
-        if not self.job_id:
+        if not self.job_id and not self.generation_details:
             raise ValueError("当前没有正在生成的 AI 任务")
+        self._open_generation_view()
+        self._render_generation()
+        if not self.job_id:
+            return
         if self.job_timer is not None:
             self.after_cancel(self.job_timer)
             self.job_timer = None
@@ -1003,7 +1188,21 @@ class MonitorPanel(ttk.Frame):
             raise ValueError("请先保存任务修改，再启动采集")
         if action == "start" and not messagebox.askyesno("启动采集", "将使用已导入的闲鱼账号运行当前任务。继续？", parent=self):
             return
-        self._run(lambda: request(f"/api/tasks/{action}/{task_id}", "POST"), lambda _r: self.load_tasks())
+        self._run(lambda: request(f"/api/tasks/{action}/{task_id}", "POST"), lambda _r: self.load_tasks(preserve_edits=True))
+
+    def toggle_task_enabled(self):
+        task = next((task for task in self.tasks if task["id"] == self.task_id), None)
+        if task is None:
+            raise ValueError("请先选择仍存在的任务")
+        enabled = not task.get("enabled", False)
+        message = ("启用后将恢复已有 Cron 定时采集。" if enabled and task.get("cron") else
+                   "启用任务后仍需手动启动采集。" if enabled else "停用将取消定时调度，不会停止已经运行的采集；可另点「停止任务」。")
+        if not messagebox.askyesno("启用/停用任务", message + "只更改已保存任务的启用状态。继续？", parent=self):
+            return
+        task_id = task["id"]
+        payload = task_patch(task, {"enabled": enabled})
+        self._run(lambda: request(f"/api/tasks/{task_id}", "PATCH", payload),
+                  lambda _r: self.load_tasks(preserve_edits=True))
 
     def delete_task(self):
         if self.task_id is None:
@@ -1232,7 +1431,10 @@ class MonitorPanel(ttk.Frame):
     def test_settings(self, section, form):
         if section not in self.loaded_settings:
             raise ValueError("请先读取设置")
-        values = {key: value for key, value in form.get().items() if value != ""}
+        if section == "ai" and form.clear_fields["OPENAI_API_KEY"].get():
+            raise ValueError("原服务的模型测试会回退到已保存的 API Key；请先保存清除结果，再测试。")
+        values = {key: value for key, value in form.get().items()
+                  if key not in form.clear_fields or value or form.clear_fields[key].get()}
         payload = {"settings": values} if section == "notifications" else values
         if section == "notifications" and self.notification_channel.get() != "全部已配置渠道":
             payload["channel"] = self.notification_channel.get()
@@ -1282,7 +1484,7 @@ class MonitorPanel(ttk.Frame):
         if self.log_timer is not None:
             self.after_cancel(self.log_timer)
         self.log_timer = None
-        if self.auto_logs.get() and self.current_page == "logs" and not self.busy and self.log_task.current() >= 0:
+        if self.active and self.auto_logs.get() and self.current_page == "logs" and not self.busy and self.log_task.current() >= 0:
             self.load_logs(live=True)
         self._schedule_logs()
 

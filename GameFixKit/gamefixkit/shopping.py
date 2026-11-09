@@ -7,6 +7,7 @@ import io
 import math
 import os
 import queue
+import re
 import threading
 import tempfile
 import tkinter as tk
@@ -258,6 +259,22 @@ def product_images(record):
     return urls[:32]
 
 
+class BlacklistEditor(simpledialog.Dialog):
+    def __init__(self, parent, keywords):
+        self.keywords = keywords
+        super().__init__(parent, title="商品屏蔽词")
+
+    def body(self, parent):
+        ttk.Label(parent, text="每行一个词，也支持逗号分隔；清空后确认可移除所有屏蔽词。", wraplength=400).pack(anchor="w", pady=(0, 8))
+        self.editor = tk.Text(parent, width=48, height=10, wrap="word")
+        self.editor.insert("1.0", "\n".join(self.keywords))
+        self.editor.pack(fill="both", expand=True)
+        return self.editor
+
+    def apply(self):
+        self.result = list(dict.fromkeys(word.strip() for word in re.split(r"[\n,，]+", self.editor.get("1.0", "end-1c")) if word.strip()))
+
+
 class ProductImages(tk.Toplevel):
     def __init__(self, owner, record, urls):
         super().__init__(owner)
@@ -356,6 +373,8 @@ class ShoppingPanel(ttk.Frame):
         self.gallery = None
         self.sort_by = tk.StringVar(value="采集时间")
         self.sort_order = tk.StringVar(value="降序")
+        self.auto_refresh = tk.BooleanVar(value=True)
+        self.blacklist_editing = False
 
         bar = ttk.Frame(self, padding=8)
         bar.grid(row=0, column=0, sticky="ew")
@@ -386,6 +405,7 @@ class ShoppingPanel(ttk.Frame):
             self.sort_selectors.append(selector)
         self.image_preview = ttk.Button(sorting, text="查看商品图片", command=self.open_images)
         self.image_preview.pack(side="right")
+        ttk.Checkbutton(sorting, text="自动刷新", variable=self.auto_refresh).pack(side="right", padx=8)
 
         columns = ("title", "price", "published")
         split = ttk.PanedWindow(self, orient="horizontal")
@@ -524,25 +544,59 @@ class ShoppingPanel(ttk.Frame):
         if self._selected().get("_hidden_reason") in {"rule", "expired"}:
             self.item_actions[1].configure(state="disabled")
 
-    def load_files(self):
+    def load_files(self, live=False):
+        if self.busy or self.blacklist_editing:
+            return
+        current = self.filename.get()
+        page = self.page
+        filters = self._filters()
+        item = self._selected().get("商品信息")
+        selected_id = item.get("商品ID") if isinstance(item, dict) else None
+        scroll_position = self.table.yview()[0]
         def fetch():
             files = result_files()
             try:
                 tasks = request("/api/tasks")
             except (OSError, ValueError, http.client.HTTPException):
                 tasks = []
-            return files, result_file_labels(files, tasks)
+            labels = result_file_labels(files, tasks)
+            filename = current if current in files else EXAMPLE if EXAMPLE in files else files[0] if files else ""
+            if live and filename:
+                target_page = page if filename == current else 1
+                records, pages = result_page(filename, target_page, **filters)
+                if target_page > pages:
+                    target_page = pages
+                    records, pages = result_page(filename, target_page, **filters)
+                insights = request(f"/api/results/{quote(filename, safe='')}/insights")
+                return files, labels, filename, (target_page, records, pages), insights
+            return files, labels, filename, None, None
         def display(data):
-            files, labels = data
+            files, labels, filename, result, insights = data
+            if live and result is not None:
+                self._show_insights(insights, select_chart=False)
             self.file_labels = labels
             self.files.configure(values=tuple(labels))
+            self.filename.set(filename)
+            if self.chart_window is not None and self.chart_window.winfo_exists():
+                self.chart_window.title(f"价格曲线 · {filename}")
             if files:
-                current = self.filename.get()
-                self.filename.set(current if current in files else EXAMPLE if EXAMPLE in files else files[0])
-                self.load_page(1)
+                if live:
+                    self.result_label.set(next(label for label, value in labels.items() if value == filename))
+                    self._show_page(*result)
+                    if filename == current:
+                        for index, record in enumerate(self.items):
+                            item = record.get("商品信息")
+                            if selected_id is not None and isinstance(item, dict) and item.get("商品ID") == selected_id:
+                                self.table.selection_set(str(index))
+                                break
+                        self.table.yview_moveto(scroll_position)
+                    self.show_reason()
+                    self.status.set(f"已自动刷新 · 第 {self.page} / {self.pages} 页")
+                else:
+                    self.load_page(1)
             else:
-                self.filename.set("")
                 self.result_label.set("")
+                self._clear_insights()
                 self._show_page(1, [], 1)
                 self.status.set("还没有商品结果。先到「监控任务」新建并运行选品任务。")
 
@@ -571,12 +625,15 @@ class ShoppingPanel(ttk.Frame):
         self.result_label.set(next((label for label, value in self.file_labels.items() if value == filename), filename))
         filters = self._filters()
         self._show_page(1, [], 1)
+        self._clear_insights()
+        self._start(lambda: result_page(filename, page, **filters), lambda result: self._show_page(page, *result))
+
+    def _clear_insights(self):
         self.insights.configure(state="normal")
         self.insights.delete("1.0", "end")
         self.insights.insert("1.0", "点击「读取价格趋势」查看当前结果集的市场价格和历史趋势。")
         self.insights.configure(state="disabled")
         self._set_trend([])
-        self._start(lambda: result_page(filename, page, **filters), lambda result: self._show_page(page, *result))
 
     def _show_page(self, page, records, pages):
         self.table.delete(*self.table.get_children())
@@ -682,37 +739,44 @@ class ShoppingPanel(ttk.Frame):
             return
         path = f"/api/results/{quote(filename, safe='')}/blacklist-rules"
         def edit(data):
-            value = simpledialog.askstring("商品屏蔽词", "命中这些词的商品将被过滤，用逗号分隔。",
-                                           initialvalue=",".join(data["keywords"]), parent=self)
+            keywords = data["keywords"]
+            if not isinstance(keywords, list) or any(not isinstance(word, str) for word in keywords):
+                raise ValueError("屏蔽词格式无效")
+            self.blacklist_editing = True
+            try:
+                value = BlacklistEditor(self, keywords).result
+            finally:
+                self.blacklist_editing = False
             if value is not None:
-                keywords = [word.strip() for word in value.replace("，", ",").split(",") if word.strip()]
-                self._start(lambda: request(path, "PUT", {"keywords": keywords}), lambda _r: self.load_page(1))
+                self._start(lambda: request(path, "PUT", {"keywords": value}), lambda _r: self.load_page(1))
         self._start(lambda: request(path), edit)
 
     def load_insights(self):
         if self.busy or not self.filename.get():
             return
         path = f"/api/results/{quote(self.filename.get(), safe='')}/insights"
-        def show(data):
-            if not isinstance(data, dict):
-                raise ValueError("价格趋势格式无效")
-            points = parse_price_trend(data.get("daily_trend"))
-            snapshot = data.get("latest_snapshot_at")
-            if snapshot is not None and not isinstance(snapshot, str):
-                raise ValueError("价格快照时间无效")
-            text = "当前市场\n" + price_summary_text(data.get("market_summary", {}))
-            text += "\n\n历史统计\n" + price_summary_text(data.get("history_summary", {}))
-            daily = sorted(data["daily_trend"], key=lambda point: point["day"])
-            text += "\n\n每日统计\n" + ("\n\n".join(point["day"] + "\n" + price_summary_text(point) for point in daily) or "暂无每日数据")
-            text += f"\n\n最近快照：{snapshot or '暂无'}"
-            self.insights.configure(state="normal")
-            self.insights.delete("1.0", "end")
-            self.insights.insert("1.0", text)
-            self.insights.configure(state="disabled")
-            self._set_trend(points)
+        self._start(lambda: request(path), self._show_insights)
+
+    def _show_insights(self, data, *, select_chart=True):
+        if not isinstance(data, dict):
+            raise ValueError("价格趋势格式无效")
+        points = parse_price_trend(data.get("daily_trend"))
+        snapshot = data.get("latest_snapshot_at")
+        if snapshot is not None and not isinstance(snapshot, str):
+            raise ValueError("价格快照时间无效")
+        text = "当前市场\n" + price_summary_text(data.get("market_summary", {}))
+        text += "\n\n历史统计\n" + price_summary_text(data.get("history_summary", {}))
+        daily = sorted(data["daily_trend"], key=lambda point: point["day"])
+        text += "\n\n每日统计\n" + ("\n\n".join(point["day"] + "\n" + price_summary_text(point) for point in daily) or "暂无每日数据")
+        text += f"\n\n最近快照：{snapshot or '暂无'}"
+        self.insights.configure(state="normal")
+        self.insights.delete("1.0", "end")
+        self.insights.insert("1.0", text)
+        self.insights.configure(state="disabled")
+        self._set_trend(points)
+        if select_chart:
             self.details.select(2)
             self.status.set("价格曲线已更新。可点击日期或用方向键查看，详情见「价格统计」。")
-        self._start(lambda: request(path), show)
 
     def _set_trend(self, points):
         self.trend.set_points(points)
