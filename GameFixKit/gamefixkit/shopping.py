@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from urllib.parse import quote, urlencode, urlsplit
 
 from .theme import COLORS, FONT
+from . import media
 
 
 EXAMPLE = "RTX_4070_SUPER_full_data.jsonl"
@@ -206,6 +207,15 @@ def result_files():
     return files
 
 
+def result_file_labels(files, tasks):
+    names = {}
+    for task in tasks if isinstance(tasks, list) else []:
+        if isinstance(task, dict) and isinstance(task.get("keyword"), str) and isinstance(task.get("task_name"), str):
+            names["_".join(task["keyword"].lower().split())] = " ".join(task["task_name"].split())
+    labels = [names.get(filename.lower().removesuffix("_full_data.jsonl")) or filename for filename in files]
+    return {f"{index + 1}. {label}": filename for index, (label, filename) in enumerate(zip(labels, files))}
+
+
 def result_page(filename, page, **filters):
     query = urlencode({"page": page, "limit": PAGE_SIZE, **filters})
     data = _get(f"{quote(filename, safe='')}?{query}")
@@ -229,9 +239,108 @@ def product_link(value):
     return ""
 
 
+def product_images(record):
+    item = record.get("商品信息", {})
+    if not isinstance(item, dict):
+        return []
+    values = item.get("商品图片列表", [])
+    values = list(values[:32]) if isinstance(values, list) else []
+    if isinstance(item.get("商品主图链接"), str):
+        values.append(item["商品主图链接"])
+    urls = []
+    for url in values:
+        try:
+            media.image_source(url)
+        except ValueError:
+            continue
+        if url not in urls:
+            urls.append(url)
+    return urls[:32]
+
+
+class ProductImages(tk.Toplevel):
+    def __init__(self, owner, record, urls):
+        super().__init__(owner)
+        self.owner, self.urls = owner, urls
+        self.photo = None
+        self.display_photo = None
+        self.title("商品图片 · " + str(record.get("商品信息", {}).get("商品标题") or "未命名商品"))
+        self.geometry("640x720")
+        self.minsize(360, 360)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        bar = ttk.Frame(self, padding=12)
+        bar.grid(row=0, column=0, sticky="ew")
+        self.selector = ttk.Combobox(bar, state="readonly", width=12,
+                                     values=tuple(f"图片 {index + 1}" for index in range(len(urls))))
+        self.selector.current(0)
+        self.selector.bind("<<ComboboxSelected>>", lambda _e: self.clear_image())
+        self.selector.pack(side="left", padx=(0, 8))
+        self.load_button = ttk.Button(bar, text="加载所选图片", command=self.load_image)
+        self.load_button.pack(side="left")
+        self.image = ttk.Label(self, text="点击加载后将请求指定图片源；不自动读取图片。", anchor="center", wraplength=330)
+        self.image.grid(row=1, column=0, sticky="nsew", padx=12)
+        self.image.bind("<Configure>", lambda _e: self.resize_image())
+        self.status = tk.StringVar(value="只读内存预览；不会发送闲鱼登录态或密钥。")
+        ttk.Label(self, textvariable=self.status, wraplength=330, padding=12).grid(row=2, column=0, sticky="ew")
+
+    def clear_image(self):
+        self.photo = self.display_photo = None
+        self.image.configure(image="", text="点击加载所选图片。")
+        self.status.set("尚未加载所选图片；读取前会再次确认来源。")
+
+    def resize_image(self):
+        if self.photo is None:
+            return
+        factor = max(1, math.ceil(self.photo.width() / max(1, self.image.winfo_width())),
+                     math.ceil(self.photo.height() / max(1, self.image.winfo_height())))
+        self.display_photo = self.photo.subsample(factor)
+        self.image.configure(image=self.display_photo, text="")
+
+    def failed(self):
+        if self.winfo_exists():
+            self.load_button.configure(state="normal")
+            self.selector.configure(state="readonly")
+            self.status.set("图片读取或解码失败，请重试或打开商品原页查看。")
+
+    def load_image(self):
+        if self.owner.busy:
+            self.status.set("正在处理其他请求，请稍后再加载。")
+            return
+        index = self.selector.current()
+        if index < 0:
+            return
+        url = self.urls[index]
+        host = media.image_source(url).hostname
+        if not messagebox.askyesno("加载商品图片", f"从 {host} 读取第 {index + 1} 张图片？不发送登录态或密钥，不保存图片文件。", parent=self):
+            return
+        self.load_button.configure(state="disabled")
+        self.selector.configure(state="disabled")
+        self.status.set("正在读取已确认的图片…")
+        def show(ppm):
+            if not self.winfo_exists():
+                return
+            try:
+                photo = tk.PhotoImage(master=self, data=ppm, format="PPM")
+            except tk.TclError:
+                self.failed()
+                self.owner.status.set("图片无法显示，请查看图片窗口提示。")
+                return
+            self.photo = photo
+            self.resize_image()
+            self.load_button.configure(state="normal")
+            self.selector.configure(state="readonly")
+            self.status.set(f"第 {index + 1} 张图片已载入（仅内存缩略图）。")
+            self.owner.status.set("商品图片已载入。")
+        self.owner._start(lambda: media.thumbnail_ppm(media.fetch_image(url)), show, failed=self.failed)
+        self.owner.status.set("正在读取已确认的商品图片…")
+
+
 class ShoppingPanel(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(3, weight=1)
         self.results = queue.Queue()
         self.items = []
         self.page = self.pages = 1
@@ -239,22 +348,25 @@ class ShoppingPanel(ttk.Frame):
         self.poll_id = None
         self.status = tk.StringVar()
         self.filename = tk.StringVar()
+        self.result_label = tk.StringVar()
+        self.file_labels = {}
         self.filter = tk.StringVar(value="全部商品")
         self.include_hidden = tk.BooleanVar()
         self.chart_window = None
+        self.gallery = None
         self.sort_by = tk.StringVar(value="采集时间")
         self.sort_order = tk.StringVar(value="降序")
 
         bar = ttk.Frame(self, padding=8)
-        bar.pack(fill="x")
+        bar.grid(row=0, column=0, sticky="ew")
         ttk.Label(bar, text="选品任务").pack(side="left")
-        self.files = ttk.Combobox(bar, textvariable=self.filename, state="readonly")
+        self.files = ttk.Combobox(bar, textvariable=self.result_label, state="readonly")
         self.files.pack(side="left", fill="x", expand=True, padx=8)
-        self.files.bind("<<ComboboxSelected>>", lambda _event: self.load_page(1))
+        self.files.bind("<<ComboboxSelected>>", lambda _event: self.select_result())
         self.refresh = ttk.Button(bar, text="刷新", command=self.load_files)
         self.refresh.pack(side="left")
         filters = ttk.Frame(self, padding=(8, 0, 8, 8))
-        filters.pack(fill="x")
+        filters.grid(row=1, column=0, sticky="ew")
         self.recommendation = ttk.Combobox(filters, textvariable=self.filter, state="readonly",
                                           values=("全部商品", "AI 推荐", "关键词推荐"), width=18)
         self.recommendation.pack(side="left", padx=(0, 10))
@@ -263,7 +375,7 @@ class ShoppingPanel(ttk.Frame):
                                       command=lambda: self.load_page(1))
         self.hidden.pack(side="left")
         sorting = ttk.Frame(self, padding=(8, 0, 8, 8))
-        sorting.pack(fill="x")
+        sorting.grid(row=2, column=0, sticky="ew")
         ttk.Label(sorting, text="排序").pack(side="left", padx=(0, 8))
         self.sort_selectors = []
         for variable, values in ((self.sort_by, ("采集时间", "发布时间", "价格", "关键词命中数")),
@@ -272,27 +384,34 @@ class ShoppingPanel(ttk.Frame):
             selector.pack(side="left", padx=(0, 8))
             selector.bind("<<ComboboxSelected>>", lambda _e: self.load_page(1))
             self.sort_selectors.append(selector)
+        self.image_preview = ttk.Button(sorting, text="查看商品图片", command=self.open_images)
+        self.image_preview.pack(side="right")
 
         columns = ("title", "price", "published")
         split = ttk.PanedWindow(self, orient="horizontal")
-        split.pack(fill="both", expand=True, padx=8, pady=(0, 12))
+        split.grid(row=3, column=0, sticky="nsew", padx=8, pady=(0, 8))
         table_frame = ttk.Frame(split)
-        self.table = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="browse")
+        self.table = ttk.Treeview(table_frame, columns=columns, height=5, show="headings", selectmode="browse")
         for key, title, width in zip(columns, ("商品", "售价", "发布时间"), (250, 75, 125)):
             self.table.heading(key, text=title)
             self.table.column(key, width=width, stretch=key == "title")
         scrollbar = ttk.Scrollbar(table_frame, command=self.table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
+        self.table.configure(xscrollcommand=horizontal.set)
+        horizontal.pack(side="bottom", fill="x")
         self.table.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.table.pack(side="left", fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.show_reason)
 
         detail = ttk.Frame(split, padding=(18, 10), width=280)
+        detail.columnconfigure(0, weight=1)
+        detail.rowconfigure(2, weight=1)
         self.detail_title = tk.StringVar(value="选择一件商品")
-        ttk.Label(detail, textvariable=self.detail_title, style="Section.TLabel", wraplength=240).pack(anchor="w", pady=(0, 12))
-        ttk.Label(detail, text="推荐与筛选依据", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(detail, textvariable=self.detail_title, style="Section.TLabel", wraplength=240).grid(row=0, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(detail, text="推荐与筛选依据", style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 6))
         self.details = ttk.Notebook(detail)
-        self.details.pack(fill="both", expand=True)
+        self.details.grid(row=2, column=0, sticky="nsew")
         for name, title in (("reason", "商品详情"), ("insights", "价格统计")):
             body = ttk.Frame(self.details)
             text = tk.Text(body, width=28, height=8, wrap="word", state="disabled")
@@ -308,18 +427,18 @@ class ShoppingPanel(ttk.Frame):
         self.trend.pack(fill="both", expand=True)
         self.details.add(chart, text="价格曲线")
         self.open = ttk.Button(detail, text="打开商品原页", style="Primary.TButton", command=self.open_product)
-        self.open.pack(fill="x", pady=(14, 0))
+        self.open.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         split.add(table_frame, weight=3)
         split.add(detail, weight=2)
         footer = ttk.Frame(self, padding=(8, 0, 8, 8))
-        footer.pack(fill="x")
+        footer.grid(row=4, column=0, sticky="ew")
         self.previous = ttk.Button(footer, text="上一页", command=lambda: self.load_page(self.page - 1))
         self.next = ttk.Button(footer, text="下一页", command=lambda: self.load_page(self.page + 1))
         for button in (self.previous, self.next):
             button.pack(side="left", padx=(0, 5))
         ttk.Label(footer, textvariable=self.status, wraplength=420).pack(side="left", fill="x")
         actions = ttk.Frame(self, padding=(8, 0, 8, 8))
-        actions.pack(fill="x")
+        actions.grid(row=5, column=0, sticky="ew")
         self.item_actions = []
         for title, state in (("隐藏商品", "hidden"), ("恢复商品", "active"), ("标记过期", "expired")):
             button = ttk.Button(actions, text=title, command=lambda state=state: self.change_status(state))
@@ -330,7 +449,7 @@ class ShoppingPanel(ttk.Frame):
         self.blacklist = ttk.Button(actions, text="商品屏蔽词", command=self.edit_blacklist)
         self.blacklist.pack(side="left", padx=6)
         files_bar = ttk.Frame(self, padding=(8, 0, 8, 8))
-        files_bar.pack(fill="x")
+        files_bar.grid(row=6, column=0, sticky="ew")
         self.file_actions = []
         for title, action in (("导出全部筛选结果", self.export_results), ("下载原始 JSONL", lambda: self.export_results(raw_jsonl=True)),
                               ("删除结果集", self.delete_results), ("读取价格趋势", self.load_insights)):
@@ -344,7 +463,7 @@ class ShoppingPanel(ttk.Frame):
             self.after_cancel(self.poll_id)
         super().destroy()
 
-    def _start(self, fetch, display):
+    def _start(self, fetch, display, *, failed=None):
         if self.busy:
             return
         self.busy = True
@@ -353,9 +472,9 @@ class ShoppingPanel(ttk.Frame):
 
         def worker():
             try:
-                self.results.put((display, fetch(), None))
+                self.results.put((display, fetch(), None, failed))
             except (OSError, ValueError, http.client.HTTPException) as exc:
-                self.results.put((display, None, str(exc)))
+                self.results.put((display, None, str(exc), failed))
 
         threading.Thread(target=worker, daemon=True).start()
         self.poll_id = self.after(50, self._poll)
@@ -363,7 +482,7 @@ class ShoppingPanel(ttk.Frame):
     def _poll(self):
         self.poll_id = None
         try:
-            display, value, error = self.results.get_nowait()
+            display, value, error, failed = self.results.get_nowait()
         except queue.Empty:
             self.poll_id = self.after(50, self._poll)
             return
@@ -372,9 +491,15 @@ class ShoppingPanel(ttk.Frame):
             try:
                 display(value)
             except (ValueError, KeyError, TypeError):
+                if failed:
+                    failed()
                 self.status.set("返回的数据格式不兼容，请刷新或检查监控服务版本。")
         else:
-            self.status.set("尚未连接监控服务。请在上方启动服务或检查连接，然后刷新。")
+            if failed:
+                failed()
+                self.status.set("操作未完成，请查看图片窗口提示或重试。")
+            else:
+                self.status.set("尚未连接监控服务。请在上方启动服务或检查连接，然后刷新。")
         self._update_buttons()
 
     def _update_buttons(self):
@@ -385,6 +510,7 @@ class ShoppingPanel(ttk.Frame):
         self.open.configure(state="normal" if not self.busy and self.selected_link() else "disabled")
         self.recommendation.configure(state="disabled" if self.busy else "readonly")
         self.hidden.configure(state="disabled" if self.busy else "normal")
+        self.image_preview.configure(state="normal" if not self.busy and self._selected() else "disabled")
         for selector in self.sort_selectors:
             selector.configure(state="disabled" if self.busy else "readonly")
         for button in self.file_actions:
@@ -399,18 +525,36 @@ class ShoppingPanel(ttk.Frame):
             self.item_actions[1].configure(state="disabled")
 
     def load_files(self):
-        def display(files):
-            self.files.configure(values=files)
+        def fetch():
+            files = result_files()
+            try:
+                tasks = request("/api/tasks")
+            except (OSError, ValueError, http.client.HTTPException):
+                tasks = []
+            return files, result_file_labels(files, tasks)
+        def display(data):
+            files, labels = data
+            self.file_labels = labels
+            self.files.configure(values=tuple(labels))
             if files:
                 current = self.filename.get()
                 self.filename.set(current if current in files else EXAMPLE if EXAMPLE in files else files[0])
                 self.load_page(1)
             else:
                 self.filename.set("")
+                self.result_label.set("")
                 self._show_page(1, [], 1)
                 self.status.set("还没有商品结果。先到「监控任务」新建并运行选品任务。")
 
-        self._start(result_files, display)
+        self._start(fetch, display)
+
+    def select_result(self):
+        if self.busy:
+            return
+        filename = self.file_labels.get(self.result_label.get())
+        if filename:
+            self.filename.set(filename)
+            self.load_page(1)
 
     def _filters(self):
         filters = {"include_hidden": str(self.include_hidden.get()).lower()}
@@ -424,6 +568,7 @@ class ShoppingPanel(ttk.Frame):
         if self.busy or not self.filename.get():
             return
         filename = self.filename.get()
+        self.result_label.set(next((label for label, value in self.file_labels.items() if value == filename), filename))
         filters = self._filters()
         self._show_page(1, [], 1)
         self.insights.configure(state="normal")
@@ -476,6 +621,18 @@ class ShoppingPanel(ttk.Frame):
         link = self.selected_link()
         if link and not webbrowser.open(link):
             self.status.set("无法打开默认浏览器。")
+
+    def open_images(self):
+        if self.busy:
+            return
+        record = self._selected()
+        urls = product_images(record)
+        if not urls:
+            self.status.set("该商品暂无允许来源的图片，请打开商品原页查看。")
+            return
+        if self.gallery is not None and self.gallery.winfo_exists():
+            self.gallery.destroy()
+        self.gallery = ProductImages(self, record, urls)
 
     def change_status(self, state):
         item = self._selected().get("商品信息", {})

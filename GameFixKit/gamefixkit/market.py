@@ -20,13 +20,15 @@ from .theme import COLORS, apply_theme
 
 
 PAGE_TITLES = {
+    "dashboard": "运行总览",
     "results": "选品结果", "tasks": "监控任务", "accounts": "闲鱼账号",
     "ai": "模型设置", "notifications": "通知设置", "rotation": "账号与代理",
     "logs": "运行日志", "prompts": "提示词",
 }
 PAGE_HINTS = {
+    "dashboard": "查看任务、推荐结果与最近活动，将优化建议填入任务后再决定是否保存。",
     "results": "浏览候选商品，查看筛选依据，保留值得继续了解的结果。",
-    "tasks": "查看运行概况和最近活动，设置选品条件，再选择手动运行或定时监控。",
+    "tasks": "设置选品条件，保存任务后再选择手动运行或定时监控。",
     "accounts": "导入闲鱼登录态，维护监控任务使用的账号。",
     "ai": "连接用于理解商品描述和图片的模型。",
     "notifications": "设置匹配商品的提醒渠道，发送测试前会再次确认。",
@@ -98,6 +100,15 @@ ROTATION_FIELDS = (
 )
 
 
+def task_optimisation(summary):
+    for key in ("total_items", "recommended_items"):
+        if type(summary.get(key)) is not int or summary[key] < 0:
+            raise ValueError("缺少有效的任务统计，请刷新总览后重试")
+    return {"max_pages": 5 if summary["total_items"] > 80 else 4,
+            "new_publish_option": "1天内" if summary["recommended_items"] > 0 else "最新",
+            "free_shipping": True, "personal_only": True}
+
+
 def task_payload(values):
     values = dict(values)
     for key in ("task_name", "keyword"):
@@ -129,6 +140,88 @@ def task_payload(values):
     return values
 
 
+def load_region_tree():
+    source = Path(__file__).resolve().parent.parent / "ai-goofish-monitor" / "web-ui" / "src" / "data" / "goofishRegions.json"
+    with source.open(encoding="utf-8-sig") as stream:
+        text = stream.read(1024 * 1024 + 1)
+    if len(text) > 1024 * 1024:
+        raise ValueError("地区数据过大")
+    data = json.loads(text)
+    if not isinstance(data, dict) or not data:
+        raise ValueError("地区数据格式无效")
+    for province, cities in data.items():
+        if not isinstance(province, str) or not province or not isinstance(cities, dict):
+            raise ValueError("省份数据格式无效")
+        for city, districts in cities.items():
+            if (not isinstance(city, str) or not city or not isinstance(districts, list)
+                    or any(not isinstance(item, str) or not item for item in districts)):
+                raise ValueError("市区数据格式无效")
+    return data
+
+
+class RegionPicker(tk.Toplevel):
+    def __init__(self, parent, target, regions):
+        super().__init__(parent)
+        self.title("选择地区")
+        self.resizable(False, False)
+        self.transient(parent.winfo_toplevel())
+        self.target, self.regions = target, regions
+        parts = [part.strip() for part in target.get().split("/") if part.strip()]
+        self.values = [tk.StringVar(value=parts[index] if index < len(parts) else "") for index in range(3)]
+        body = ttk.Frame(self, padding=16)
+        body.pack(fill="both", expand=True)
+        self.selectors = []
+        for index, label in enumerate(("省/区域", "市", "区/县")):
+            ttk.Label(body, text=label).grid(row=index, column=0, sticky="w", padx=(0, 12), pady=6)
+            selector = ttk.Combobox(body, textvariable=self.values[index], state="readonly", width=24)
+            selector.grid(row=index, column=1, sticky="ew", pady=6)
+            selector.bind("<<ComboboxSelected>>", lambda _e, level=index: self.changed(level))
+            self.selectors.append(selector)
+        self.selectors[0].configure(values=tuple(regions))
+        self.refresh_choices()
+        actions = ttk.Frame(body)
+        actions.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Button(actions, text="使用所选地区", command=self.apply).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="不限地区", command=self.clear).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="取消", command=self.destroy).pack(side="left")
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.grab_set()
+
+    def refresh_choices(self):
+        province, city, _district = (variable.get() for variable in self.values)
+        cities = self.regions.get(province, {})
+        self.selectors[1].configure(values=tuple(cities))
+        self.selectors[2].configure(values=tuple(cities.get(city, [])))
+
+    def changed(self, level):
+        if level == 0:
+            self.values[1].set("")
+            self.values[2].set("")
+            province = self.values[0].get()
+            first = next(iter(self.regions.get(province, {})), "")
+            if province != "全国" and first.startswith("全"):
+                self.values[1].set(first)
+        if level <= 1:
+            self.values[2].set("")
+            districts = self.regions.get(self.values[0].get(), {}).get(self.values[1].get(), [])
+            if districts and districts[0].startswith("全"):
+                self.values[2].set(districts[0])
+        self.refresh_choices()
+
+    def apply(self):
+        province, city, district = (variable.get() for variable in self.values)
+        if (province not in self.regions or (city and city not in self.regions[province])
+                or (district and district not in self.regions[province].get(city, []))):
+            messagebox.showerror("地区无效", "请从列表选择有效的省、市、区。", parent=self)
+            return
+        self.target.set("/".join(value for value in (province, city, district) if value))
+        self.destroy()
+
+    def clear(self):
+        self.target.set("")
+        self.destroy()
+
+
 class Form(ttk.Frame):
     def __init__(self, parent, fields, sections=None):
         super().__init__(parent)
@@ -139,6 +232,7 @@ class Form(ttk.Frame):
         self.clear_fields = {}
         self.row_widgets = {}
         self.section_labels = {}
+        self.field_actions = []
         canvas = tk.Canvas(self, highlightthickness=0, takefocus=False, background=COLORS["surface"])
         self.canvas = canvas
         scrollbar = ttk.Scrollbar(self, orient="vertical", command=canvas.yview)
@@ -184,10 +278,38 @@ class Form(ttk.Frame):
             (holder if kind == "secret" else control).grid(row=row, column=1, sticky="ew", pady=7)
             self.row_widgets[key] = (field_label, holder if kind == "secret" else control)
             self.controls[key] = control
+            if key == "region":
+                action = ttk.Button(body, text="选择地区", command=self.choose_region)
+                action.grid(row=row, column=2, padx=(8, 0), pady=7)
+                self.field_actions.append(action)
+                self.row_widgets[key] += (action,)
+            elif key == "cron":
+                action = ttk.Menubutton(body, text="常用定时")
+                menu = tk.Menu(action, tearoff=False)
+                for label, cron in (("手动运行", ""), ("每 5 分钟", "*/5 * * * *"), ("每 15 分钟", "*/15 * * * *"),
+                                    ("每 30 分钟", "*/30 * * * *"), ("每小时", "0 * * * *"),
+                                    ("每 2 小时", "0 */2 * * *"), ("每 6 小时", "0 */6 * * *"),
+                                    ("每天 08:00", "0 8 * * *"), ("每天 12:00", "0 12 * * *"),
+                                    ("每天 18:00", "0 18 * * *"), ("每天 20:00", "0 20 * * *"),
+                                    ("每天 08/12/18 点", "0 8,12,18 * * *"), ("工作日 09:00", "0 9 * * 1-5"),
+                                    ("周末 10:00", "0 10 * * 6,0")):
+                    menu.add_command(label=label, command=lambda value=cron: self.inputs["cron"].set(value))
+                action.configure(menu=menu)
+                action.grid(row=row, column=2, padx=(8, 0), pady=7)
+                self.field_actions.append(action)
+                self.row_widgets[key] += (action,)
             control.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-int(e.delta / 120), "units"))
             control.bind("<FocusIn>", lambda _e, c=holder if kind == "secret" else control: self._show_control(c))
             row += 1
         self.set({})
+
+    def choose_region(self):
+        try:
+            regions = load_region_tree()
+        except (OSError, ValueError):
+            messagebox.showerror("地区数据不可用", "请检查本机监控项目的地区数据文件；仍可在地区输入框手工填写。", parent=self)
+            return
+        RegionPicker(self, self.inputs["region"], regions)
 
     def _show_control(self, control):
         top = self.canvas.canvasy(0)
@@ -230,6 +352,8 @@ class Form(ttk.Frame):
             return True
 
     def set_enabled(self, enabled):
+        for action in self.field_actions:
+            action.configure(state="normal" if enabled else "disabled")
         for key, _label, kind, _default in self.fields:
             control = self.controls[key]
             state = "normal" if enabled else "disabled"
@@ -277,6 +401,8 @@ class Form(ttk.Frame):
 class MonitorPanel(ttk.Frame):
     def __init__(self, parent, embedded=False):
         super().__init__(parent)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
         self.embedded = embedded
         self.pending = queue.Queue()
         self.busy = False
@@ -285,6 +411,7 @@ class MonitorPanel(ttk.Frame):
         self.status = tk.StringVar(value="连接本机监控服务 127.0.0.1:8000")
         self.tasks = []
         self.dashboard_files = {}
+        self.dashboard_summaries = []
         self.focus_file = None
         self.task_id = None
         self.loaded_settings = {}
@@ -300,16 +427,17 @@ class MonitorPanel(ttk.Frame):
         self.generated_payload = None
         self.service_process = None
         header = ttk.Frame(self, padding=(12, 10))
-        header.pack(fill="x")
+        header.grid(row=0, column=0, sticky="ew")
         self.connection = tk.StringVar(value="本机监控 · 状态未检查")
         ttk.Label(header, textvariable=self.connection, style="Muted.TLabel").pack(side="left", padx=(0, 18))
         self._button(header, "检查连接", self.check_service)
         self._button(header, "启动服务", self.start_service)
         self.tabs = ttk.Notebook(self, style="Workspace.TNotebook" if embedded else "TNotebook")
-        self.tabs.pack(fill="both", expand=True, padx=12)
+        self.tabs.grid(row=1, column=0, sticky="nsew", padx=12)
         self.results = ShoppingPanel(self.tabs)
         self.tabs.add(self.results, text="选品结果")
         self.pages["results"] = self.results
+        self._build_dashboard()
         self._build_tasks()
         self._build_accounts()
         self._build_settings("ai", AI_FIELDS)
@@ -318,9 +446,11 @@ class MonitorPanel(ttk.Frame):
         self._build_logs()
         self._build_prompts()
         self.progress = ttk.Progressbar(self, mode="indeterminate")
+        self.progress.grid(row=2, column=0, sticky="ew", padx=12)
+        self.progress.grid_remove()
         self.status_label = ttk.Label(self, textvariable=self.status, padding=12,
                                       style="Muted.TLabel", wraplength=760)
-        self.status_label.pack(fill="x")
+        self.status_label.grid(row=3, column=0, sticky="ew")
         self.bind("<Configure>", lambda e: self.status_label.configure(wraplength=max(360, e.width - 24)))
 
     @staticmethod
@@ -332,6 +462,7 @@ class MonitorPanel(ttk.Frame):
         self.tabs.select(self.pages[key])
         if key not in self.loaded_pages and not self.busy:
             loaders = {
+                "dashboard": self.load_dashboard,
                 "tasks": self.load_tasks, "accounts": self.load_accounts,
                 "ai": lambda: self.load_settings("ai", self.ai_form),
                 "notifications": lambda: self.load_settings("notifications", self.notifications_form),
@@ -392,6 +523,8 @@ class MonitorPanel(ttk.Frame):
         self._run(start, started, confirms_connection=False)
 
     def destroy(self):
+        if hasattr(self, "progress"):
+            self.progress.stop()
         if self.poll_id is not None:
             self.after_cancel(self.poll_id)
         if self.job_timer is not None:
@@ -408,12 +541,15 @@ class MonitorPanel(ttk.Frame):
         self.pages[key] = pane
         return pane
 
-    def _button(self, parent, title, action):
+    def _button(self, parent, title, action, *, grid=None):
         style = "Primary.TButton" if title in {"保存任务", "保存设置", "从登录态文件导入", "保存提示词"} else "TButton"
         if title.startswith("删除"):
             style = "Danger.TButton"
         button = ttk.Button(parent, text=title, style=style, command=lambda: self._action(action))
-        button.pack(side="left", padx=(0, 6), pady=5)
+        if grid is None:
+            button.pack(side="left", padx=(0, 6), pady=5)
+        else:
+            button.grid(row=grid[0], column=grid[1], sticky="w", padx=(0, 6), pady=5)
         self.actions.append(button)
         return button
 
@@ -429,7 +565,7 @@ class MonitorPanel(ttk.Frame):
         if self.busy:
             return
         self.busy = True
-        self.progress.pack(fill="x", before=self.status_label, padx=12)
+        self.progress.grid()
         self.progress.start(15)
         for button in self.actions:
             button.state(["disabled"])
@@ -463,7 +599,7 @@ class MonitorPanel(ttk.Frame):
             return
         self.busy = False
         self.progress.stop()
-        self.progress.pack_forget()
+        self.progress.grid_remove()
         for button in self.actions:
             button.state(["!disabled"])
         for form in self.forms:
@@ -494,38 +630,62 @@ class MonitorPanel(ttk.Frame):
         if not self.busy:
             self.select_page(self.current_page)
 
-    def _build_tasks(self):
-        pane = self._tab("tasks")
+    def _build_dashboard(self):
+        pane = self._tab("dashboard")
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(1, weight=2)
+        pane.rowconfigure(2, weight=1)
         overview = ttk.Frame(pane)
-        overview.pack(fill="x", pady=(0, 8))
+        overview.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        controls = ttk.Frame(overview)
+        controls.pack(fill="x")
         self.dashboard_status = tk.StringVar(value="尚未读取运行概况")
         self.dashboard_metrics = tk.StringVar(value="任务与商品统计将在连接服务后显示。")
-        self._button(overview, "刷新状态", self.load_dashboard).pack(side="right")
-        self._button(overview, "查看任务结果", self.open_task_results).pack(side="right")
+        self._button(controls, "刷新状态", self.load_dashboard)
+        self._button(controls, "查看任务结果", self.open_dashboard_results)
+        self._button(controls, "优化选中任务", self.optimise_task)
         self.auto_dashboard = tk.BooleanVar(value=True)
-        ttk.Checkbutton(overview, text="自动刷新", variable=self.auto_dashboard,
+        ttk.Checkbutton(controls, text="自动刷新", variable=self.auto_dashboard,
                         command=self._schedule_dashboard).pack(side="right", padx=6)
         ttk.Label(overview, text="运行概况", style="Section.TLabel").pack(anchor="w")
         ttk.Label(overview, textvariable=self.dashboard_metrics).pack(anchor="w", pady=3)
-        ttk.Label(overview, textvariable=self.dashboard_status, style="Muted.TLabel").pack(anchor="w")
-        bar = ttk.Frame(pane)
-        bar.pack(fill="x")
-        for label, action in (("刷新任务", self.load_tasks), ("新建任务", self.new_task),
-                              ("保存任务", self.save_task), ("启动一次", lambda: self.task_action("start")),
-                              ("停止任务", lambda: self.task_action("stop")), ("删除任务", self.delete_task),
-                              ("生成进度", self.generation_progress)):
-            self._button(bar, label, action)
-        split = ttk.PanedWindow(pane, orient="horizontal")
-        split.pack(fill="both", expand=True)
-        left = ttk.Frame(split)
-        activity = ttk.Frame(left)
-        activity.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Label(overview, textvariable=self.dashboard_status, style="Muted.TLabel", wraplength=600).pack(anchor="w")
+        summary_frame = ttk.Frame(pane)
+        summary_frame.grid(row=1, column=0, sticky="nsew")
+        self.dashboard_table = ttk.Treeview(summary_frame, columns=("name", "state", "items", "recommended"),
+                                           height=4, show="headings", selectmode="browse")
+        for key, label, width in (("name", "任务/结果", 260), ("state", "状态", 100),
+                                  ("items", "商品数", 80), ("recommended", "推荐数", 80)):
+            self.dashboard_table.heading(key, text=label)
+            self.dashboard_table.column(key, width=width, stretch=key == "name")
+        scroll = ttk.Scrollbar(summary_frame, command=self.dashboard_table.yview)
+        self.dashboard_table.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.dashboard_table.pack(fill="both", expand=True)
+        activity = ttk.Frame(pane)
+        activity.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
         ttk.Label(activity, text="最近活动", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
         self.dashboard_activity = tk.Text(activity, height=4, width=30, wrap="word", state="disabled")
         activity_scroll = ttk.Scrollbar(activity, command=self.dashboard_activity.yview)
         self.dashboard_activity.configure(yscrollcommand=activity_scroll.set)
         activity_scroll.pack(side="right", fill="y")
-        self.dashboard_activity.pack(fill="x")
+        self.dashboard_activity.pack(fill="both", expand=True)
+
+    def _build_tasks(self):
+        pane = self._tab("tasks")
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(1, weight=1)
+        bar = ttk.Frame(pane)
+        bar.grid(row=0, column=0, sticky="ew")
+        commands = (("刷新任务", self.load_tasks), ("新建任务", self.new_task),
+                              ("保存任务", self.save_task), ("启动一次", lambda: self.task_action("start")),
+                              ("停止任务", lambda: self.task_action("stop")), ("删除任务", self.delete_task),
+                              ("生成进度", self.generation_progress), ("查看任务结果", self.open_task_results))
+        for index, (label, action) in enumerate(commands):
+            self._button(bar, label, action, grid=(index // 4, index % 4))
+        split = ttk.PanedWindow(pane, orient="horizontal")
+        split.grid(row=1, column=0, sticky="nsew")
+        left = ttk.Frame(split)
         self.task_table = ttk.Treeview(left, columns=("name", "state", "recommended"), height=4, show="headings", selectmode="browse")
         self.task_table.heading("name", text="任务")
         self.task_table.heading("state", text="运行状态")
@@ -547,7 +707,8 @@ class MonitorPanel(ttk.Frame):
         self.forms.append(self.task_form)
         split.add(left, weight=2)
         split.add(self.task_form, weight=3)
-        ttk.Label(pane, text="保存带有 Cron 的启用任务会安排定时采集；「启动一次」会访问闲鱼。", padding=(0, 8)).pack(anchor="w")
+        ttk.Label(pane, text="保存带有 Cron 的启用任务会安排定时采集；「启动一次」会访问闲鱼。",
+                  padding=(0, 8), wraplength=600).grid(row=2, column=0, sticky="w")
 
     def _task_mode_changed(self):
         mode = self.task_form.choices["decision_mode"].get(self.task_form.inputs["decision_mode"].get())
@@ -565,6 +726,13 @@ class MonitorPanel(ttk.Frame):
         tasks, accounts = data
         if not isinstance(tasks, list) or not isinstance(accounts, list):
             raise ValueError("无效列表")
+        if (any(not isinstance(task, dict) or type(task.get("id")) is not int or task["id"] < 0
+                or not isinstance(task.get("task_name"), str) for task in tasks)
+                or any(not isinstance(account, dict) or not isinstance(account.get("name"), str)
+                       or not isinstance(account.get("path"), str) for account in accounts)):
+            raise ValueError("无效的任务或账号记录")
+        if len({task["id"] for task in tasks}) != len(tasks):
+            raise ValueError("任务 ID 重复")
         self.tasks = tasks
         self.task_table.delete(*self.task_table.get_children())
         for task in tasks:
@@ -604,7 +772,7 @@ class MonitorPanel(ttk.Frame):
         if self.dashboard_timer is not None:
             self.after_cancel(self.dashboard_timer)
         self.dashboard_timer = None
-        if self.current_page == "tasks" and not self.busy and self.auto_dashboard.get():
+        if self.current_page == "dashboard" and not self.busy and self.auto_dashboard.get():
             self.load_dashboard()
         else:
             self._schedule_dashboard()
@@ -617,6 +785,9 @@ class MonitorPanel(ttk.Frame):
         if (not isinstance(summary, dict) or any(type(summary.get(key)) is not int or summary[key] < 0 for key in counters)
                 or not isinstance(activities, list) or not isinstance(task_states, list)):
             raise ValueError("无效的运行概况")
+        for key in ("ai_recommended_items", "keyword_recommended_items"):
+            if key in summary and (type(summary[key]) is not int or summary[key] < 0):
+                raise ValueError("无效的推荐统计")
         for task in task_states:
             if (not isinstance(task, dict) or (task.get("task_id") is not None and type(task["task_id"]) is not int)
                     or type(task.get("is_running")) is not bool):
@@ -625,6 +796,10 @@ class MonitorPanel(ttk.Frame):
                 raise ValueError("无效的任务结果集")
             if "recommended_items" in task and (type(task["recommended_items"]) is not int or task["recommended_items"] < 0):
                 raise ValueError("无效的推荐数量")
+            if "total_items" in task and (type(task["total_items"]) is not int or task["total_items"] < 0):
+                raise ValueError("无效的商品数量")
+            if "task_name" in task and not isinstance(task["task_name"], str):
+                raise ValueError("无效的任务名称")
         focus = data.get("focus_file")
         if focus is not None and not valid_result_filename(focus):
             raise ValueError("无效的推荐结果集")
@@ -643,12 +818,27 @@ class MonitorPanel(ttk.Frame):
                 self.task_table.set(str(task["id"]), "state", "运行中" if task["is_running"] else "已停止")
         self.dashboard_files = {task["task_id"]: task.get("filename") for task in task_states if task.get("task_id") is not None}
         self.focus_file = focus
+        selected = self.dashboard_table.selection()
+        old_key = None
+        if selected:
+            old = self.dashboard_summaries[int(selected[0])]
+            old_key = old.get("task_id"), old.get("filename")
+        self.dashboard_summaries = task_states
+        self.dashboard_table.delete(*self.dashboard_table.get_children())
+        for index, task in enumerate(task_states):
+            name = task.get("task_name") or next((item["task_name"] for item in self.tasks if item["id"] == task.get("task_id")), None)
+            self.dashboard_table.insert("", "end", iid=str(index), values=(
+                name or task.get("filename") or "未命名任务", "运行中" if task["is_running"] else "已停止",
+                task.get("total_items", "—"), task.get("recommended_items", "—")))
+            if (task.get("task_id"), task.get("filename")) == old_key:
+                self.dashboard_table.selection_set(str(index))
         for task in task_states:
             if task.get("task_id") is not None and self.task_table.exists(str(task["task_id"])):
                 self.task_table.set(str(task["task_id"]), "recommended", task.get("recommended_items", "—"))
         self.dashboard_metrics.set(
             f"运行中 {summary['running_tasks']}   已启用 {summary['enabled_tasks']}   结果集 {summary['result_files']}\n"
-            f"累计商品 {summary['scanned_items']}   推荐商品 {summary['recommended_items']}")
+            f"累计商品 {summary['scanned_items']}   推荐商品 {summary['recommended_items']}\n"
+            f"AI 推荐 {summary.get('ai_recommended_items', '—')}   关键词推荐 {summary.get('keyword_recommended_items', '—')}")
         self.dashboard_activity.configure(state="normal")
         self.dashboard_activity.delete("1.0", "end")
         self.dashboard_activity.insert("1.0", "\n\n".join(lines) or "暂无最近活动。可先创建任务，或刷新已有任务状态。")
@@ -659,6 +849,9 @@ class MonitorPanel(ttk.Frame):
 
     def open_task_results(self):
         filename = self.dashboard_files.get(self.task_id) if self.task_id is not None else self.focus_file
+        self._open_result_file(filename)
+
+    def _open_result_file(self, filename):
         if not filename:
             raise ValueError("当前任务还没有结果，请先运行任务或刷新状态")
         if self.results.busy:
@@ -668,6 +861,42 @@ class MonitorPanel(ttk.Frame):
         self.select_page("results")
         if self.embedded:
             self.event_generate("<<MarketResultsRequested>>", when="tail")
+
+    def _dashboard_choice(self):
+        selection = self.dashboard_table.selection()
+        if selection:
+            return self.dashboard_summaries[int(selection[0])]
+        if not self.dashboard_summaries:
+            raise ValueError("暂无任务或结果，请先新建任务")
+        return next((task for task in self.dashboard_summaries if self.focus_file and task.get("filename") == self.focus_file), self.dashboard_summaries[0])
+
+    def open_dashboard_results(self):
+        self._open_result_file(self._dashboard_choice().get("filename"))
+
+    def optimise_task(self):
+        summary = self._dashboard_choice()
+        task_id = summary.get("task_id")
+        if type(task_id) is not int:
+            raise ValueError("该结果集未关联现有任务，请先新建任务")
+        values = task_optimisation(summary)
+        if self.task_form.modified() and not messagebox.askyesno("填入优化建议", "继续会丢弃当前任务的未保存编辑。确认继续？", parent=self):
+            return
+        def show(data):
+            tasks, accounts = data
+            if not isinstance(tasks, list) or not any(isinstance(task, dict) and task.get("id") == task_id for task in tasks):
+                raise ValueError("任务已删除，请刷新总览后重试")
+            self._show_tasks((tasks, accounts), refresh_dashboard=False)
+            self.task_id = task_id
+            self.task_table.selection_set(str(task_id))
+            self.task_form.set(next(task for task in tasks if task["id"] == task_id))
+            for key, value in values.items():
+                self.task_form.inputs[key].set(value)
+            self.loaded_pages.add("tasks")
+            self.select_page("tasks")
+            if self.embedded:
+                self.event_generate("<<MarketTasksRequested>>", when="tail")
+            self.status.set("优化建议已填入，尚未保存或启动。请检查任务条件后保存。")
+        self._run(lambda: (request("/api/tasks"), request("/api/accounts")), show)
 
     @staticmethod
     def _dashboard_time(value):
@@ -785,32 +1014,39 @@ class MonitorPanel(ttk.Frame):
 
     def _build_accounts(self):
         pane = self._tab("accounts")
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(3, weight=1)
         name_row = ttk.Frame(pane)
-        name_row.pack(fill="x", pady=(0, 6))
+        name_row.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         ttk.Label(name_row, text="账号名称").pack(side="left", padx=(0, 10))
         self.account_name = tk.StringVar(value="xianyu_1")
         self.account_entry = ttk.Entry(name_row, textvariable=self.account_name, width=24)
         self.account_entry.pack(side="left")
         ttk.Label(name_row, text="使用英文字母、数字、下划线或短横线", padding=(10, 0)).pack(side="left")
         bar = ttk.Frame(pane)
-        bar.pack(fill="x")
+        bar.grid(row=1, column=0, sticky="ew")
         self._button(bar, "刷新账号", self.load_accounts)
         self._button(bar, "从登录态文件导入", self.import_account)
         self._button(bar, "删除选中账号", self.delete_account)
         editor_bar = ttk.Frame(pane)
-        editor_bar.pack(fill="x")
+        editor_bar.grid(row=2, column=0, sticky="ew")
         for title, action in (("读取登录态", self.open_account), ("保存登录态", self.save_account),
                               ("新建账号", self.new_account), ("用此账号新建任务", self.task_from_account)):
             self._button(editor_bar, title, action)
-        self.account_table = ttk.Treeview(pane, columns=("name",), height=3, show="headings", selectmode="browse")
+        split = ttk.PanedWindow(pane, orient="horizontal")
+        split.grid(row=3, column=0, sticky="nsew")
+        account_list = ttk.Frame(split)
+        self.account_table = ttk.Treeview(account_list, columns=("name",), height=3, show="headings", selectmode="browse")
         self.account_table.heading("name", text="闲鱼账号")
-        self.account_table.pack(fill="x")
+        self.account_table.pack(fill="both", expand=True)
         self.account_table.bind("<<TreeviewSelect>>", self.select_account)
-        ttk.Label(pane, text="在浏览器完成闲鱼登录后导出登录态 JSON，在此导入。选择同名账号可更新登录态。", wraplength=800, padding=(0, 10)).pack(anchor="w")
+        ttk.Label(pane, text="浏览器登录后导出 JSON；读取/编辑登录态会显示敏感内容。", wraplength=600,
+                  padding=(0, 8)).grid(row=4, column=0, sticky="w")
         self.accounts = []
         self.account_content = ""
-        account_tabs = ttk.Notebook(pane)
-        account_tabs.pack(fill="both", expand=True)
+        account_tabs = ttk.Notebook(split)
+        split.add(account_list, weight=1)
+        split.add(account_tabs, weight=2)
         for attribute, title in (("account_text", "登录态 JSON（含敏感信息）"), ("service_status", "配置与运行状态")):
             body = ttk.Frame(account_tabs)
             text = tk.Text(body, height=6, wrap="word", undo=attribute == "account_text")
@@ -822,12 +1058,14 @@ class MonitorPanel(ttk.Frame):
             setattr(self, attribute, text)
         self.service_status.configure(state="disabled")
         default_bar = ttk.Frame(pane)
-        default_bar.pack(fill="x")
+        default_bar.grid(row=5, column=0, sticky="ew")
         self._button(default_bar, "导入默认登录态", self.import_default_state)
         self._button(default_bar, "删除默认登录态", self.delete_default_state)
         self._button(default_bar, "读取配置状态", self.check_service)
 
     def select_account(self, _event=None):
+        if self.busy:
+            return
         selected = self.account_table.selection()
         if selected:
             self.account_name.set(self.accounts[int(selected[0])]["name"])
@@ -1012,12 +1250,12 @@ class MonitorPanel(ttk.Frame):
         bar = ttk.Frame(pane)
         bar.pack(fill="x")
         self.log_task = ttk.Combobox(bar, state="readonly", width=42)
-        self.log_task.pack(side="left", padx=(0, 8))
+        self.log_task.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 6))
         self.log_task.bind("<<ComboboxSelected>>", lambda _e: self._action(self.load_logs))
-        self._button(bar, "读取任务", self.load_log_tasks)
-        self._button(bar, "刷新日志", self.load_logs)
-        self._button(bar, "更早日志", lambda: self.load_logs(earlier=True))
-        self._button(bar, "清空日志", self.clear_logs)
+        self._button(bar, "读取任务", self.load_log_tasks, grid=(1, 0))
+        self._button(bar, "刷新日志", self.load_logs, grid=(1, 1))
+        self._button(bar, "更早日志", lambda: self.load_logs(earlier=True), grid=(1, 2))
+        self._button(bar, "清空日志", self.clear_logs, grid=(1, 3))
         self.auto_logs = tk.BooleanVar(value=True)
         ttk.Checkbutton(pane, text="自动刷新当前任务日志（每 2 秒）", variable=self.auto_logs,
                         command=self._schedule_logs).pack(anchor="w", pady=6)
@@ -1108,10 +1346,10 @@ class MonitorPanel(ttk.Frame):
         bar = ttk.Frame(pane)
         bar.pack(fill="x")
         self.prompt_name = ttk.Combobox(bar, state="readonly", width=42)
-        self.prompt_name.pack(side="left", padx=(0, 8))
-        self._button(bar, "刷新列表", self.load_prompts)
-        self._button(bar, "打开提示词", self.open_prompt)
-        self._button(bar, "保存提示词", self.save_prompt)
+        self.prompt_name.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        self._button(bar, "刷新列表", self.load_prompts, grid=(1, 0))
+        self._button(bar, "打开提示词", self.open_prompt, grid=(1, 1))
+        self._button(bar, "保存提示词", self.save_prompt, grid=(1, 2))
         prompt_body = ttk.Frame(pane)
         prompt_body.pack(fill="both", expand=True)
         self.prompt_text = tk.Text(prompt_body, wrap="word", undo=True, padx=12, pady=12)

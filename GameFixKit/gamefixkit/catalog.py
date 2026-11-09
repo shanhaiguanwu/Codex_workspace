@@ -11,6 +11,9 @@ import re
 APP_NAME = "GameFixKit"
 APP_VERSION = "0.1.0"
 
+# 商品图片仅在用户确认后从这些阿里 CDN 入口读取，内存预览，不用于执行。
+GOOFISH_IMAGE_BASE_URLS = ("https://img.alicdn.com/", "https://gw.alicdn.com/")
+
 # ---------------------------------------------------------------- VC++ 运行库
 # 官方固定入口（微软 aka.ms 跳转到当前最新 v14 安装包）
 VC_REDIST_URLS: dict[str, str] = {

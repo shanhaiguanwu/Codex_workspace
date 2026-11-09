@@ -59,7 +59,7 @@ class GameFixApp:
         button.pack(fill="x")
         self.navigation["environment"] = button
         ttk.Label(rail, text="闲鱼选品", style="Rail.TLabel", padding=(8, 22, 0, 6)).pack(anchor="w")
-        for key in ("results", "tasks", "accounts"):
+        for key in ("dashboard", "results", "tasks", "accounts"):
             self._navigation_button(rail, key)
         ttk.Label(rail, text="监控管理", style="Rail.TLabel", padding=(8, 22, 0, 6)).pack(anchor="w")
         for key in ("ai", "notifications", "rotation", "logs", "prompts"):

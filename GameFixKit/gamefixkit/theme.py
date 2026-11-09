@@ -42,7 +42,7 @@ def apply_theme(root):
     style.map("Primary.TButton", background=[("disabled", "#dae1ed"), ("active", "#19458f")],
               foreground=[("disabled", "#67758a"), ("!disabled", "#ffffff")])
     style.configure("Danger.TButton", foreground=COLORS["danger"])
-    style.configure("Nav.TButton", anchor="w", background=COLORS["rail"], borderwidth=0, padding=(14, 10))
+    style.configure("Nav.TButton", anchor="w", background=COLORS["rail"], borderwidth=0, padding=(14, 6))
     style.map("Nav.TButton", background=[("active", "#dfe8f6")])
     style.configure("Selected.Nav.TButton", background=COLORS["selected"], foreground=COLORS["accent"],
                     font=("Microsoft YaHei UI", 10, "bold"))

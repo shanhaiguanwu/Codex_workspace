@@ -4,6 +4,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 import unittest
+from unittest.mock import patch
 
 from gamefixkit.ui import GameFixApp
 
@@ -41,3 +42,45 @@ class EnvironmentLayoutTests(unittest.TestCase):
         splitter.sash_place(0, 0, splitter.winfo_height() - 1)
         self.root.update()
         self.assert_readable_log()
+
+    def test_market_result_actions_are_visible_without_resizing_panes(self):
+        with patch("gamefixkit.market.request", return_value=[]), \
+                patch("gamefixkit.shopping.request", return_value={"files": []}):
+            self.app.show_market("results")
+            for size in ("1280x820", "1000x680", "1280x820"):
+                with self.subTest(size=size):
+                    self.root.geometry(size)
+                    self.root.deiconify()
+                    self.root.update()
+                    panel = self.app.market_panel
+                    results = panel.results
+                    controls = [results.previous, results.next, results.open, results.export, results.image_preview,
+                                results.blacklist, panel.status_label, *results.item_actions, *results.file_actions]
+                    for control in controls:
+                        self.assertTrue(control.winfo_ismapped(), control.cget("text"))
+                        self.assertGreater(control.winfo_height(), 20, control.cget("text"))
+                        self.assertLessEqual(control.winfo_rooty() + control.winfo_height(),
+                                             self.root.winfo_rooty() + self.root.winfo_height(), control.cget("text"))
+                        self.assertLessEqual(control.winfo_rootx() + control.winfo_width(),
+                                             self.root.winfo_rootx() + self.root.winfo_width(), control.cget("text"))
+                        self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth(), control.cget("text"))
+
+    def test_market_navigation_and_task_toolbar_fit_minimum_window(self):
+        with patch("gamefixkit.market.request", return_value=[]), \
+                patch("gamefixkit.shopping.request", return_value={"files": []}):
+            self.root.geometry("1000x680")
+            self.root.deiconify()
+            for page in ("dashboard", "tasks", "accounts", "logs", "prompts", "ai", "notifications", "rotation"):
+                self.app.show_market(page)
+                self.root.update()
+                panel = self.app.market_panel
+                controls = list(self.app.navigation.values()) + [panel.status_label]
+                controls += [button for button in panel.actions if button.master.master == panel.pages[page]]
+                for control in controls:
+                    with self.subTest(page=page, text=control.cget("text")):
+                        self.assertTrue(control.winfo_ismapped())
+                        self.assertGreater(control.winfo_height(), 20)
+                        self.assertLessEqual(control.winfo_rootx() + control.winfo_width(),
+                                             self.root.winfo_rootx() + self.root.winfo_width())
+                        self.assertLessEqual(control.winfo_rooty() + control.winfo_height(),
+                                             self.root.winfo_rooty() + self.root.winfo_height())

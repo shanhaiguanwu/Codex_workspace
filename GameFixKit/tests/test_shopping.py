@@ -9,6 +9,20 @@ from gamefixkit import shopping
 
 
 class ShoppingTests(unittest.TestCase):
+    def test_product_images_keep_only_approved_sources_without_duplicates(self):
+        first, second = 'https://img.alicdn.com/1.jpg', 'https://gw.alicdn.com/2.png'
+        record = {"商品信息": {"商品图片列表": [first, 'https://evil.test/3.jpg', first, None], "商品主图链接": second}}
+        self.assertEqual(shopping.product_images(record), [first, second])
+        self.assertEqual(shopping.product_images({"商品信息": None}), [])
+
+    def test_result_labels_show_task_names_without_losing_duplicate_names(self):
+        files = ["RTX_4070_SUPER_full_data.jsonl", "other_full_data.jsonl", "orphan.jsonl"]
+        tasks = [{"keyword": "RTX 4070 SUPER", "task_name": "显卡候选"},
+                 {"keyword": "other", "task_name": "显卡候选"}]
+        labels = shopping.result_file_labels(files, tasks)
+        self.assertEqual(labels, {"1. 显卡候选": files[0], "2. 显卡候选": files[1], "3. orphan.jsonl": files[2]})
+        self.assertEqual(list(shopping.result_file_labels(files, None).values()), files)
+
     @patch("gamefixkit.shopping.http.client.HTTPConnection")
     def test_raw_exports_validate_content_type_and_keep_loopback(self, connect):
         response = connect.return_value.getresponse.return_value

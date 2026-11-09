@@ -1,5 +1,6 @@
 import copy
 import io
+import json
 import time
 import tempfile
 import tkinter as tk
@@ -17,6 +18,24 @@ def task_values():
 
 
 class MarketValidationTests(unittest.TestCase):
+    def test_task_optimisation_matches_upstream_thresholds(self):
+        for total, recommended, pages, published in ((0, 0, 4, "最新"), (80, 1, 4, "1天内"), (81, 0, 5, "最新")):
+            values = market.task_optimisation({"total_items": total, "recommended_items": recommended})
+            self.assertEqual(values, {"max_pages": pages, "new_publish_option": published,
+                                      "free_shipping": True, "personal_only": True})
+        for data in ({}, {"total_items": True, "recommended_items": 0}, {"total_items": 1, "recommended_items": -1}):
+            with self.assertRaises(ValueError):
+                market.task_optimisation(data)
+
+    def test_region_resource_schema_is_checked(self):
+        valid = {"北京": {"北京市": ["全市", "海淀区"]}}
+        with patch("gamefixkit.market.Path.open", return_value=io.StringIO(json.dumps(valid))):
+            self.assertEqual(market.load_region_tree(), valid)
+        for data in ([], {}, {"北京": []}, {"北京": {"北京市": [1]}}):
+            with self.subTest(data=data), patch("gamefixkit.market.Path.open", return_value=io.StringIO(json.dumps(data))):
+                with self.assertRaises(ValueError):
+                    market.load_region_tree()
+
     def test_task_validation_and_optional_values(self):
         data = market.task_payload(task_values())
         self.assertIsNone(data["cron"])
@@ -155,7 +174,7 @@ class MarketWindowTests(unittest.TestCase):
         raise AssertionError((path, method))
 
     def test_native_task_create_edit_start_stop_delete(self):
-        self.assertEqual(len(self.window.tabs.tabs()), 8)
+        self.assertEqual(len(self.window.tabs.tabs()), 9)
         self.window.save_task()
         self.wait()
         self.assertEqual(self.tasks[0]["keyword"], "RTX 4070 SUPER")
@@ -198,6 +217,211 @@ class MarketWindowTests(unittest.TestCase):
         self.assertIn("显卡监控", self.window.dashboard_activity.get("1.0", "end"))
         self.assertIn("RTX 4070 SUPER", self.window.dashboard_activity.get("1.0", "end"))
         self.assertIn("状态读取于", self.window.dashboard_status.get())
+
+    def test_dashboard_optimisation_prepares_unsaved_task_using_only_reads(self):
+        self.tasks = [{**task_values(), "id": 0}]
+        data = copy.deepcopy(self.dashboard)
+        data["task_summaries"] = [{"task_id": 0, "task_name": "显卡任务", "is_running": False,
+                                   "total_items": 81, "recommended_items": 2, "filename": shopping.EXAMPLE}]
+        data["focus_file"] = shopping.EXAMPLE
+        def api(path, *args, **kwargs):
+            return data if path == "/api/dashboard/summary" else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.market.request", side_effect=api):
+            self.window.select_page("dashboard")
+            self.wait()
+            self.assertEqual(self.window.dashboard_table.set("0", "name"), "显卡任务")
+            self.window.dashboard_table.selection_set("0")
+            self.calls.clear()
+            self.window.optimise_task()
+            self.wait()
+        values = self.window.task_form.get()
+        self.assertEqual(self.window.current_page, "tasks")
+        self.assertEqual(self.window.task_id, 0)
+        self.assertEqual(values["max_pages"], 5)
+        self.assertEqual(values["new_publish_option"], "1天内")
+        self.assertTrue(values["free_shipping"] and values["personal_only"])
+        self.assertTrue(self.window.task_form.modified())
+        self.assertEqual(self.tasks[0]["max_pages"], 3)
+        self.assertTrue(all(method == "GET" for _path, method, _payload in self.calls))
+        self.calls.clear()
+        with patch("gamefixkit.market.messagebox.askyesno", return_value=False):
+            self.window.optimise_task()
+        self.assertFalse(self.calls)
+
+    def test_dashboard_keeps_selected_task_after_refresh_and_opens_its_results(self):
+        data = copy.deepcopy(self.dashboard)
+        first = {"task_id": 0, "task_name": "显卡", "is_running": True, "total_items": 10,
+                 "recommended_items": 3, "filename": shopping.EXAMPLE}
+        second = {"task_id": None, "task_name": "旧结果", "is_running": False, "total_items": 1,
+                  "recommended_items": 0, "filename": "old.jsonl"}
+        data["task_summaries"] = [first, second]
+        self.window._show_dashboard(data)
+        self.window.dashboard_table.selection_set("0")
+        data["task_summaries"] = [second, first]
+        self.window._show_dashboard(data)
+        self.assertEqual(self.window.dashboard_table.selection(), ("1",))
+        self.window.open_dashboard_results()
+        self.wait()
+        self.assertEqual(self.window.results.filename.get(), shopping.EXAMPLE)
+        self.window.dashboard_table.selection_set("0")
+        with self.assertRaises(ValueError):
+            self.window.optimise_task()
+
+    def test_bad_task_metadata_cannot_change_the_task_being_edited(self):
+        self.tasks = [{**task_values(), "id": 0}, {**task_values(), "id": 1, "task_name": "target"}]
+        self.window.load_tasks()
+        self.wait()
+        self.window.task_table.selection_set("0")
+        self.root.update()
+        original = self.window.task_form.get()
+        data = copy.deepcopy(self.dashboard)
+        data["task_summaries"] = [{"task_id": 1, "is_running": False, "total_items": 81, "recommended_items": 1}]
+        self.window._show_dashboard(data)
+        self.window.dashboard_table.selection_set("0")
+        def invalid_accounts(path, *args, **kwargs):
+            return {} if path == "/api/accounts" else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.market.request", side_effect=invalid_accounts):
+            self.window.optimise_task()
+            self.wait()
+        self.assertEqual(self.window.task_id, 0)
+        self.assertEqual(self.window.task_form.get(), original)
+        for tasks in ([self.tasks[0], self.tasks[0]], [{"id": True, "task_name": "bad"}], [{"id": 0, "task_name": None}]):
+            with self.assertRaises(ValueError):
+                self.window._show_tasks((tasks, []))
+        self.assertEqual(self.window.task_id, 0)
+
+    def test_region_picker_cancel_apply_and_clear_do_not_write_backend(self):
+        regions = {"全国": {"全国": [], "江浙沪": []}, "广东": {"广州市": ["全市", "天河区"]},
+                   "北京": {"北京市": ["全市", "海淀区"]}}
+        target = self.window.task_form.inputs["region"]
+        target.set("广东/广州市/天河区")
+        self.calls.clear()
+        picker = market.RegionPicker(self.window, target, regions)
+        picker.destroy()
+        self.assertEqual(target.get(), "广东/广州市/天河区")
+        picker = market.RegionPicker(self.window, target, regions)
+        picker.values[0].set("北京")
+        picker.changed(0)
+        self.assertEqual(picker.values[1].get(), "")
+        picker.values[1].set("北京市")
+        picker.changed(1)
+        self.assertEqual(picker.values[2].get(), "全市")
+        picker.values[2].set("海淀区")
+        picker.apply()
+        self.assertEqual(target.get(), "北京/北京市/海淀区")
+        picker = market.RegionPicker(self.window, target, regions)
+        picker.clear()
+        self.assertEqual(target.get(), "")
+        self.assertFalse(self.calls)
+
+    def test_cron_presets_only_edit_form_and_field_actions_disable_while_loading(self):
+        form = self.window.task_form
+        action = next(widget for widget in form.field_actions if isinstance(widget, market.ttk.Menubutton))
+        menu = form.nametowidget(str(action.cget("menu")))
+        labels = [menu.entrycget(index, "label") for index in range(menu.index("end") + 1)]
+        self.assertEqual(len(labels), 14)
+        self.calls.clear()
+        menu.invoke(labels.index("每天 08/12/18 点"))
+        self.assertEqual(form.inputs["cron"].get(), "0 8,12,18 * * *")
+        self.assertTrue(form.modified())
+        menu.invoke(labels.index("手动运行"))
+        self.assertEqual(form.inputs["cron"].get(), "")
+        form.set_enabled(False)
+        self.assertTrue(all(str(widget.cget("state")) == "disabled" for widget in form.field_actions))
+        form.set_enabled(True)
+        self.assertFalse(self.calls)
+
+    def test_missing_region_data_preserves_manual_input(self):
+        form = self.window.task_form
+        form.inputs["region"].set("北京/北京市/海淀区")
+        with patch("gamefixkit.market.load_region_tree", side_effect=FileNotFoundError), \
+                patch("gamefixkit.market.messagebox.showerror") as error:
+            form.choose_region()
+        error.assert_called_once()
+        self.assertEqual(form.inputs["region"].get(), "北京/北京市/海淀区")
+
+    def test_result_task_names_map_to_real_files_and_metadata_failure_falls_back(self):
+        results = self.window.results
+        self.tasks = [{**task_values(), "id": 0, "task_name": "显卡候选"}]
+        results.load_files()
+        self.wait()
+        self.assertEqual(results.result_label.get(), "1. 显卡候选")
+        self.assertEqual(results.filename.get(), shopping.EXAMPLE)
+        self.calls.clear()
+        results.select_result()
+        self.wait()
+        self.assertTrue(any(shopping.EXAMPLE in path and "page=" in path for path, _method, _payload in self.calls))
+        def older_metadata(path, *args, **kwargs):
+            if path == "/api/tasks":
+                raise ValueError("HTTP 404")
+            return self.api(path, *args, **kwargs)
+        with patch("gamefixkit.shopping.request", side_effect=older_metadata):
+            results.load_files()
+            self.wait()
+        self.assertEqual(results.filename.get(), shopping.EXAMPLE)
+        self.assertIn(shopping.EXAMPLE, results.result_label.get())
+
+    def image_record(self):
+        results = self.window.results
+        results.items[0]["商品信息"]["商品图片列表"] = ["https://img.alicdn.com/fixture.png"]
+        results.table.selection_set("0")
+        self.root.update()
+        return results
+
+    def test_image_preview_requires_confirmation_and_uses_only_selected_url(self):
+        results = self.image_record()
+        self.calls.clear()
+        with patch("gamefixkit.shopping.media.fetch_image") as fetch:
+            results.open_images()
+            fetch.assert_not_called()
+            gallery = results.gallery
+            with patch("gamefixkit.shopping.messagebox.askyesno", return_value=False):
+                gallery.load_image()
+            fetch.assert_not_called()
+        self.assertFalse(self.calls)
+        ppm = b'P6\n1 1\n255\n\xff\x00\x00'
+        with patch("gamefixkit.shopping.media.fetch_image", return_value=b"fixture") as fetch, \
+                patch("gamefixkit.shopping.media.thumbnail_ppm", return_value=ppm):
+            gallery.load_image()
+            self.wait()
+        fetch.assert_called_once_with("https://img.alicdn.com/fixture.png")
+        self.assertEqual(gallery.photo.get(0, 0), (255, 0, 0))
+        self.assertEqual(str(gallery.load_button.cget("state")), "normal")
+
+    def test_image_failure_recovers_without_exposing_error_or_failing_on_closed_view(self):
+        results = self.image_record()
+        results.open_images()
+        gallery = results.gallery
+        with patch("gamefixkit.shopping.media.fetch_image", side_effect=OSError("fixture secret")):
+            gallery.load_image()
+            self.wait()
+        self.assertIn("失败", gallery.status.get())
+        self.assertNotIn("secret", gallery.status.get() + results.status.get())
+        self.assertEqual(str(gallery.load_button.cget("state")), "normal")
+        with patch("gamefixkit.shopping.media.fetch_image", return_value=b"fixture"), \
+                patch("gamefixkit.shopping.media.thumbnail_ppm", return_value=b'P6\n1 1\n255\n\xff\x00\x00'):
+            gallery.load_image()
+            gallery.destroy()
+            self.wait()
+        self.assertFalse(results.busy)
+        results.open_images()
+        self.assertTrue(results.gallery.winfo_exists())
+
+    def test_preview_image_fits_when_gallery_is_resized(self):
+        results = self.image_record()
+        results.open_images()
+        gallery = results.gallery
+        ppm = b'P6\n512 512\n255\n' + b'\xff\x00\x00' * (512 * 512)
+        with patch("gamefixkit.shopping.media.fetch_image", return_value=b"fixture"), \
+                patch("gamefixkit.shopping.media.thumbnail_ppm", return_value=ppm):
+            gallery.load_image()
+            self.wait()
+        for size in ("640x720", "360x360", "640x720"):
+            gallery.geometry(size)
+            self.root.update()
+            self.assertLessEqual(gallery.display_photo.width(), gallery.image.winfo_width())
+            self.assertLessEqual(gallery.display_photo.height(), gallery.image.winfo_height())
+            self.assertTrue(gallery.load_button.winfo_ismapped())
 
     def test_account_json_edit_create_and_cancel_preserve_credentials(self):
         self.window.load_accounts()
@@ -512,7 +736,7 @@ class MarketWindowTests(unittest.TestCase):
         self.wait()
         before = self.window.dashboard_metrics.get()
         invalid = []
-        for key, value in (("scanned_items", -1), ("enabled_tasks", True), ("last_updated_at", "bad time")):
+        for key, value in (("scanned_items", -1), ("enabled_tasks", True), ("last_updated_at", "bad time"), ("ai_recommended_items", True)):
             data = copy.deepcopy(self.dashboard)
             data["summary"][key] = value
             invalid.append(data)
@@ -643,7 +867,7 @@ class MarketWindowTests(unittest.TestCase):
         self.assertIs(app.market_panel, original)
         self.assertEqual(self.window.task_form.inputs["max_price"].get(), "3400")
         self.assertEqual(app.current_workspace, "market")
-        self.assertEqual(len(app.navigation), 9)
+        self.assertEqual(len(app.navigation), 10)
         self.assertEqual(set(app.navigation) - {"environment"}, set(market.PAGE_TITLES))
         self.assertEqual(len([child for child in self.root.winfo_children()
                               if isinstance(child, tk.Toplevel)]), 0)
