@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import os
 import time
 import tempfile
 import tkinter as tk
@@ -9,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from gamefixkit import market, shopping
+from gamefixkit import core, market, preferences, shopping
 
 
 def task_values():
@@ -102,6 +103,8 @@ class MarketSetupTests(unittest.TestCase):
 
 class MarketWindowTests(unittest.TestCase):
     def setUp(self):
+        self.preference_home = self.enterContext(tempfile.TemporaryDirectory(prefix="gamefixkit-market-test-"))
+        self.enterContext(patch.dict(os.environ, {"GAMEFIX_HOME": self.preference_home}))
         self.calls = []
         self.tasks = []
         self.dashboard = {
@@ -245,8 +248,8 @@ class MarketWindowTests(unittest.TestCase):
         self.assertIn("运行中 1", self.window.dashboard_metrics.get())
         self.assertIn("累计商品 21", self.window.dashboard_metrics.get())
         self.assertIn("推荐商品 3", self.window.dashboard_metrics.get())
-        self.assertIn("显卡监控", self.window.dashboard_activity.get("1.0", "end"))
-        self.assertIn("RTX 4070 SUPER", self.window.dashboard_activity.get("1.0", "end"))
+        self.assertEqual(self.window.dashboard_activity.set("0", "task"), "显卡监控")
+        self.assertEqual(self.window.dashboard_activity.set("0", "title"), "RTX 4070 SUPER")
         self.assertIn("状态读取于", self.window.dashboard_status.get())
 
     def test_dashboard_optimisation_prepares_unsaved_task_using_only_reads(self):
@@ -297,6 +300,144 @@ class MarketWindowTests(unittest.TestCase):
         self.window.dashboard_table.selection_set("0")
         with self.assertRaises(ValueError):
             self.window.optimise_task()
+
+    def test_result_file_and_filters_restore_after_recreating_workbench(self):
+        results = self.window.results
+        results.filter.set("AI 推荐")
+        results.include_hidden.set(True)
+        results.sort_by.set("价格")
+        results.sort_order.set("升序")
+        results.filename.set("remembered_full_data.jsonl")
+        self.top.destroy()
+        self.assertEqual(preferences.load()["filename"], "remembered_full_data.jsonl")
+        def api(path, *args, **kwargs):
+            return {"files": [shopping.EXAMPLE, "remembered_full_data.jsonl"]} if path == "/api/results/files" else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.shopping.request", side_effect=api):
+            self.top = market.MonitorWindow(self.root)
+            self.top.withdraw()
+            self.window = self.top.panel
+            self.wait()
+        results = self.window.results
+        self.assertEqual(results.filename.get(), "remembered_full_data.jsonl")
+        self.assertEqual(results.page, 1)
+        self.assertEqual(results.filter.get(), "AI 推荐")
+        self.assertTrue(results.include_hidden.get())
+        self.assertEqual((results.sort_by.get(), results.sort_order.get()), ("价格", "升序"))
+
+    def test_deleted_remembered_file_falls_back_and_storage_failure_is_nonfatal(self):
+        results = self.window.results
+        results.filename.set("gone.jsonl")
+        results.filter.set("关键词推荐")
+        results.load_files()
+        self.wait()
+        self.assertEqual(results.filename.get(), shopping.EXAMPLE)
+        self.assertEqual(results.filter.get(), "关键词推荐")
+        with patch("gamefixkit.shopping.preferences.save", side_effect=OSError("fixture secret")):
+            results._save_memory()
+        self.assertIn("未保存", results.memory_status.get())
+        self.assertNotIn("secret", results.memory_status.get())
+        self.assertFalse(results.busy)
+        results._save_memory()
+        self.assertEqual(preferences.load()["filter"], "关键词推荐")
+
+    def test_corrupt_memory_uses_defaults_without_modifying_the_bad_record(self):
+        self.top.destroy()
+        store = core.BackupStore()
+        try:
+            bad = store.add("market_preferences", "results", after={"filename": "../bad.jsonl"})
+        finally:
+            store.close()
+        self.top = market.MonitorWindow(self.root)
+        self.top.withdraw()
+        self.window = self.top.panel
+        self.wait()
+        self.assertEqual(self.window.results.filter.get(), "全部商品")
+        self.assertIn("读取失败", self.window.results.memory_status.get())
+        self.window.results._save_memory()
+        store = core.BackupStore(read_only=True)
+        try:
+            self.assertEqual(store.latest_applied("market_preferences", "results")["id"], bad)
+        finally:
+            store.close()
+
+    def test_dashboard_prices_load_expand_and_clear_when_focus_changes(self):
+        data = copy.deepcopy(self.dashboard)
+        data["focus_file"] = shopping.EXAMPLE
+        def api(path, *args, **kwargs):
+            return data if path == "/api/dashboard/summary" else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.market.request", side_effect=api):
+            self.window.select_page("dashboard")
+            self.wait()
+        self.assertEqual(self.window.dashboard_trend.points, [("2026-11-09", 3000., None)])
+        self.assertIn(shopping.EXAMPLE, self.window.dashboard_price_hint.get())
+        self.window.expand_dashboard_price()
+        self.root.update()
+        window = self.window.dashboard_price_window
+        self.assertEqual(self.window.dashboard_expanded_trend.points, self.window.dashboard_trend.points)
+        self.window.expand_dashboard_price()
+        self.assertIs(self.window.dashboard_price_window, window)
+        before = list(self.window.dashboard_trend.points)
+        self.window._show_dashboard_price(shopping.EXAMPLE, {"daily_trend": "bad"})
+        self.assertEqual(self.window.dashboard_trend.points, before)
+        self.assertIn("过期", self.window.dashboard_price_hint.get())
+        data["focus_file"] = "other.jsonl"
+        self.window._show_dashboard(data)
+        self.assertFalse(self.window.dashboard_trend.points)
+        self.assertFalse(self.window.dashboard_expanded_trend.points)
+        self.window._show_dashboard_price(shopping.EXAMPLE, self.api("/api/results/demo/insights"))
+        self.assertFalse(self.window.dashboard_trend.points)
+        data["focus_file"] = None
+        self.window._show_dashboard(data)
+        self.window._show_dashboard_price(None, None)
+        self.assertIn("暂无重点结果", self.window.dashboard_price_hint.get())
+
+    def test_price_endpoint_failure_does_not_prevent_dashboard_summary_refresh(self):
+        data = copy.deepcopy(self.dashboard)
+        data["focus_file"] = shopping.EXAMPLE
+        def api(path, *args, **kwargs):
+            if path.endswith("/insights"):
+                raise OSError("fixture secret")
+            return data if path == "/api/dashboard/summary" else self.api(path, *args, **kwargs)
+        with patch("gamefixkit.market.request", side_effect=api):
+            self.window.select_page("dashboard")
+            self.wait()
+        self.assertIn("累计商品 21", self.window.dashboard_metrics.get())
+        self.assertIn("价格读取失败", self.window.dashboard_price_hint.get())
+        self.assertNotIn("secret", self.window.dashboard_price_hint.get())
+
+    def test_activities_open_results_tasks_and_reject_deleted_or_invalid_targets(self):
+        data = copy.deepcopy(self.dashboard)
+        result = {**data["recent_activities"][0], "id": "result", "type": "recommendation", "filename": shopping.EXAMPLE}
+        task = {**data["recent_activities"][0], "id": "task", "type": "task", "filename": None}
+        data["recent_activities"] = [result, task]
+        self.window._show_dashboard(data)
+        self.window.dashboard_activity.selection_set("0")
+        data["recent_activities"] = [task, result]
+        self.window._show_dashboard(data)
+        self.assertEqual(self.window.dashboard_activity.selection(), ("1",))
+        self.window.open_activity()
+        self.wait()
+        self.assertEqual(self.window.current_page, "results")
+        self.assertEqual(self.window.results.filename.get(), shopping.EXAMPLE)
+        self.window.task_form.inputs["max_price"].set("unfinished draft")
+        self.window.dashboard_activity.selection_set("0")
+        self.window.open_activity()
+        self.wait()
+        self.assertEqual(self.window.current_page, "tasks")
+        self.assertEqual(self.window.task_form.inputs["max_price"].get(), "unfinished draft")
+        self.window.dashboard_activities[1]["filename"] = "gone.jsonl"
+        self.window.dashboard_activity.selection_set("1")
+        self.window.open_activity()
+        self.wait()
+        self.assertEqual(self.window.current_page, "tasks")
+        self.assertIn("已不存在", self.window.status.get())
+        data["recent_activities"] = [{**result, "filename": "../bad.jsonl"}]
+        with self.assertRaises(ValueError):
+            self.window._show_dashboard(data)
+        self.calls.clear()
+        with self.assertRaises(ValueError):
+            self.window._open_result_file("https://evil.test/item")
+        self.assertFalse(self.calls)
 
     def test_bad_task_metadata_cannot_change_the_task_being_edited(self):
         self.tasks = [{**task_values(), "id": 0}, {**task_values(), "id": 1, "task_name": "target"}]
@@ -986,13 +1127,13 @@ class MarketWindowTests(unittest.TestCase):
         self.window.load_tasks()
         self.wait()
         before = self.window.dashboard_metrics.get()
-        activities = self.window.dashboard_activity.get("1.0", "end")
+        activities = [self.window.dashboard_activity.item(key, "values") for key in self.window.dashboard_activity.get_children()]
         for error in (OSError("fixture secret"), ValueError("HTTP 404 fixture secret")):
             with self.subTest(error=type(error).__name__), patch("gamefixkit.market.request", side_effect=error):
                 self.window.load_dashboard()
                 self.wait()
             self.assertEqual(self.window.dashboard_metrics.get(), before)
-            self.assertEqual(self.window.dashboard_activity.get("1.0", "end"), activities)
+            self.assertEqual([self.window.dashboard_activity.item(key, "values") for key in self.window.dashboard_activity.get_children()], activities)
             self.assertIn("可能已过期", self.window.dashboard_status.get())
             self.assertNotIn("secret", self.window.status.get())
             self.assertTrue(all("disabled" not in button.state() for button in self.window.actions))
@@ -1023,7 +1164,7 @@ class MarketWindowTests(unittest.TestCase):
         self.window.load_tasks()
         self.wait()
         self.assertIn("累计商品 0", self.window.dashboard_metrics.get())
-        self.assertIn("暂无最近活动", self.window.dashboard_activity.get("1.0", "end"))
+        self.assertIn("暂无最近活动", self.window.activity_hint.get())
         self.assertIn("暂无时间", self.window.dashboard_status.get())
         self.tasks = [{**task_values(), "id": 0, "is_running": False}]
         def older_service(path, *args, **kwargs):

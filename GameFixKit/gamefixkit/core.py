@@ -362,14 +362,14 @@ def start_service(name: str, *, dry_run: bool = False,
 class BackupStore:
     """SQLite 操作日志：每条写操作都记录 before/after，支持回滚。"""
 
-    def __init__(self, db_path: Path | None = None, *, read_only: bool = False):
+    def __init__(self, db_path: Path | None = None, *, read_only: bool = False, timeout: float = 5):
         self.db_path = Path(db_path) if db_path else backup_db_path(create=not read_only)
         if read_only:
-            self._conn = sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True)
+            self._conn = sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
             self._conn.row_factory = sqlite3.Row
             return
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path)
+        self._conn = sqlite3.connect(self.db_path, timeout=timeout)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute(
             """CREATE TABLE IF NOT EXISTS operations(
@@ -406,6 +406,13 @@ class BackupStore:
 
     def get(self, op_id: int) -> dict | None:
         row = self._conn.execute("SELECT * FROM operations WHERE id=?", (op_id,)).fetchone()
+        return self._row(row) if row else None
+
+    def latest_applied(self, kind: str, target: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM operations WHERE kind=? AND target=? AND status='applied' ORDER BY id DESC LIMIT 1",
+            (kind, target),
+        ).fetchone()
         return self._row(row) if row else None
 
     def last_applied_id(self) -> int | None:

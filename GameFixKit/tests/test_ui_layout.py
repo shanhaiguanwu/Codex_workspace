@@ -4,6 +4,8 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 import unittest
+import os
+import tempfile
 from unittest.mock import patch
 
 from gamefixkit.ui import GameFixApp
@@ -11,6 +13,8 @@ from gamefixkit.ui import GameFixApp
 
 class EnvironmentLayoutTests(unittest.TestCase):
     def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="gamefixkit-layout-test-"))
+        self.enterContext(patch.dict(os.environ, {"GAMEFIX_HOME": directory}))
         self.root = tk.Tk()
         self.addCleanup(self.root.destroy)
         self.root.withdraw()
@@ -75,6 +79,8 @@ class EnvironmentLayoutTests(unittest.TestCase):
                 self.root.update()
                 panel = self.app.market_panel
                 controls = list(self.app.navigation.values()) + [panel.status_label]
+                if page == "dashboard":
+                    controls.append(panel.dashboard_expand)
                 controls += [button for button in panel.actions if button.master.master == panel.pages[page]]
                 for control in controls:
                     with self.subTest(page=page, text=control.cget("text")):

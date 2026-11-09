@@ -8,6 +8,7 @@ import math
 import os
 import queue
 import re
+import sqlite3
 import threading
 import tempfile
 import tkinter as tk
@@ -18,7 +19,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from urllib.parse import quote, urlencode, urlsplit
 
 from .theme import COLORS, FONT
-from . import media
+from . import media, preferences
+from .preferences import valid_result_filename
 
 
 EXAMPLE = "RTX_4070_SUPER_full_data.jsonl"
@@ -77,6 +79,20 @@ def price_summary_text(summary):
     for key, label in (("avg_price", "均价"), ("median_price", "中位价"), ("min_price", "最低价"), ("max_price", "最高价")):
         lines.append(f"{label}：{price_label(summary.get(key))}")
     return "\n".join(lines)
+
+
+def parse_price_insights(data):
+    if not isinstance(data, dict):
+        raise ValueError("价格趋势格式无效")
+    points = parse_price_trend(data.get("daily_trend"))
+    snapshot = data.get("latest_snapshot_at")
+    if snapshot is not None and not isinstance(snapshot, str):
+        raise ValueError("价格快照时间无效")
+    text = "当前市场\n" + price_summary_text(data.get("market_summary", {}))
+    text += "\n\n历史统计\n" + price_summary_text(data.get("history_summary", {}))
+    daily = sorted(data["daily_trend"], key=lambda point: point["day"])
+    text += "\n\n每日统计\n" + ("\n\n".join(point["day"] + "\n" + price_summary_text(point) for point in daily) or "暂无每日数据")
+    return points, text + f"\n\n最近快照：{snapshot or '暂无'}"
 
 
 class PriceTrend(tk.Canvas):
@@ -194,11 +210,6 @@ def _get(path):
     if not isinstance(data, dict):
         raise ValueError("监控服务返回了无效的数据")
     return data
-
-
-def valid_result_filename(name):
-    return (isinstance(name, str) and name.endswith(".jsonl")
-            and not any(part in name for part in ("/", "\\", "..", "\r", "\n")))
 
 
 def result_files():
@@ -375,6 +386,17 @@ class ShoppingPanel(ttk.Frame):
         self.sort_order = tk.StringVar(value="降序")
         self.auto_refresh = tk.BooleanVar(value=True)
         self.blacklist_editing = False
+        self.memory_timer = None
+        self.memory_status = tk.StringVar(value="结果集和筛选会记住，重启后恢复。")
+        try:
+            remembered = preferences.load()
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            remembered = dict(preferences.DEFAULTS)
+            self.memory_status.set("浏览记忆读取失败，已使用默认值；可继续浏览，请检查数据目录或备份回滚。")
+        self.remembered = remembered
+        for key in preferences.DEFAULTS:
+            variable = self.filter if key == "filter" else getattr(self, key)
+            variable.set(remembered[key])
 
         bar = ttk.Frame(self, padding=8)
         bar.grid(row=0, column=0, sticky="ew")
@@ -387,7 +409,7 @@ class ShoppingPanel(ttk.Frame):
         filters = ttk.Frame(self, padding=(8, 0, 8, 8))
         filters.grid(row=1, column=0, sticky="ew")
         self.recommendation = ttk.Combobox(filters, textvariable=self.filter, state="readonly",
-                                          values=("全部商品", "AI 推荐", "关键词推荐"), width=18)
+                                          values=preferences.FILTERS, width=18)
         self.recommendation.pack(side="left", padx=(0, 10))
         self.recommendation.bind("<<ComboboxSelected>>", lambda _e: self.load_page(1))
         self.hidden = ttk.Checkbutton(filters, text="包含隐藏和过期商品", variable=self.include_hidden,
@@ -397,8 +419,7 @@ class ShoppingPanel(ttk.Frame):
         sorting.grid(row=2, column=0, sticky="ew")
         ttk.Label(sorting, text="排序").pack(side="left", padx=(0, 8))
         self.sort_selectors = []
-        for variable, values in ((self.sort_by, ("采集时间", "发布时间", "价格", "关键词命中数")),
-                                 (self.sort_order, ("降序", "升序"))):
+        for variable, values in ((self.sort_by, preferences.SORTS), (self.sort_order, preferences.ORDERS)):
             selector = ttk.Combobox(sorting, textvariable=variable, state="readonly", values=values, width=14)
             selector.pack(side="left", padx=(0, 8))
             selector.bind("<<ComboboxSelected>>", lambda _e: self.load_page(1))
@@ -476,12 +497,41 @@ class ShoppingPanel(ttk.Frame):
             button = ttk.Button(files_bar, text=title, command=action, style="Danger.TButton" if title.startswith("删除") else "TButton")
             button.pack(side="left", padx=(0, 6))
             self.file_actions.append(button)
+        ttk.Label(self, textvariable=self.memory_status, style="Muted.TLabel", wraplength=680,
+                  padding=(8, 0, 8, 6)).grid(row=7, column=0, sticky="ew")
+        for key in preferences.DEFAULTS:
+            variable = self.filter if key == "filter" else getattr(self, key)
+            variable.trace_add("write", lambda *_args: self._schedule_memory())
         self.load_files()
 
     def destroy(self):
+        if self.memory_timer is not None:
+            self.after_cancel(self.memory_timer)
+            self.memory_timer = None
+        self._save_memory()
         if self.poll_id is not None:
             self.after_cancel(self.poll_id)
         super().destroy()
+
+    def _schedule_memory(self):
+        if self.memory_timer is not None:
+            self.after_cancel(self.memory_timer)
+        self.memory_timer = self.after(350, self._save_memory)
+
+    def _save_memory(self):
+        if self.memory_timer is not None:
+            self.after_cancel(self.memory_timer)
+        self.memory_timer = None
+        values = {key: (self.filter if key == "filter" else getattr(self, key)).get() for key in preferences.DEFAULTS}
+        if values == self.remembered:
+            return
+        try:
+            preferences.save(values)
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            self.memory_status.set("浏览记忆未保存；可继续浏览，请检查数据目录或备份回滚。")
+            return
+        self.remembered = values
+        self.memory_status.set("已记住结果集和筛选，重启后恢复。")
 
     def _start(self, fetch, display, *, failed=None):
         if self.busy:
@@ -758,17 +808,7 @@ class ShoppingPanel(ttk.Frame):
         self._start(lambda: request(path), self._show_insights)
 
     def _show_insights(self, data, *, select_chart=True):
-        if not isinstance(data, dict):
-            raise ValueError("价格趋势格式无效")
-        points = parse_price_trend(data.get("daily_trend"))
-        snapshot = data.get("latest_snapshot_at")
-        if snapshot is not None and not isinstance(snapshot, str):
-            raise ValueError("价格快照时间无效")
-        text = "当前市场\n" + price_summary_text(data.get("market_summary", {}))
-        text += "\n\n历史统计\n" + price_summary_text(data.get("history_summary", {}))
-        daily = sorted(data["daily_trend"], key=lambda point: point["day"])
-        text += "\n\n每日统计\n" + ("\n\n".join(point["day"] + "\n" + price_summary_text(point) for point in daily) or "暂无每日数据")
-        text += f"\n\n最近快照：{snapshot or '暂无'}"
+        points, text = parse_price_insights(data)
         self.insights.configure(state="normal")
         self.insights.delete("1.0", "end")
         self.insights.insert("1.0", text)

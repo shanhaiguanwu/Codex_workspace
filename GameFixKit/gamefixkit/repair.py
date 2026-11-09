@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import tempfile
 import re
 import uuid
@@ -196,7 +197,7 @@ def _set_power_scheme(guid: str, *, dry_run: bool, logger=None) -> None:
 class Executor:
     def __init__(self, *, dry_run: bool = False, assume_yes: bool = False, offline_dir: str | None = None,
                  allow_unpinned: bool = False, proxy: str | None = None,
-                 network_reset_ok: bool = False, logger=None):
+                 network_reset_ok: bool = False, logger=None, store_timeout: float = 5):
         self.dry_run = dry_run
         self.assume_yes = assume_yes
         self.offline_dir = Path(offline_dir) if offline_dir else None
@@ -206,7 +207,7 @@ class Executor:
         self.network_reset_ok = network_reset_ok
         self.log = logger or core.get_logger(dry_run=dry_run)
         # dry-run 下不创建备份库，保证"干跑 = 零写盘"
-        self.store = None if dry_run else core.BackupStore()
+        self.store = None if dry_run else core.BackupStore(timeout=store_timeout)
         self.result: RepairResult | None = None
 
     # ---------- 通用校验
@@ -574,7 +575,24 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
     kind = op["kind"]
     before = op.get("before") or {}
     try:
-        if kind == "power_scheme":
+        if kind == "market_preferences":
+            if op["target"] != "results":
+                raise ValueError("未知的浏览记忆目标")
+            store = core.BackupStore(read_only=dry_run)
+            try:
+                if not dry_run:
+                    store._conn.execute("BEGIN IMMEDIATE")
+                latest = store.latest_applied(kind, op["target"])
+                if latest is None or latest["id"] != int(op_id):
+                    print("请按倒序回滚浏览记忆；当前记录不是最新的有效记忆")
+                    return 1
+                if not dry_run:
+                    store.set_status(int(op_id), "rolled_back")
+            finally:
+                store.close()
+            print(f"{'[dry-run] 将回滚' if dry_run else '已回滚'}浏览记忆 #{op_id}；重开界面后生效")
+            return 0
+        elif kind == "power_scheme":
             _set_power_scheme(before["guid"], dry_run=dry_run, logger=log)
             print(f"回滚电源方案: {before['guid']}")
         elif kind == "registry":
@@ -609,7 +627,7 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
         else:
             print(f"操作类型 {kind} 不支持自动回滚（{op['target']}），请人工确认")
             return 1
-    except (OSError, ValueError, KeyError, RepairAborted) as exc:
+    except (OSError, sqlite3.Error, ValueError, KeyError, RepairAborted) as exc:
         print(f"回滚失败: {exc}")
         return 1
     if not dry_run:

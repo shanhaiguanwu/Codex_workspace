@@ -14,7 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote
 
-from .shopping import ShoppingPanel, request, valid_result_filename
+from .shopping import ShoppingPanel, PriceTrend, parse_price_insights, price_label, request, result_files, valid_result_filename
 from . import core
 from .theme import COLORS, apply_theme
 
@@ -466,6 +466,9 @@ class MonitorPanel(ttk.Frame):
         self.tasks = []
         self.dashboard_files = {}
         self.dashboard_summaries = []
+        self.dashboard_activities = []
+        self.dashboard_price_file = None
+        self.dashboard_price_window = None
         self.focus_file = None
         self.task_id = None
         self.loaded_settings = {}
@@ -702,8 +705,8 @@ class MonitorPanel(ttk.Frame):
     def _build_dashboard(self):
         pane = self._tab("dashboard")
         pane.columnconfigure(0, weight=1)
-        pane.rowconfigure(1, weight=2)
-        pane.rowconfigure(2, weight=1)
+        pane.rowconfigure(1, weight=1)
+        pane.rowconfigure(2, weight=3)
         overview = ttk.Frame(pane)
         overview.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         controls = ttk.Frame(overview)
@@ -731,14 +734,104 @@ class MonitorPanel(ttk.Frame):
         self.dashboard_table.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.dashboard_table.pack(fill="both", expand=True)
-        activity = ttk.Frame(pane)
-        activity.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
-        ttk.Label(activity, text="最近活动", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
-        self.dashboard_activity = tk.Text(activity, height=4, width=30, wrap="word", state="disabled")
+        lower = ttk.Notebook(pane)
+        lower.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
+        prices = ttk.Frame(lower)
+        lower.add(prices, text="重点结果价格")
+        price_bar = ttk.Frame(prices)
+        price_bar.pack(fill="x")
+        self.dashboard_price_hint = tk.StringVar(value="连接服务后显示重点结果的价格趋势。")
+        ttk.Label(price_bar, textvariable=self.dashboard_price_hint, wraplength=440, style="Muted.TLabel").pack(side="left", fill="x", expand=True)
+        self.dashboard_expand = ttk.Button(price_bar, text="展开价格曲线", command=self.expand_dashboard_price)
+        self.dashboard_expand.pack(side="right", padx=6, pady=4)
+        self.dashboard_trend = PriceTrend(prices)
+        self.dashboard_trend.pack(fill="both", expand=True)
+        activity = ttk.Frame(lower)
+        lower.add(activity, text="最近活动")
+        activity_bar = ttk.Frame(activity)
+        activity_bar.pack(fill="x")
+        self.activity_hint = tk.StringVar(value="选择活动后打开，也可双击或按 Enter。")
+        ttk.Label(activity_bar, textvariable=self.activity_hint, wraplength=440, style="Muted.TLabel").pack(side="left", fill="x", expand=True)
+        self.activity_open = self._button(activity_bar, "打开活动", self.open_activity)
+        self.dashboard_activity = ttk.Treeview(activity, columns=("time", "task", "status", "title"),
+                                               height=3, show="headings", selectmode="browse")
+        for key, label, width in (("time", "时间", 100), ("task", "任务", 130), ("status", "状态", 100), ("title", "活动", 300)):
+            self.dashboard_activity.heading(key, text=label)
+            self.dashboard_activity.column(key, width=width, stretch=key == "title")
+        horizontal = ttk.Scrollbar(activity, orient="horizontal", command=self.dashboard_activity.xview)
+        self.dashboard_activity.configure(xscrollcommand=horizontal.set)
+        horizontal.pack(side="bottom", fill="x")
         activity_scroll = ttk.Scrollbar(activity, command=self.dashboard_activity.yview)
         self.dashboard_activity.configure(yscrollcommand=activity_scroll.set)
         activity_scroll.pack(side="right", fill="y")
         self.dashboard_activity.pack(fill="both", expand=True)
+        self.dashboard_activity.bind("<Double-1>", self._open_activity_event)
+        self.dashboard_activity.bind("<Return>", self._open_activity_event)
+
+    def _open_activity_event(self, event):
+        if event.keysym != "Return" and not self.dashboard_activity.identify_row(event.y):
+            return
+        self._action(self.open_activity)
+        return "break"
+
+    def open_activity(self):
+        selected = self.dashboard_activity.selection()
+        if not selected:
+            raise ValueError("请先选择一条活动")
+        activity = self.dashboard_activities[int(selected[0])]
+        if activity.get("filename"):
+            self._open_result_file(activity["filename"])
+        elif activity.get("type") == "task":
+            if "tasks" not in self.loaded_pages:
+                self.loaded_pages.add("tasks")
+                self.load_tasks(preserve_edits=True)
+            self.select_page("tasks")
+            if self.embedded:
+                self.event_generate("<<MarketTasksRequested>>", when="tail")
+        else:
+            self.status.set("该活动没有可打开的结果。可刷新总览后重试。")
+
+    @staticmethod
+    def _price_target(data):
+        if not isinstance(data, dict) or not isinstance(data.get("task_summaries", []), list):
+            raise ValueError("无效的运行概况")
+        if data.get("focus_file"):
+            return data["focus_file"]
+        return next((item.get("filename") for item in data.get("task_summaries", []) if isinstance(item, dict) and item.get("filename")), None)
+
+    def _show_dashboard_price(self, filename, data):
+        if filename != self.dashboard_price_file:
+            return
+        if not filename:
+            self.dashboard_price_hint.set("暂无重点结果；先运行任务或刷新已有结果。")
+            return
+        try:
+            points, _text = parse_price_insights(data)
+        except (ValueError, TypeError, KeyError):
+            self.dashboard_price_hint.set(f"{filename}：价格读取失败，当前价格可能已过期。")
+            return
+        market = data.get("market_summary", {})
+        self.dashboard_price_hint.set(f"{filename}\n市场均价 {price_label(market.get('avg_price'))} · 中位价 {price_label(market.get('median_price'))}")
+        self._set_dashboard_trend(points)
+
+    def _set_dashboard_trend(self, points):
+        self.dashboard_trend.set_points(points)
+        if self.dashboard_price_window is not None and self.dashboard_price_window.winfo_exists():
+            self.dashboard_price_window.title(f"总览价格曲线 · {self.dashboard_price_file or '暂无结果'}")
+            self.dashboard_expanded_trend.set_points(points)
+
+    def expand_dashboard_price(self):
+        if self.dashboard_price_window is not None and self.dashboard_price_window.winfo_exists():
+            self.dashboard_price_window.deiconify()
+            self.dashboard_price_window.lift()
+            return
+        self.dashboard_price_window = tk.Toplevel(self)
+        self.dashboard_price_window.title(f"总览价格曲线 · {self.dashboard_price_file or '暂无结果'}")
+        self.dashboard_price_window.geometry("680x440")
+        self.dashboard_price_window.minsize(480, 320)
+        self.dashboard_expanded_trend = PriceTrend(self.dashboard_price_window)
+        self.dashboard_expanded_trend.pack(fill="both", expand=True, padx=12, pady=12)
+        self.dashboard_expanded_trend.set_points(self.dashboard_trend.points)
 
     def _build_tasks(self):
         pane = self._tab("tasks")
@@ -851,8 +944,21 @@ class MonitorPanel(ttk.Frame):
         if self.busy:
             return
         self.dashboard_status.set("正在刷新运行概况…")
-        self._run(lambda: request("/api/dashboard/summary"), self._show_dashboard,
-                  failed=self._dashboard_failed)
+        def fetch():
+            data = request("/api/dashboard/summary")
+            filename = self._price_target(data)
+            price = None
+            if filename and valid_result_filename(filename):
+                try:
+                    price = request(f"/api/results/{quote(filename, safe='')}/insights")
+                except (OSError, ValueError, http.client.HTTPException):
+                    pass
+            return data, filename, price
+        def show(result):
+            data, filename, price = result
+            self._show_dashboard(data)
+            self._show_dashboard_price(filename, price)
+        self._run(fetch, show, failed=self._dashboard_failed)
 
     def _dashboard_failed(self):
         self.dashboard_status.set("刷新失败，当前统计可能已过期。请检查连接或服务版本后重试。")
@@ -915,13 +1021,15 @@ class MonitorPanel(ttk.Frame):
         if focus is not None and not valid_result_filename(focus):
             raise ValueError("无效的推荐结果集")
         updated = self._dashboard_time(summary.get("last_updated_at"))
-        lines = []
+        activity_rows = []
         for activity in activities:
             if (not isinstance(activity, dict) or any(not isinstance(activity.get(key), str)
                     for key in ("task_name", "status", "title"))):
                 raise ValueError("无效的活动记录")
+            if activity.get("filename") is not None and not valid_result_filename(activity["filename"]):
+                raise ValueError("无效的活动结果集")
             timestamp = self._dashboard_time(activity.get("timestamp"))
-            lines.append(f"{timestamp} · {activity['task_name']} · {activity['status']}\n{activity['title']}")
+            activity_rows.append((timestamp, activity["task_name"], activity["status"], activity["title"]))
         running = {task["task_id"]: task["is_running"] for task in task_states if task.get("task_id") is not None}
         for task in self.tasks:
             if task["id"] in running:
@@ -929,6 +1037,11 @@ class MonitorPanel(ttk.Frame):
                 self.task_table.set(str(task["id"]), "state", "运行中" if task["is_running"] else "已停止")
         self.dashboard_files = {task["task_id"]: task.get("filename") for task in task_states if task.get("task_id") is not None}
         self.focus_file = focus
+        price_file = self._price_target(data)
+        if price_file != self.dashboard_price_file:
+            self.dashboard_price_file = price_file
+            self._set_dashboard_trend([])
+            self.dashboard_price_hint.set(f"{price_file}：等待价格数据。" if price_file else "暂无重点结果；先运行任务或刷新已有结果。")
         selected = self.dashboard_table.selection()
         old_key = None
         if selected:
@@ -950,10 +1063,16 @@ class MonitorPanel(ttk.Frame):
             f"运行中 {summary['running_tasks']}   已启用 {summary['enabled_tasks']}   结果集 {summary['result_files']}\n"
             f"累计商品 {summary['scanned_items']}   推荐商品 {summary['recommended_items']}\n"
             f"AI 推荐 {summary.get('ai_recommended_items', '—')}   关键词推荐 {summary.get('keyword_recommended_items', '—')}")
-        self.dashboard_activity.configure(state="normal")
-        self.dashboard_activity.delete("1.0", "end")
-        self.dashboard_activity.insert("1.0", "\n\n".join(lines) or "暂无最近活动。可先创建任务，或刷新已有任务状态。")
-        self.dashboard_activity.configure(state="disabled")
+        previous = self.dashboard_activity.selection()
+        previous_activity = self.dashboard_activities[int(previous[0])] if previous else None
+        self.dashboard_activities = activities
+        self.dashboard_activity.delete(*self.dashboard_activity.get_children())
+        for index, activity in enumerate(activities):
+            self.dashboard_activity.insert("", "end", iid=str(index), values=activity_rows[index])
+            if previous_activity and (activity.get("id"), activity.get("filename"), activity["title"]) == (
+                    previous_activity.get("id"), previous_activity.get("filename"), previous_activity["title"]):
+                self.dashboard_activity.selection_set(str(index))
+        self.activity_hint.set("选择活动后打开，也可双击或按 Enter。" if activities else "暂无最近活动。可先创建任务，或刷新已有任务状态。")
         self.dashboard_status.set(f"状态读取于 {datetime.now():%H:%M:%S} · 最近采集 {updated}")
         self._schedule_dashboard()
         self.status.set("已更新运行概况；任务编辑内容保持不变。")
@@ -963,15 +1082,20 @@ class MonitorPanel(ttk.Frame):
         self._open_result_file(filename)
 
     def _open_result_file(self, filename):
-        if not filename:
+        if not filename or not valid_result_filename(filename):
             raise ValueError("当前任务还没有结果，请先运行任务或刷新状态")
         if self.results.busy:
             raise ValueError("结果正在读取，请稍后重试")
-        self.results.filename.set(filename)
-        self.results.load_page(1)
-        self.select_page("results")
-        if self.embedded:
-            self.event_generate("<<MarketResultsRequested>>", when="tail")
+        def open_result(files):
+            if filename not in files:
+                self.status.set("该结果集已不存在，请刷新总览或任务状态后重试。")
+                return
+            self.results.filename.set(filename)
+            self.results.load_page(1)
+            self.select_page("results")
+            if self.embedded:
+                self.event_generate("<<MarketResultsRequested>>", when="tail")
+        self._run(result_files, open_result)
 
     def _dashboard_choice(self):
         selection = self.dashboard_table.selection()
