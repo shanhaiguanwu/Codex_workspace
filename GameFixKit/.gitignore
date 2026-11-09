@@ -18,3 +18,4 @@ backups/
 htmlcov/
 *.log
 rea-ghidra-*/
+.memsearch/

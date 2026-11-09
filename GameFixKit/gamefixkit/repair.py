@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import catalog, core, detect, settings, pagefile, dns, desktop
+from . import boost, catalog, core, detect, settings, pagefile, dns, desktop
 
 
 class NeedElevation(RuntimeError):
@@ -114,6 +114,17 @@ PLANS: dict[str, Plan] = {
         requires_reboot=False, risk="中：会改写 hosts（先备份原文件，可回滚）",
         steps=["备份 hosts 原文件", "注释掉非默认映射行", "写回 hosts"],
     ),
+    "game-boost": Plan(
+        "game-boost", "游戏加速套餐（游戏模式 / 关闭后台录制 / HAGS / 高性能电源）",
+        requires_admin=True, requires_reboot=True,
+        risk="中：修改 4 个用户/机器级注册表偏好并切换高性能电源；HAGS 需重启，旧驱动或虚拟化环境可能不支持；"
+             "全部先备份、可逐条回滚；不创建缺失值或还原点，不保证 FPS 收益",
+        steps=["读取并备份当前电源方案 GUID，切换到高性能并复核",
+               "依次核对并备份 4 个 DWORD：AutoGameModeEnabled=1、GameDVR_Enabled=0、"
+               "AppCaptureEnabled=0、HwSchMode=2",
+               "写入后逐项复核；缺失或类型不符的目标跳过，不自动创建",
+               "HAGS 需重启后生效；完整撤销需按 ID 倒序回滚本次全部记录"],
+    ),
 }
 
 for _rid, _setting in settings.REPAIR_SETTINGS.items():
@@ -127,6 +138,7 @@ for _rid, _setting in settings.REPAIR_SETTINGS.items():
 REPAIR_ALIASES = {
     "vc": "vcredist", "dx": "directx", "svc": "services", "flushdns": "net-flush",
     "network-reset": "net-reset", "proxy": "proxy-reset", "hosts": "hosts-restore",
+    "boost": "game-boost", "gameboost": "game-boost",
 }
 
 
@@ -180,6 +192,22 @@ def concrete_steps(repair_id: str, report: dict | None = None) -> list[str]:
         bad = [f["title"] for f in report.get("findings", [])
                if f.get("repair_id") == "services" and f.get("status") in ("warn", "error")]
         return [f"待处理服务: {', '.join(bad) if bad else '无'}"] + plan.steps
+    if rid == "game-boost":
+        finding = next((f for f in report.get("findings", []) if f.get("code") == "game-boost"), {})
+        state = finding.get("evidence") or {}
+        targets = state.get("targets", [])
+        pending = [t["title"] for t in targets if t.get("pending")]
+        unsupported = [t["title"] for t in targets if not t.get("supported")]
+        head = []
+        if pending:
+            head.append(f"待调整: {', '.join(pending)}")
+        if unsupported:
+            head.append(f"将跳过（不创建）: {', '.join(unsupported)}")
+        if not head:
+            head.append("四项注册表偏好均已是目标值（不存在的值不会创建）")
+        if state.get("power_pending"):
+            head.append("电源方案: 切换到高性能")
+        return head + plan.steps
     return list(plan.steps)
 
 
@@ -407,7 +435,61 @@ class Executor:
         except (OSError, RepairAborted) as exc:
             self.result.failed.append(str(exc))
 
+    def _apply_boost_target(self, target: boost.BoostTarget) -> None:
+        """写入单个 GameBoost 目标：只改已有 DWORD，先备份、写后复核。"""
+        assert self.result
+        raw = core.reg_read_raw(target.path, target.name)
+        if raw is None or raw[1] != core.winreg.REG_DWORD:
+            self.result.skipped.append(f"{target.title}: 未读到受支持的 DWORD；不创建或推断默认值")
+            return
+        if raw[0] == target.value:
+            self.result.skipped.append(f"{target.title}: 当前已是目标值")
+            return
+        before = core.registry_snapshot(target.path, [target.name])
+        if before.get("values", {}).get(target.name) != {"value": core._jsonable(raw[0]), "type": raw[1]}:
+            self.result.failed.append(f"{target.title}: 读取备份时值已变化或无法读取；未写入，请重新体检")
+            return
+        op_id = self._record("registry", target.path, before=before,
+                             after={target.name: core._jsonable(target.value)}, note=target.title)
+        self._track(op_id)
+        try:
+            core.reg_write(target.path, target.name, target.value, core.winreg.REG_DWORD,
+                           dry_run=self.dry_run, logger=self.log)
+            if not self.dry_run and core.reg_read_raw(target.path, target.name) != (
+                    target.value, core.winreg.REG_DWORD):
+                self.result.failed.append(f"{target.title}: 写入后复核失败；备份操作 #{op_id} 可用于恢复")
+                return
+        except OSError as exc:
+            self.result.failed.append(f"{target.title}: {exc}；备份操作 #{op_id} 可用于恢复")
+            return
+        self.result.executed.append(target.title + "；" + target.consequence)
 
+    def _do_game_boost(self, plan: Plan, report: dict) -> None:
+        """GameBoost 组合：电源方案 + 四个注册表偏好；每项独立备份、独立失败。"""
+        assert self.result
+        if self.dry_run:
+            _set_power_scheme(HIGH_PERFORMANCE_GUID, dry_run=True, logger=self.log)
+            self.result.executed.append("预览：读取并备份当前电源方案，再切换到高性能并复核")
+        else:
+            op_id = 0
+            try:
+                previous = _active_power_scheme()
+                if previous == HIGH_PERFORMANCE_GUID:
+                    self.result.skipped.append("电源方案: 当前已是高性能")
+                else:
+                    op_id = self._record("power_scheme", "active", before={"guid": previous},
+                                         after={"guid": HIGH_PERFORMANCE_GUID}, note=plan.title)
+                    self._track(op_id)
+                    _set_power_scheme(HIGH_PERFORMANCE_GUID, dry_run=False, logger=self.log)
+                    self.result.executed.append("已切换高性能电源方案；可能增加耗电和发热，不保证性能收益")
+            except (OSError, RepairAborted) as exc:
+                suffix = f"；备份操作 #{op_id} 可用于恢复" if op_id else ""
+                self.result.failed.append(f"电源方案: {exc}{suffix}")
+        for target in boost.BOOST_TARGETS:
+            try:
+                self._apply_boost_target(target)
+            except OSError as exc:
+                self.result.failed.append(f"{target.title}: {exc}；未写入或已保留备份")
 
     def _do_vcredist(self, plan: Plan, report: dict) -> None:
         assert self.result

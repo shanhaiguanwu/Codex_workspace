@@ -18,6 +18,7 @@
    - 代理重置（备份原值，可回滚）、hosts 异常行修复（先备份原文件）；
    - 37 项设置偏好（`setting-*`）：单独选择、只改已有且类型匹配的白名单值，支持 DWORD、REG_SZ 和快捷方式命名的 REG_BINARY；含错误报告、OneDrive 同步、自动调试、隐藏旧 Cortana 按钮和应用定位权限。HKLM 项需要管理员，写入后读回复核，不把偏好当成游戏故障；
    - `power-high-performance`：可选切换高性能电源方案，先备份原方案 GUID，检查退出码并复核结果，支持回滚；可能增加耗电和发热，不创建缺失方案，不保证 FPS 收益；
+   - `game-boost`：一键组合（游戏模式=1、关闭 GameDVR 后台录制、关闭应用捕获、开启 HAGS、高性能电源）。只改已存在且类型匹配的 DWORD，逐项先备份、可逐条回滚；不创建系统还原点、不生成 `.bat`/`.reg`、不执行脚本；HAGS 需管理员并重启，与 `setting-gamemodoff` 互斥，不保证 FPS 收益；
 4. **备份与回滚**：所有写操作落 `%LOCALAPPDATA%\GameFixKit\backup.db`（SQLite），支持一键回滚。
 
 ## 二手选品
@@ -100,6 +101,7 @@
 - 外接设备、打印机、安全软件、计划任务禁用不在本轮实现范围。设置选项不承诺 FPS 收益；网络重置的二次确认不能被 `--yes` 跳过。
 - 代理重置支持手动代理、显式 PAC 及已验证 `0x3c/0x46` 默认/旧连接标志；未知结构拒绝修改，WinHTTP、命名拨号连接及管理策略不改动。
 - 定位权限是机器级可选偏好，可能影响地图、自动时区及查找设备等功能，不保证阻断所有推测定位；旧 Cortana 按钮设置不等于禁用助手。设置回滚核对备份中有原值的项目，复核失败保留记录可重试。
+- 游戏加速套餐只写白名单注册表值与电源方案：不创建系统还原点、不生成撤销脚本、不执行 `reg import`；HAGS 属机器级设置，需管理员并重启，旧驱动或虚拟化环境可能不支持，报告只证明存储值，不证明驱动已启用或 FPS 改善。
 
 ## 快速开始
 
@@ -119,6 +121,7 @@ python -m gamefixkit plan
 # 3) 先干跑（不做任何修改）
 python -m gamefixkit repair vcredist --dry-run
 python -m gamefixkit repair proxy-reset --dry-run
+python -m gamefixkit repair game-boost --dry-run
 
 # 4) 真正修复（需要管理员，会自动请求提权）
 python -m gamefixkit repair vcredist --yes
@@ -141,6 +144,7 @@ GameFixKit/
 │   ├── catalog.py         # 官方下载源、DLL 清单、服务白名单
 │   ├── core.py            # 路径/日志/提权/注册表/备份库/下载/验签
 │   ├── detect.py          # 只读检测（运行库/DX/.NET/服务/网络/游戏库/系统）
+│   ├── boost.py           # GameBoost 套餐目标与只读状态（游戏模式/DVR/HAGS/电源）
 │   ├── repair.py          # 修复计划 + 执行 + 回滚
 │   ├── cli.py             # 命令行
 │   └── ui.py              # tkinter 图形界面

@@ -1,5 +1,9 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-09：本地未发布改动同步
+
+当前发布完整unittest **295/295通过（42.550秒）**、selftest **9/9**，scan、scan --json、plan --json、代理及GameBoost干跑、GUI smoke全rc=0。现有49项计划，两个独立干跑HOME未创建。基于0576143发布本地GameBoost与关联测试/文档，保留已发布的配置/选品功能；会话记忆和临时样本排除。详见[44号验收](evidence/44-local-changes-publish-2026-11-09.md)。未执行真实系统修复。
+
 ## 2026-11-09：三项配置功能发布验证
 
 合并远程main最新选品更新后，在隔离发布目录完整unittest **282/282通过（42.391秒）**、selftest **9/9**；scan、scan --json、plan --json、代理和三项配置干跑、GUI smoke全部rc=0。当前发布48个计划；四个独立干跑HOME未创建，JSON结构不变。未混入本地未发布game-boost；下方217项是早期开发工作区历史记录，不是此次发布版本测试数。详见[43号发布验证](evidence/43-configuration-publish-2026-11-09.md)。未执行真实系统变更。
@@ -7,6 +11,16 @@
 ## 2026-11-09：页面文件、IPv4 DNS、桌面复制与配置回滚
 
 最终完整unittest **217/217通过（18.363秒）**，selftest **9/9**；scan及scan --json、proxy-reset和三个新计划的dry-run、gui --smoke均rc=0；四个独立干跑GAMEFIX_HOME均未创建，JSON顶层保持app/system/findings/games，本机113 findings、17 games。git diff --check通过。新动作以专用flag+快照摘要+不可被--yes绕过的确认授权，持久记录before后才写；回滚另需flag及确认，冲突/恢复失败保留原记录。页面文件真实只读快照成功，其余系统写入均mock，桌面操作限临时fixture；未执行真实配置修复或重启。细节、命令及范围见[38号验收记录](evidence/38-configuration-integration-2026-11-09.md)，不可据此宣称真实跨重启运行态已验收。
+
+## 2026-11-08：GameBoost 套餐接入
+
+从桌面 `GameBoost.bat` 提炼为组合计划 `game-boost`（现有 **46** 个计划：8 项基础/电源 + 37 项设置 + 1 个组合）。完整 unittest **167/167 通过（16.982 秒）**；selftest **9/9**；scan、scan --json、`plan --json`（46 项）、`repair game-boost --dry-run --yes`、`repair proxy-reset --dry-run --yes`、`gui --smoke` 全部 rc=0。JSON 顶层仍为 app/system/findings/games，本机 **113 findings / 17 games**；三个独立干跑的 GAMEFIX_HOME 执行后均不存在。
+
+与 .bat 的安全差异：不调用 `Checkpoint-Computer` 创建还原点、不生成 `undo.bat`/`.reg`、不执行 `reg import` 或任何脚本；只把 4 个目标收敛为「已存在且类型为 REG_DWORD」的值，逐项先记录 `backup.db` 再写入、写后复核，缺失/类型不符跳过而不创建。电源沿用既有 power_scheme 备份与复核流程。HAGS（`HKLM\...\GraphicsDrivers\HwSchMode=2`）需管理员且重启才生效，标记为机器级；「游戏模式」与既有 `setting-gamemodoff` 方向相反，双方 consequence 已互标。
+
+新增 13 个测试（`tests/test_boost.py`）覆盖：白名单/管理员/重启/互斥约束、只读检测仅在有待调整项时给入口、缺失或错误类型不承诺修复、干跑零写盘、先备份后写入与逐条精确回滚（含电源）、全部已满足时跳过、快照不一致拒绝写入、单项写入失败不中断其余目标、电源失败仍继续注册表项、方案 GUID 不可读时不切换。
+
+未执行真实修复：本机四项注册表值恰好已是目标值，dry-run 只预览了电源切换；注册表写入/失败/回滚全部使用 fake registry。GUI「游戏加速」按钮由 smoke 构建覆盖，未自动点按（需真实交互）。记录见 [35号验收记录](evidence/35-game-boost-2026-11-08.md)。
 
 
 ## 2026-11-09：跨重启浏览记忆、总览价格图和活动跳转
@@ -75,7 +89,7 @@
 
 ## 2026-11-08：剩余隐私动作与写入/回滚复核
 
-当前45个计划（37项设置）。完整unittest **154/154通过（16.546秒）**；selftest **9/9**；scan、scan --json、proxy-reset及两项新增设置的dry-run、gui --smoke均rc=0。JSON顶层仍为app/system/findings/games，本机112 findings、17 games。三个独立干跑GAMEFIX_HOME均未创建。新增测试覆盖静默写入未生效、类型读回不一致、回滚失败保留可重试状态，以及两个隐私动作的真实参数/权限/错误类型拒绝；全部37项设置继续由参数化测试覆盖备份先于写入和精确回滚。
+该轮45个计划（37项设置）。完整unittest **154/154通过（16.546秒）**；selftest **9/9**；scan、scan --json、proxy-reset及两项新增设置的dry-run、gui --smoke均rc=0。JSON顶层仍为app/system/findings/games，本机112 findings、17 games。三个独立干跑GAMEFIX_HOME均未创建。新增测试覆盖静默写入未生效、类型读回不一致、回滚失败保留可重试状态，以及两个隐私动作的真实参数/权限/错误类型拒绝；全部37项设置继续由参数化测试覆盖备份先于写入和精确回滚。
 
 没有执行真实修复或HKLM写入；自检只使用并恢复许可HKCU探针。分析与范围：[32页面文件](evidence/32-pagefile-safety-analysis-2026-11-08.md)、[33隐私动作](evidence/33-privacy-actions-analysis-2026-11-08.md)、[34实现记录](evidence/34-remaining-actions-implementation-2026-11-08.md)。
 

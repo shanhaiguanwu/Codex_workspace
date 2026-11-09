@@ -275,6 +275,8 @@ CLI (cli.py) / GUI (ui.py)
         ├── detect.py    只读体检：运行库 / DirectX / .NET / 服务 / 网络 / 游戏库 / 系统
         │        └── core.py（注册表读取、sc 查询、hosts 读取、DOS 信息）
         │
+        ├── boost.py     GameBoost 套餐：4 个注册表目标 + 电源方案的白名单与只读状态
+        │
         ├── repair.py    修复计划 + 执行 + 回滚
         │        ├── Executor：校验管理员 → 确认 → 解析安装包 → 校验 → 执行 → 记备份
         │        └── rollback()：按备份库恢复注册表 / 服务启动类型 / 文件
@@ -341,6 +343,8 @@ CLI (cli.py) / GUI (ui.py)
 本机监控服务保留独立的虚拟环境、持久化数据和任务进程。
 
 2026-11-03 增量：`settings.py` 集中声明 23 个可选 HKCU DWORD 偏好与只读系统状态；`Executor` 为每个选项生成独立 plan、校验已读值与备份快照一致，并沿用 registry 类型回滚。`game_checks.py` 用只读 mmap 解析有界 PE 数据并有界遍历游戏目录；`game_discovery.py` 从明确平台/清单补充游戏发现。CLI 与 GUI 共用同一组检测和执行入口，GUI 后台结果继续通过 queue/after 更新主线程。当前实现范围与历史差距的处置见 [ALIGNMENT_STATUS](ALIGNMENT_STATUS.md)。
+
+2026-11-08 增量：`boost.py` 声明 GameBoost 的 4 个注册表目标（游戏模式 / 关闭 GameDVR / 关闭应用捕获 / HAGS）与电源方案只读状态，`detect_boost()` 产出信息级 finding，仅在有待调整项时挂 `game-boost` 入口；`repair._do_game_boost` 复用 `power_scheme` 备份流程并逐项 `_apply_boost_target`（只改已存在 DWORD、快照一致才写、写后读回）。GUI 工具栏「游戏加速」与「修复选中项」共用 `_start_repair(rid)` 的确认/提权/备份路径。该组合刻意不创建还原点、不生成撤销脚本、不执行 `reg import`。
 
 - 新检测项：在 `detect.py` 加函数并挂进 `detect()`；
 - 新修复项：在 `repair.py` 加 `Plan` + `_do_<id>` 方法，`rollback` 支持新 kind；

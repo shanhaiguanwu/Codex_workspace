@@ -539,11 +539,12 @@ def detect_system(findings_admin: bool = True) -> list[Finding]:
 # ------------------------------------------------------------------ 汇总
 
 def detect(deep: bool = False) -> dict:
+    from .boost import detect_boost
     from .settings import detect_settings
 
     findings: list[Finding] = []
     for fn in (detect_system, detect_vcredist, detect_directx, detect_dotnet, detect_optional_runtimes, detect_services,
-               detect_settings,
+               detect_settings, detect_boost,
                lambda: detect_network(deep=deep)):
         try:
             findings.extend(fn())

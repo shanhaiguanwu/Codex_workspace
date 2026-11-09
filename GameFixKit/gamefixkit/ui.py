@@ -129,6 +129,7 @@ class GameFixApp:
         self.btn_scan.pack(side="left")
         ttk.Button(bar, text="查看游戏库", command=self.on_games).pack(side="left", padx=6)
         ttk.Button(bar, text="游戏专项", command=self.on_game_check).pack(side="left")
+        ttk.Button(bar, text="游戏加速", command=self.on_game_boost).pack(side="left", padx=6)
         self.btn_fix = ttk.Button(bar, text="修复选中项", command=self.on_repair_selected)
         self.btn_fix.pack(side="left", padx=6)
         ttk.Button(bar, text="备份与回滚", command=self.on_rollback).pack(side="left")
@@ -329,8 +330,14 @@ class GameFixApp:
 
     def on_repair_selected(self) -> None:
         rid = self._selected_repair()
-        if not rid:
-            return
+        if rid:
+            self._start_repair(rid)
+
+    def on_game_boost(self) -> None:
+        """一键入口：复用「修复选中项」的确认、提权与备份流程。"""
+        self._start_repair("game-boost")
+
+    def _start_repair(self, rid: str) -> None:
         try:
             plan = repair.PLANS[repair.normalize_repair_id(rid)]
             if plan.extra_flag:

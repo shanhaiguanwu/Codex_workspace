@@ -43,7 +43,7 @@ SETTINGS = [
     Setting("expadon", "关闭资源管理器提供商通知", EXPLORER + r"\Advanced", "ShowSyncProviderNotifications", 0, "不再显示同步提供商通知；不会禁用同步服务"),
     Setting("notifromapps", "关闭应用通知", r"HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0, "会停止当前用户的应用通知，可能错过提醒"),
     Setting("odbkpalert", "关闭 OneDrive 桌面通知", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Microsoft.SkyDrive.Desktop", "Enabled", 0, "可能错过同步通知；不删除文件或停止同步"),
-    Setting("gamemodoff", "关闭游戏模式（兼容性试验）", r"HKCU\Software\Microsoft\GameBar", "AutoGameModeEnabled", 0, "可能降低部分游戏性能；仅用于定位兼容性问题"),
+    Setting("gamemodoff", "关闭游戏模式（兼容性试验）", r"HKCU\Software\Microsoft\GameBar", "AutoGameModeEnabled", 0, "可能降低部分游戏性能；仅用于定位兼容性问题；与「游戏加速套餐（GameBoost）」的开启方向相反，二者只能选一个"),
     Setting("taskviewicon", "隐藏任务视图入口", EXPLORER + r"\Advanced", "ShowTaskViewButton", 0),
     Setting("startmenul", "任务栏左对齐", EXPLORER + r"\Advanced", "TaskbarAl", 0),
     Setting("notifareaicon", "显示通知区域图标", EXPLORER, "EnableAutoTray", 0),
