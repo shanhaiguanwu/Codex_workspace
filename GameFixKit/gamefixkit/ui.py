@@ -98,6 +98,8 @@ class GameFixApp:
     def show_market(self, key="results"):
         if self.market_panel is None:
             self.market_panel = MonitorPanel(self.content, embedded=True)
+            self.market_panel.bind("<<MarketTasksRequested>>", lambda _e: self.show_market("tasks"))
+            self.market_panel.bind("<<MarketResultsRequested>>", lambda _e: self.show_market("results"))
         self.environment_page.pack_forget()
         self.market_panel.pack(fill="both", expand=True)
         self.market_panel.select_page(key)

@@ -8,12 +8,13 @@ import socket
 import threading
 import subprocess
 import tkinter as tk
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote
 
-from .shopping import ShoppingPanel, request
+from .shopping import ShoppingPanel, request, valid_result_filename
 from . import core
 from .theme import COLORS, apply_theme
 
@@ -25,7 +26,7 @@ PAGE_TITLES = {
 }
 PAGE_HINTS = {
     "results": "浏览候选商品，查看筛选依据，保留值得继续了解的结果。",
-    "tasks": "设置想找的商品和筛选条件，再选择手动运行或定时监控。",
+    "tasks": "查看运行概况和最近活动，设置选品条件，再选择手动运行或定时监控。",
     "accounts": "导入闲鱼登录态，维护监控任务使用的账号。",
     "ai": "连接用于理解商品描述和图片的模型。",
     "notifications": "设置匹配商品的提醒渠道，发送测试前会再次确认。",
@@ -283,6 +284,8 @@ class MonitorPanel(ttk.Frame):
         self.actions = []
         self.status = tk.StringVar(value="连接本机监控服务 127.0.0.1:8000")
         self.tasks = []
+        self.dashboard_files = {}
+        self.focus_file = None
         self.task_id = None
         self.loaded_settings = {}
         self.forms = []
@@ -291,6 +294,8 @@ class MonitorPanel(ttk.Frame):
         self.current_page = "results"
         self.opened_prompt_content = ""
         self.job_timer = None
+        self.log_timer = None
+        self.dashboard_timer = None
         self.job_id = None
         self.generated_payload = None
         self.service_process = None
@@ -339,6 +344,7 @@ class MonitorPanel(ttk.Frame):
     def confirm_close(self):
         dirty = any(form.modified() for form in self.forms)
         dirty = dirty or self.prompt_text.get("1.0", "end-1c") != self.opened_prompt_content
+        dirty = dirty or self.account_text.get("1.0", "end-1c") != self.account_content
         if dirty:
             return messagebox.askyesno("尚有未保存修改", "退出会丢弃未保存的编辑。确认退出？", parent=self)
         if self.busy:
@@ -348,8 +354,15 @@ class MonitorPanel(ttk.Frame):
         return True
 
     def check_service(self):
-        self._run(lambda: request("/api/settings/status"),
-                  lambda _r: self.status.set("监控服务已连接，可以创建任务或浏览结果。"))
+        def show(data):
+            if not isinstance(data, dict):
+                raise ValueError("无效服务状态")
+            self.service_status.configure(state="normal")
+            self.service_status.delete("1.0", "end")
+            self.service_status.insert("1.0", json.dumps(data, ensure_ascii=False, indent=2))
+            self.service_status.configure(state="disabled")
+            self.status.set("监控服务已连接；账号页可查看配置状态。")
+        self._run(lambda: request("/api/settings/status"), show)
 
     def start_service(self):
         backend = Path(__file__).resolve().parent.parent / "ai-goofish-monitor"
@@ -383,6 +396,10 @@ class MonitorPanel(ttk.Frame):
             self.after_cancel(self.poll_id)
         if self.job_timer is not None:
             self.after_cancel(self.job_timer)
+        if self.log_timer is not None:
+            self.after_cancel(self.log_timer)
+        if self.dashboard_timer is not None:
+            self.after_cancel(self.dashboard_timer)
         super().destroy()
 
     def _tab(self, key):
@@ -408,7 +425,7 @@ class MonitorPanel(ttk.Frame):
         except (ValueError, OSError) as exc:
             self.status.set(str(exc))
 
-    def _run(self, fetch, display, *, confirms_connection=True):
+    def _run(self, fetch, display, *, confirms_connection=True, failed=None):
         if self.busy:
             return
         self.busy = True
@@ -420,17 +437,19 @@ class MonitorPanel(ttk.Frame):
             form.set_enabled(False)
         self.prompt_text.configure(state="disabled")
         self.account_entry.configure(state="disabled")
+        self.account_text.configure(state="disabled")
+        self.notification_channel.configure(state="disabled")
         for selector in (self.log_task, self.prompt_name):
             selector.configure(state="disabled")
         self.status.set("正在连接本机监控服务…")
 
         def worker():
             try:
-                self.pending.put((display, fetch(), None, confirms_connection))
+                self.pending.put((display, fetch(), None, confirms_connection, failed))
             except OSError:
-                self.pending.put((display, None, "连接失败。点击「启动服务」或「检查连接」，然后刷新当前页面。", confirms_connection))
+                self.pending.put((display, None, "连接失败。点击「启动服务」或「检查连接」，然后刷新当前页面。", confirms_connection, failed))
             except (ValueError, http.client.HTTPException):
-                self.pending.put((display, None, "请求未完成。请检查输入或刷新当前页面后重试。", confirms_connection))
+                self.pending.put((display, None, "请求未完成。请检查输入或刷新当前页面后重试。", confirms_connection, failed))
 
         threading.Thread(target=worker, daemon=True).start()
         self.poll_id = self.after(50, self._poll)
@@ -438,7 +457,7 @@ class MonitorPanel(ttk.Frame):
     def _poll(self):
         self.poll_id = None
         try:
-            display, value, error, confirms_connection = self.pending.get_nowait()
+            display, value, error, confirms_connection, failed = self.pending.get_nowait()
         except queue.Empty:
             self.poll_id = self.after(50, self._poll)
             return
@@ -451,9 +470,13 @@ class MonitorPanel(ttk.Frame):
             form.set_enabled(True)
         self.prompt_text.configure(state="normal")
         self.account_entry.configure(state="normal")
+        self.account_text.configure(state="normal")
+        self.notification_channel.configure(state="readonly")
         for selector in (self.log_task, self.prompt_name):
             selector.configure(state="readonly")
         if error:
+            if failed:
+                failed()
             self.status.set(error)
             if error.startswith("连接失败"):
                 self.connection.set("本机监控 · 尚未连接")
@@ -465,12 +488,26 @@ class MonitorPanel(ttk.Frame):
         try:
             display(value)
         except (ValueError, KeyError, TypeError):
+            if failed:
+                failed()
             self.status.set("监控服务返回的数据格式不兼容，请确认服务版本后重试。")
         if not self.busy:
             self.select_page(self.current_page)
 
     def _build_tasks(self):
         pane = self._tab("tasks")
+        overview = ttk.Frame(pane)
+        overview.pack(fill="x", pady=(0, 8))
+        self.dashboard_status = tk.StringVar(value="尚未读取运行概况")
+        self.dashboard_metrics = tk.StringVar(value="任务与商品统计将在连接服务后显示。")
+        self._button(overview, "刷新状态", self.load_dashboard).pack(side="right")
+        self._button(overview, "查看任务结果", self.open_task_results).pack(side="right")
+        self.auto_dashboard = tk.BooleanVar(value=True)
+        ttk.Checkbutton(overview, text="自动刷新", variable=self.auto_dashboard,
+                        command=self._schedule_dashboard).pack(side="right", padx=6)
+        ttk.Label(overview, text="运行概况", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(overview, textvariable=self.dashboard_metrics).pack(anchor="w", pady=3)
+        ttk.Label(overview, textvariable=self.dashboard_status, style="Muted.TLabel").pack(anchor="w")
         bar = ttk.Frame(pane)
         bar.pack(fill="x")
         for label, action in (("刷新任务", self.load_tasks), ("新建任务", self.new_task),
@@ -481,11 +518,24 @@ class MonitorPanel(ttk.Frame):
         split = ttk.PanedWindow(pane, orient="horizontal")
         split.pack(fill="both", expand=True)
         left = ttk.Frame(split)
-        self.task_table = ttk.Treeview(left, columns=("name", "state"), show="headings", selectmode="browse")
+        activity = ttk.Frame(left)
+        activity.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Label(activity, text="最近活动", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
+        self.dashboard_activity = tk.Text(activity, height=4, width=30, wrap="word", state="disabled")
+        activity_scroll = ttk.Scrollbar(activity, command=self.dashboard_activity.yview)
+        self.dashboard_activity.configure(yscrollcommand=activity_scroll.set)
+        activity_scroll.pack(side="right", fill="y")
+        self.dashboard_activity.pack(fill="x")
+        self.task_table = ttk.Treeview(left, columns=("name", "state", "recommended"), height=4, show="headings", selectmode="browse")
         self.task_table.heading("name", text="任务")
         self.task_table.heading("state", text="运行状态")
+        self.task_table.heading("recommended", text="推荐数")
         self.task_table.column("name", width=210)
         self.task_table.column("state", width=85)
+        self.task_table.column("recommended", width=65, stretch=False)
+        task_scroll = ttk.Scrollbar(left, orient="horizontal", command=self.task_table.xview)
+        task_scroll.pack(side="bottom", fill="x")
+        self.task_table.configure(xscrollcommand=task_scroll.set)
         self.task_table.pack(fill="both", expand=True)
         self.task_table.bind("<<TreeviewSelect>>", self.select_task)
         self.task_form = Form(split, TASK_FIELDS, {
@@ -511,14 +561,14 @@ class MonitorPanel(ttk.Frame):
             return
         self._run(lambda: (request("/api/tasks"), request("/api/accounts")), self._show_tasks)
 
-    def _show_tasks(self, data):
+    def _show_tasks(self, data, *, refresh_dashboard=True):
         tasks, accounts = data
         if not isinstance(tasks, list) or not isinstance(accounts, list):
             raise ValueError("无效列表")
         self.tasks = tasks
         self.task_table.delete(*self.task_table.get_children())
         for task in tasks:
-            self.task_table.insert("", "end", iid=str(task["id"]), values=(task["task_name"], "运行中" if task.get("is_running") else "已停止"))
+            self.task_table.insert("", "end", iid=str(task["id"]), values=(task["task_name"], "运行中" if task.get("is_running") else "已停止", "—"))
         choices = {"自动选择": ""}
         choices.update({account["name"]: account["path"] for account in accounts})
         self.task_form.set_choices("account_state_file", choices)
@@ -529,6 +579,103 @@ class MonitorPanel(ttk.Frame):
         else:
             self.new_task(force=True)
         self.status.set(f"已读取 {len(tasks)} 个任务。选择任务编辑，或创建新的选品任务。")
+        if refresh_dashboard:
+            self.load_dashboard()
+
+    def load_dashboard(self):
+        if self.busy:
+            return
+        self.dashboard_status.set("正在刷新运行概况…")
+        self._run(lambda: request("/api/dashboard/summary"), self._show_dashboard,
+                  failed=self._dashboard_failed)
+
+    def _dashboard_failed(self):
+        self.dashboard_status.set("刷新失败，当前统计可能已过期。请检查连接或服务版本后重试。")
+        self._schedule_dashboard()
+
+    def _schedule_dashboard(self):
+        if self.dashboard_timer is not None:
+            self.after_cancel(self.dashboard_timer)
+            self.dashboard_timer = None
+        if self.auto_dashboard.get():
+            self.dashboard_timer = self.after(15000, self._refresh_dashboard)
+
+    def _refresh_dashboard(self):
+        if self.dashboard_timer is not None:
+            self.after_cancel(self.dashboard_timer)
+        self.dashboard_timer = None
+        if self.current_page == "tasks" and not self.busy and self.auto_dashboard.get():
+            self.load_dashboard()
+        else:
+            self._schedule_dashboard()
+
+    def _show_dashboard(self, data):
+        summary = data["summary"]
+        activities = data["recent_activities"]
+        task_states = data["task_summaries"]
+        counters = ("running_tasks", "enabled_tasks", "result_files", "scanned_items", "recommended_items")
+        if (not isinstance(summary, dict) or any(type(summary.get(key)) is not int or summary[key] < 0 for key in counters)
+                or not isinstance(activities, list) or not isinstance(task_states, list)):
+            raise ValueError("无效的运行概况")
+        for task in task_states:
+            if (not isinstance(task, dict) or (task.get("task_id") is not None and type(task["task_id"]) is not int)
+                    or type(task.get("is_running")) is not bool):
+                raise ValueError("无效的任务运行状态")
+            if task.get("filename") is not None and not valid_result_filename(task["filename"]):
+                raise ValueError("无效的任务结果集")
+            if "recommended_items" in task and (type(task["recommended_items"]) is not int or task["recommended_items"] < 0):
+                raise ValueError("无效的推荐数量")
+        focus = data.get("focus_file")
+        if focus is not None and not valid_result_filename(focus):
+            raise ValueError("无效的推荐结果集")
+        updated = self._dashboard_time(summary.get("last_updated_at"))
+        lines = []
+        for activity in activities:
+            if (not isinstance(activity, dict) or any(not isinstance(activity.get(key), str)
+                    for key in ("task_name", "status", "title"))):
+                raise ValueError("无效的活动记录")
+            timestamp = self._dashboard_time(activity.get("timestamp"))
+            lines.append(f"{timestamp} · {activity['task_name']} · {activity['status']}\n{activity['title']}")
+        running = {task["task_id"]: task["is_running"] for task in task_states if task.get("task_id") is not None}
+        for task in self.tasks:
+            if task["id"] in running:
+                task["is_running"] = running[task["id"]]
+                self.task_table.set(str(task["id"]), "state", "运行中" if task["is_running"] else "已停止")
+        self.dashboard_files = {task["task_id"]: task.get("filename") for task in task_states if task.get("task_id") is not None}
+        self.focus_file = focus
+        for task in task_states:
+            if task.get("task_id") is not None and self.task_table.exists(str(task["task_id"])):
+                self.task_table.set(str(task["task_id"]), "recommended", task.get("recommended_items", "—"))
+        self.dashboard_metrics.set(
+            f"运行中 {summary['running_tasks']}   已启用 {summary['enabled_tasks']}   结果集 {summary['result_files']}\n"
+            f"累计商品 {summary['scanned_items']}   推荐商品 {summary['recommended_items']}")
+        self.dashboard_activity.configure(state="normal")
+        self.dashboard_activity.delete("1.0", "end")
+        self.dashboard_activity.insert("1.0", "\n\n".join(lines) or "暂无最近活动。可先创建任务，或刷新已有任务状态。")
+        self.dashboard_activity.configure(state="disabled")
+        self.dashboard_status.set(f"状态读取于 {datetime.now():%H:%M:%S} · 最近采集 {updated}")
+        self._schedule_dashboard()
+        self.status.set("已更新运行概况；任务编辑内容保持不变。")
+
+    def open_task_results(self):
+        filename = self.dashboard_files.get(self.task_id) if self.task_id is not None else self.focus_file
+        if not filename:
+            raise ValueError("当前任务还没有结果，请先运行任务或刷新状态")
+        if self.results.busy:
+            raise ValueError("结果正在读取，请稍后重试")
+        self.results.filename.set(filename)
+        self.results.load_page(1)
+        self.select_page("results")
+        if self.embedded:
+            self.event_generate("<<MarketResultsRequested>>", when="tail")
+
+    @staticmethod
+    def _dashboard_time(value):
+        if value is None:
+            return "暂无时间"
+        if not isinstance(value, str):
+            raise ValueError("无效的活动时间")
+        return datetime.fromisoformat(value).astimezone().strftime("%m-%d %H:%M")
 
     def new_task(self, force=False):
         if not force and self.task_form.modified() and not messagebox.askyesno(
@@ -573,11 +720,17 @@ class MonitorPanel(ttk.Frame):
                 self._run(lambda: request("/api/tasks/generate", "POST", generated), self._show_generation)
             return
         endpoint = "/api/tasks/" if task_id is None else f"/api/tasks/{task_id}"
+        original = next((task for task in self.tasks if task["id"] == task_id), {})
+        regenerates = task_id is not None and payload["decision_mode"] == "ai" and (
+            original.get("decision_mode") != "ai" or payload["description"] != original.get("description"))
+        if regenerates and not messagebox.askyesno("重新生成 AI 标准", "更改 AI 需求会调用模型重新生成标准，可能产生 API 费用。继续？", parent=self):
+            return
         def saved(result):
             self.task_id = result["task"]["id"]
             self.task_form.mark_clean()
             self.load_tasks()
-        self._run(lambda: request(endpoint, "POST" if task_id is None else "PATCH", payload), saved)
+        self._run(lambda: request(endpoint, "POST" if task_id is None else "PATCH", payload,
+                                  timeout=180 if regenerates else 5), saved)
 
     def _show_generation(self, data):
         job = data["job"]
@@ -627,7 +780,7 @@ class MonitorPanel(ttk.Frame):
         if self.task_id is None:
             raise ValueError("请先选择任务")
         task_id = self.task_id
-        if messagebox.askyesno("删除任务", "确认删除选中的监控任务？", parent=self):
+        if messagebox.askyesno("删除任务", "将停止并删除当前任务，以及服务端判定不再共享的结果、价格历史和日志。此操作不能撤销。确认删除？", parent=self):
             self._run(lambda: request(f"/api/tasks/{task_id}", "DELETE"), lambda _r: self.load_tasks())
 
     def _build_accounts(self):
@@ -644,12 +797,35 @@ class MonitorPanel(ttk.Frame):
         self._button(bar, "刷新账号", self.load_accounts)
         self._button(bar, "从登录态文件导入", self.import_account)
         self._button(bar, "删除选中账号", self.delete_account)
-        self.account_table = ttk.Treeview(pane, columns=("name",), show="headings", selectmode="browse")
+        editor_bar = ttk.Frame(pane)
+        editor_bar.pack(fill="x")
+        for title, action in (("读取登录态", self.open_account), ("保存登录态", self.save_account),
+                              ("新建账号", self.new_account), ("用此账号新建任务", self.task_from_account)):
+            self._button(editor_bar, title, action)
+        self.account_table = ttk.Treeview(pane, columns=("name",), height=3, show="headings", selectmode="browse")
         self.account_table.heading("name", text="闲鱼账号")
-        self.account_table.pack(fill="both", expand=True)
+        self.account_table.pack(fill="x")
         self.account_table.bind("<<TreeviewSelect>>", self.select_account)
         ttk.Label(pane, text="在浏览器完成闲鱼登录后导出登录态 JSON，在此导入。选择同名账号可更新登录态。", wraplength=800, padding=(0, 10)).pack(anchor="w")
         self.accounts = []
+        self.account_content = ""
+        account_tabs = ttk.Notebook(pane)
+        account_tabs.pack(fill="both", expand=True)
+        for attribute, title in (("account_text", "登录态 JSON（含敏感信息）"), ("service_status", "配置与运行状态")):
+            body = ttk.Frame(account_tabs)
+            text = tk.Text(body, height=6, wrap="word", undo=attribute == "account_text")
+            scrollbar = ttk.Scrollbar(body, command=text.yview)
+            text.configure(yscrollcommand=scrollbar.set)
+            scrollbar.pack(side="right", fill="y")
+            text.pack(fill="both", expand=True)
+            account_tabs.add(body, text=title)
+            setattr(self, attribute, text)
+        self.service_status.configure(state="disabled")
+        default_bar = ttk.Frame(pane)
+        default_bar.pack(fill="x")
+        self._button(default_bar, "导入默认登录态", self.import_default_state)
+        self._button(default_bar, "删除默认登录态", self.delete_default_state)
+        self._button(default_bar, "读取配置状态", self.check_service)
 
     def select_account(self, _event=None):
         selected = self.account_table.selection()
@@ -678,7 +854,7 @@ class MonitorPanel(ttk.Frame):
         if not isinstance(json.loads(content), dict):
             raise ValueError("请选择有效的登录态 JSON 对象")
         name = self.account_name.get().strip()
-        if not name or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in name):
+        if not 1 <= len(name) <= 50 or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in name):
             raise ValueError("账号名称请使用英文字母、数字、下划线或短横线")
         existing = any(account["name"] == name for account in self.accounts)
         if not messagebox.askyesno("保存登录态", f"将登录态保存为账号「{name}」。继续？", parent=self):
@@ -686,6 +862,82 @@ class MonitorPanel(ttk.Frame):
         endpoint = "/api/accounts/" + quote(name, safe="") if existing else "/api/accounts"
         payload = {"content": content} if existing else {"name": name, "content": content}
         self._run(lambda: request(endpoint, "PUT" if existing else "POST", payload), lambda _r: self.load_accounts())
+
+    def _discard_account_edits(self):
+        return self.account_text.get("1.0", "end-1c") == self.account_content or messagebox.askyesno(
+            "未保存的登录态", "继续会丢弃当前登录态编辑。确认继续？", parent=self)
+
+    def new_account(self):
+        if self._discard_account_edits():
+            self.account_table.selection_remove(*self.account_table.selection())
+            self.account_name.set("")
+            self.account_text.delete("1.0", "end")
+            self.account_content = ""
+
+    def open_account(self):
+        name = self.account_name.get().strip()
+        if not any(account["name"] == name for account in self.accounts):
+            raise ValueError("请先读取并选择已有账号")
+        if not self._discard_account_edits():
+            return
+        def show(data):
+            content = data["content"]
+            if not isinstance(content, str) or not isinstance(json.loads(content), dict):
+                raise ValueError("无效登录态")
+            self.account_text.delete("1.0", "end")
+            self.account_text.insert("1.0", content)
+            self.account_content = content
+        self._run(lambda: request("/api/accounts/" + quote(name, safe="")), show)
+
+    def save_account(self):
+        name = self.account_name.get().strip()
+        content = self.account_text.get("1.0", "end-1c")
+        if not 1 <= len(name) <= 50 or any(not (char.isascii() and (char.isalnum() or char in "_-")) for char in name):
+            raise ValueError("账号名称需为 1–50 个英文字母、数字、下划线或短横线")
+        if len(content.encode("utf-8")) > 4 * 1024 * 1024 or not isinstance(json.loads(content), dict):
+            raise ValueError("登录态必须为不超过 4 MB 的 JSON 对象")
+        existing = any(account["name"] == name for account in self.accounts)
+        if not messagebox.askyesno("保存登录态", f"确认{'覆盖' if existing else '创建'}账号「{name}」的登录态？", parent=self):
+            return
+        path = "/api/accounts/" + quote(name, safe="") if existing else "/api/accounts"
+        def saved(_result):
+            self.account_content = content
+            self.load_accounts()
+        self._run(lambda: request(path, "PUT" if existing else "POST", {"content": content} if existing else {"name": name, "content": content}), saved)
+
+    def task_from_account(self):
+        name = self.account_name.get().strip()
+        account = next((account for account in self.accounts if account["name"] == name), None)
+        if account is None:
+            raise ValueError("请先读取并选择账号")
+        if self.task_form.modified() and not messagebox.askyesno("新建任务", "将丢弃当前任务编辑。继续？", parent=self):
+            return
+        self.loaded_pages.add("tasks")
+        def show(data):
+            self._show_tasks(data, refresh_dashboard=False)
+            self.new_task(force=True)
+            self.task_form.inputs["account_strategy"].set("固定账号")
+            self.task_form.inputs["account_state_file"].set(name)
+            self.select_page("tasks")
+            if self.embedded:
+                self.event_generate("<<MarketTasksRequested>>", when="tail")
+            self.load_dashboard()
+        self._run(lambda: (request("/api/tasks"), request("/api/accounts")), show)
+
+    def import_default_state(self):
+        filename = filedialog.askopenfilename(parent=self, title="导入默认登录态", filetypes=[("JSON 文件", "*.json")])
+        if not filename:
+            return
+        with open(filename, encoding="utf-8-sig") as stream:
+            content = stream.read(4 * 1024 * 1024 + 1)
+        if len(content.encode("utf-8")) > 4 * 1024 * 1024 or not isinstance(json.loads(content), dict):
+            raise ValueError("请选择不超过 4 MB 的登录态 JSON 对象")
+        if messagebox.askyesno("默认登录态", "覆盖监控服务的 xianyu_state.json？不会替换独立账号。", parent=self):
+            self._run(lambda: request("/api/login-state", "POST", {"content": content}), lambda _r: self.check_service())
+
+    def delete_default_state(self):
+        if messagebox.askyesno("删除默认登录态", "删除监控服务的默认登录态？此操作不能撤销，独立账号将保留。", parent=self):
+            self._run(lambda: request("/api/login-state", "DELETE"), lambda _r: self.check_service())
 
     def delete_account(self):
         selected = self.account_table.selection()
@@ -706,6 +958,11 @@ class MonitorPanel(ttk.Frame):
         if section in ("ai", "notifications"):
             self._button(bar, "测试连接" if section == "ai" else "发送测试通知",
                          lambda: self.test_settings(section, form))
+        if section == "notifications":
+            self.notification_channel = ttk.Combobox(pane, state="readonly", values=(
+                "全部已配置渠道", "ntfy", "bark", "wecom", "pushplus", "gotify", "telegram", "webhook"))
+            self.notification_channel.set("全部已配置渠道")
+            self.notification_channel.pack(anchor="w", pady=6)
         ttk.Label(pane, text="密钥输入留空时保留现有值。所有保存操作均写入本机监控服务。", padding=(0, 8)).pack(anchor="w")
         form.pack(fill="both", expand=True)
         setattr(self, section + "_form", form)
@@ -739,6 +996,8 @@ class MonitorPanel(ttk.Frame):
             raise ValueError("请先读取设置")
         values = {key: value for key, value in form.get().items() if value != ""}
         payload = {"settings": values} if section == "notifications" else values
+        if section == "notifications" and self.notification_channel.get() != "全部已配置渠道":
+            payload["channel"] = self.notification_channel.get()
         if messagebox.askyesno("发送测试请求", "将连接外部服务，模型测试可能产生 API 费用。继续？", parent=self):
             def show(result):
                 successful = result.get("success") if section == "ai" else (
@@ -758,6 +1017,10 @@ class MonitorPanel(ttk.Frame):
         self._button(bar, "读取任务", self.load_log_tasks)
         self._button(bar, "刷新日志", self.load_logs)
         self._button(bar, "更早日志", lambda: self.load_logs(earlier=True))
+        self._button(bar, "清空日志", self.clear_logs)
+        self.auto_logs = tk.BooleanVar(value=True)
+        ttk.Checkbutton(pane, text="自动刷新当前任务日志（每 2 秒）", variable=self.auto_logs,
+                        command=self._schedule_logs).pack(anchor="w", pady=6)
         log_body = ttk.Frame(pane)
         log_body.pack(fill="both", expand=True)
         self.log_text = tk.Text(log_body, wrap="word", state="disabled", padx=12, pady=12)
@@ -766,7 +1029,24 @@ class MonitorPanel(ttk.Frame):
         log_scroll.pack(side="right", fill="y")
         self.log_text.pack(side="left", fill="both", expand=True)
         self.log_offset = 0
+        self.log_position = 0
+        self.log_task_id = None
         self.log_tasks = []
+
+    def _schedule_logs(self):
+        if self.log_timer is not None:
+            self.after_cancel(self.log_timer)
+            self.log_timer = None
+        if self.auto_logs.get():
+            self.log_timer = self.after(2000, self._refresh_logs)
+
+    def _refresh_logs(self):
+        if self.log_timer is not None:
+            self.after_cancel(self.log_timer)
+        self.log_timer = None
+        if self.auto_logs.get() and self.current_page == "logs" and not self.busy and self.log_task.current() >= 0:
+            self.load_logs(live=True)
+        self._schedule_logs()
 
     def load_log_tasks(self):
         def show(tasks):
@@ -779,20 +1059,49 @@ class MonitorPanel(ttk.Frame):
                 self.status.set("还没有监控任务。创建任务后即可在这里查看日志。")
         self._run(lambda: request("/api/tasks"), show)
 
-    def load_logs(self, earlier=False):
+    def load_logs(self, earlier=False, live=False):
         index = self.log_task.current()
         if index < 0:
             raise ValueError("请先读取并选择任务")
         task_id = self.log_tasks[index]["id"]
+        if task_id != self.log_task_id:
+            self.log_task_id = task_id
+            self.log_offset = self.log_position = 0
+            live = False
         offset = self.log_offset if earlier else 0
         def show(data):
-            self.log_offset = data["next_offset"]
+            content = data["new_content"] if live else data["content"]
+            position = data.get("new_pos", 0)
+            if not isinstance(content, str) or type(position) is not int or position < 0:
+                raise ValueError("无效日志")
+            truncated = live and position < self.log_position
             self.log_text.configure(state="normal")
-            self.log_text.delete("1.0", "end")
-            self.log_text.insert("1.0", data["content"] or "暂无运行日志")
+            if (not live and not earlier) or truncated:
+                self.log_text.delete("1.0", "end")
+            if not truncated:
+                self.log_text.insert("end" if live else "1.0", content + ("\n" if earlier and content else ""))
+            if len(self.log_text.get("1.0", "end-1c")) > 200000:
+                self.log_text.delete("1.0", "end-150000c")
+            if live or not earlier:
+                self.log_text.see("end")
             self.log_text.configure(state="disabled")
-            self.status.set("可继续读取更早日志" if data["has_more"] else "日志已读完")
-        self._run(lambda: request(f"/api/logs/tail?task_id={task_id}&offset_lines={offset}&limit_lines=100"), show)
+            if not earlier:
+                self.log_position = 0 if truncated else position
+            if not live:
+                self.log_offset = data["next_offset"]
+            self.status.set("日志已更新" if live else "可继续读取更早日志" if data["has_more"] else "日志已读完")
+            self._schedule_logs()
+        path = f"/api/logs?task_id={task_id}&from_pos={self.log_position}" if live else (
+            f"/api/logs/tail?task_id={task_id}&offset_lines={offset}&limit_lines=100")
+        self._run(lambda: request(path), show, failed=self._schedule_logs)
+
+    def clear_logs(self):
+        index = self.log_task.current()
+        if index < 0:
+            raise ValueError("请先选择任务")
+        task_id = self.log_tasks[index]["id"]
+        if messagebox.askyesno("清空日志", "永久清空当前任务日志？此操作不能撤销。", parent=self):
+            self._run(lambda: request(f"/api/logs?task_id={task_id}", "DELETE"), lambda _r: self.load_logs())
 
     def _build_prompts(self):
         pane = self._tab("prompts")

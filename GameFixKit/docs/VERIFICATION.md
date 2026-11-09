@@ -1,5 +1,21 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-09：原项目业务接口对齐与新增管理操作
+
+补齐结果排序、整份筛选导出与原始 JSONL、结果集删除、价格趋势、完整商品/卖家记录、账号 JSON 编辑与默认登录态、账号到任务/任务到结果导航、配置状态、通知分渠道测试、概况轮询、增量日志与清空。编辑已有 AI 任务增加费用确认和 180 秒等待，所有删除操作说明不可撤销；远端 CSV 也进行公式转义，文件替换失败保留原文件。完整业务对照及原生呈现差异见 [MARKET_PARITY](MARKET_PARITY.md)。
+
+最终完整 unittest **174/174 通过（22.316 秒，无跳过，0 Tcl 后台回调错误）**；selftest **9/9**；scan、scan --json、proxy-reset dry-run、gui --smoke 均 rc=0。112 findings / 4 games，0 detect-error，JSON 字段不变。dry-run 不创建运行目录且代理快照不变；HKCU 探针恢复；闲鱼端四个配置/数据文件 SHA-256 保持一致。
+
+新增功能共增加 15 个测试，另扩展原有 fixture；覆盖确认取消、敏感内容编辑、API 参数、CSV 公式及原子替换、自动刷新清理和错误恢复。未使用电脑控制，人工界面检查仍由用户完成；未运行真实闲鱼采集、模型或通知。命令、结果和限制见 [37 号验收记录](evidence/37-market-parity-verification-2026-11-09.md)。
+
+## 2026-11-09：闲鱼任务与运行状态总览
+
+在现有监控任务页接入只读 `GET /api/dashboard/summary`，显示运行中/已启用任务数、结果集、累计商品、推荐数量、最近采集时间与最近活动。「刷新状态」保留未保存编辑，只更新概况和任务列表运行状态；读取失败或响应格式不兼容时保留旧数据并标明可能过期，旧版服务缺少概况接口时仍可编辑任务。
+
+完整 unittest **159/159 通过（16.641 秒，无跳过）**；selftest **9/9**；scan、scan --json、proxy-reset dry-run、gui --smoke 均 rc=0。JSON 顶层与 finding 字段不变，112 findings / 4 games，0 detect-error。独立 dry-run 运行目录未创建，代理与 Connections 注册表快照不变，许可 HKCU 探针恢复原值。闲鱼端 `.env`、`config.json`、`docker-compose.yaml`、`data/app.sqlite3` 四文件 SHA-256 前后一致。
+
+上游 `Usagi-org/ai-goofish-monitor` 的 master 经 GitHub 检查仍为 `77f8d75`，与本机一致，未覆盖本地部署配置。按用户要求，本轮未使用电脑控制，界面视觉验收由用户完成。命令、回归覆盖、上游核对与限制见 [36 号验证记录](evidence/36-market-overview-verification-2026-11-09.md)。
+
 ## 2026-11-09：GUI 测试初始化失败后的清理与本机复验
 
 修复 `MarketWindowTests.setUp` 在 Tk 初始化失败时泄漏 mock 的问题：用 unittest 的 `enterContext` 注册 patch 清理，创建根窗口后立即注册销毁回调。新增回归先模拟 Tcl 初始化失败，再确认两个 request 和确认对话框恢复原对象；修复前该回归失败，修复后通过。

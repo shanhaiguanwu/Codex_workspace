@@ -9,6 +9,22 @@ from gamefixkit import shopping
 
 
 class ShoppingTests(unittest.TestCase):
+    @patch("gamefixkit.shopping.http.client.HTTPConnection")
+    def test_raw_exports_validate_content_type_and_keep_loopback(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'fixture export'
+        for content_type in ("text/csv; charset=utf-8", "application/x-ndjson"):
+            response.getheader.return_value = content_type
+            self.assertEqual(shopping.request("/api/results/demo/export", raw=True), b'fixture export')
+            response.read.assert_called_with(64 * 1024 * 1024 + 1)
+        for content_type in ("application/json", "text/html", ""):
+            response.getheader.return_value = content_type
+            with self.assertRaises(ValueError):
+                shopping.request("/api/results/demo/export", raw=True)
+        connect.assert_called_with("127.0.0.1", 8000, timeout=5)
+        connect.return_value.close.assert_called()
+
     def test_loopback_json_write_roundtrip(self):
         received = []
         class Handler(BaseHTTPRequestHandler):

@@ -3,6 +3,7 @@
 import http.client
 import csv
 import json
+import io
 import os
 import queue
 import threading
@@ -18,7 +19,7 @@ EXAMPLE = "RTX_4070_SUPER_full_data.jsonl"
 PAGE_SIZE = 20
 
 
-def request(path, method="GET", payload=None, timeout=5):
+def request(path, method="GET", payload=None, timeout=5, *, raw=False):
     if not path.startswith("/api/") or any(char in path for char in "\r\n"):
         raise ValueError("无效的监控接口路径")
     if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
@@ -30,10 +31,14 @@ def request(path, method="GET", payload=None, timeout=5):
         response = connection.getresponse()
         if not 200 <= response.status < 300:
             raise ValueError(f"监控服务返回 HTTP {response.status}")
-        limit = 4 * 1024 * 1024
+        limit = (64 if raw else 4) * 1024 * 1024
         body = response.read(limit + 1)
         if len(body) > limit:
             raise ValueError("监控服务响应过大")
+        if raw:
+            if response.getheader("Content-Type", "").split(";", 1)[0] not in {"text/csv", "application/x-ndjson"}:
+                raise ValueError("监控服务未返回有效的导出文件")
+            return body
         data = json.loads(body)
         if not isinstance(data, (dict, list)):
             raise ValueError("监控服务返回了无效的数据")
@@ -49,12 +54,14 @@ def _get(path):
     return data
 
 
+def valid_result_filename(name):
+    return (isinstance(name, str) and name.endswith(".jsonl")
+            and not any(part in name for part in ("/", "\\", "..", "\r", "\n")))
+
+
 def result_files():
     files = _get("files").get("files")
-    if not isinstance(files, list) or any(
-        not isinstance(name, str) or not name.endswith(".jsonl")
-        or "/" in name or "\\" in name or ".." in name for name in files
-    ):
+    if not isinstance(files, list) or any(not valid_result_filename(name) for name in files):
         raise ValueError("结果集列表格式无效")
     return files
 
@@ -94,6 +101,8 @@ class ShoppingPanel(ttk.Frame):
         self.filename = tk.StringVar()
         self.filter = tk.StringVar(value="全部商品")
         self.include_hidden = tk.BooleanVar()
+        self.sort_by = tk.StringVar(value="采集时间")
+        self.sort_order = tk.StringVar(value="降序")
 
         bar = ttk.Frame(self, padding=8)
         bar.pack(fill="x")
@@ -112,6 +121,16 @@ class ShoppingPanel(ttk.Frame):
         self.hidden = ttk.Checkbutton(filters, text="包含隐藏和过期商品", variable=self.include_hidden,
                                       command=lambda: self.load_page(1))
         self.hidden.pack(side="left")
+        sorting = ttk.Frame(self, padding=(8, 0, 8, 8))
+        sorting.pack(fill="x")
+        ttk.Label(sorting, text="排序").pack(side="left", padx=(0, 8))
+        self.sort_selectors = []
+        for variable, values in ((self.sort_by, ("采集时间", "发布时间", "价格", "关键词命中数")),
+                                 (self.sort_order, ("降序", "升序"))):
+            selector = ttk.Combobox(sorting, textvariable=variable, state="readonly", values=values, width=14)
+            selector.pack(side="left", padx=(0, 8))
+            selector.bind("<<ComboboxSelected>>", lambda _e: self.load_page(1))
+            self.sort_selectors.append(selector)
 
         columns = ("title", "price", "published")
         split = ttk.PanedWindow(self, orient="horizontal")
@@ -131,8 +150,17 @@ class ShoppingPanel(ttk.Frame):
         self.detail_title = tk.StringVar(value="选择一件商品")
         ttk.Label(detail, textvariable=self.detail_title, style="Section.TLabel", wraplength=240).pack(anchor="w", pady=(0, 12))
         ttk.Label(detail, text="推荐与筛选依据", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
-        self.reason = tk.Text(detail, width=28, height=8, wrap="word", state="disabled")
-        self.reason.pack(fill="both", expand=True)
+        self.details = ttk.Notebook(detail)
+        self.details.pack(fill="both", expand=True)
+        for name, title in (("reason", "商品详情"), ("insights", "价格趋势")):
+            body = ttk.Frame(self.details)
+            text = tk.Text(body, width=28, height=8, wrap="word", state="disabled")
+            scroll = ttk.Scrollbar(body, command=text.yview)
+            text.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            text.pack(fill="both", expand=True)
+            self.details.add(body, text=title)
+            setattr(self, name, text)
         self.open = ttk.Button(detail, text="打开商品原页", style="Primary.TButton", command=self.open_product)
         self.open.pack(fill="x", pady=(14, 0))
         split.add(table_frame, weight=3)
@@ -155,6 +183,14 @@ class ShoppingPanel(ttk.Frame):
         self.export.pack(side="left")
         self.blacklist = ttk.Button(actions, text="商品屏蔽词", command=self.edit_blacklist)
         self.blacklist.pack(side="left", padx=6)
+        files_bar = ttk.Frame(self, padding=(8, 0, 8, 8))
+        files_bar.pack(fill="x")
+        self.file_actions = []
+        for title, action in (("导出全部筛选结果", self.export_results), ("下载原始 JSONL", lambda: self.export_results(raw_jsonl=True)),
+                              ("删除结果集", self.delete_results), ("读取价格趋势", self.load_insights)):
+            button = ttk.Button(files_bar, text=title, command=action, style="Danger.TButton" if title.startswith("删除") else "TButton")
+            button.pack(side="left", padx=(0, 6))
+            self.file_actions.append(button)
         self.load_files()
 
     def destroy(self):
@@ -187,7 +223,10 @@ class ShoppingPanel(ttk.Frame):
             return
         self.busy = False
         if error is None:
-            display(value)
+            try:
+                display(value)
+            except (ValueError, KeyError, TypeError):
+                self.status.set("返回的数据格式不兼容，请刷新或检查监控服务版本。")
         else:
             self.status.set("尚未连接监控服务。请在上方启动服务或检查连接，然后刷新。")
         self._update_buttons()
@@ -200,12 +239,18 @@ class ShoppingPanel(ttk.Frame):
         self.open.configure(state="normal" if not self.busy and self.selected_link() else "disabled")
         self.recommendation.configure(state="disabled" if self.busy else "readonly")
         self.hidden.configure(state="disabled" if self.busy else "normal")
+        for selector in self.sort_selectors:
+            selector.configure(state="disabled" if self.busy else "readonly")
+        for button in self.file_actions:
+            button.configure(state="normal" if not self.busy and self.filename.get() else "disabled")
         self.export.configure(state="normal" if not self.busy and self.items else "disabled")
         self.blacklist.configure(state="normal" if not self.busy and self.filename.get() else "disabled")
         item = self._selected().get("商品信息")
         selected = isinstance(item, dict) and bool(item.get("商品ID"))
         for button in self.item_actions:
             button.configure(state="normal" if not self.busy and selected else "disabled")
+        if self._selected().get("_hidden_reason") in {"rule", "expired"}:
+            self.item_actions[1].configure(state="disabled")
 
     def load_files(self):
         def display(files):
@@ -221,14 +266,24 @@ class ShoppingPanel(ttk.Frame):
 
         self._start(result_files, display)
 
+    def _filters(self):
+        filters = {"include_hidden": str(self.include_hidden.get()).lower()}
+        if self.filter.get() != "全部商品":
+            filters["ai_recommended_only" if self.filter.get() == "AI 推荐" else "keyword_recommended_only"] = "true"
+        filters["sort_by"] = {"采集时间": "crawl_time", "发布时间": "publish_time", "价格": "price", "关键词命中数": "keyword_hit_count"}[self.sort_by.get()]
+        filters["sort_order"] = "asc" if self.sort_order.get() == "升序" else "desc"
+        return filters
+
     def load_page(self, page):
         if self.busy or not self.filename.get():
             return
         filename = self.filename.get()
-        filters = {"include_hidden": str(self.include_hidden.get()).lower()}
-        if self.filter.get() != "全部商品":
-            filters["ai_recommended_only" if self.filter.get() == "AI 推荐" else "keyword_recommended_only"] = "true"
+        filters = self._filters()
         self._show_page(1, [], 1)
+        self.insights.configure(state="normal")
+        self.insights.delete("1.0", "end")
+        self.insights.insert("1.0", "点击「读取价格趋势」查看当前结果集的市场价格和历史趋势。")
+        self.insights.configure(state="disabled")
         self._start(lambda: result_page(filename, page, **filters), lambda result: self._show_page(page, *result))
 
     def _show_page(self, page, records, pages):
@@ -262,6 +317,8 @@ class ShoppingPanel(ttk.Frame):
         insight = self._selected().get("price_insight")
         if isinstance(insight, dict):
             text += f"\n价格参考 · 最低 {insight.get('min_price', '未知')} / 最高 {insight.get('max_price', '未知')} · 观察 {insight.get('observation_count', 0)} 次"
+        if self.table.selection():
+            text += "\n\n完整商品、卖家与分析记录\n" + json.dumps(self._selected(), ensure_ascii=False, indent=2)
         self.reason.configure(state="normal")
         self.reason.delete("1.0", "end")
         self.reason.insert("1.0", text)
@@ -277,6 +334,9 @@ class ShoppingPanel(ttk.Frame):
         item = self._selected().get("商品信息", {})
         item_id = item.get("商品ID")
         if not item_id or self.busy:
+            return
+        if state == "active" and self._selected().get("_hidden_reason") in {"rule", "expired"}:
+            self.status.set("该商品因屏蔽词或过期而隐藏，请先调整对应规则或商品状态。")
             return
         filename = self.filename.get()
         if messagebox.askyesno("更新商品状态", "确认更新选中商品的状态？", parent=self):
@@ -324,6 +384,63 @@ class ShoppingPanel(ttk.Frame):
                 keywords = [word.strip() for word in value.replace("，", ",").split(",") if word.strip()]
                 self._start(lambda: request(path, "PUT", {"keywords": keywords}), lambda _r: self.load_page(1))
         self._start(lambda: request(path), edit)
+
+    def load_insights(self):
+        if self.busy or not self.filename.get():
+            return
+        path = f"/api/results/{quote(self.filename.get(), safe='')}/insights"
+        def show(data):
+            if not isinstance(data, dict) or not isinstance(data.get("daily_trend"), list):
+                raise ValueError("价格趋势格式无效")
+            text = "当前市场\n" + json.dumps(data.get("market_summary", {}), ensure_ascii=False, indent=2)
+            text += "\n\n历史统计\n" + json.dumps(data.get("history_summary", {}), ensure_ascii=False, indent=2)
+            text += "\n\n每日趋势\n" + json.dumps(data["daily_trend"], ensure_ascii=False, indent=2)
+            text += f"\n\n最近快照：{data.get('latest_snapshot_at') or '暂无'}"
+            self.insights.configure(state="normal")
+            self.insights.delete("1.0", "end")
+            self.insights.insert("1.0", text)
+            self.insights.configure(state="disabled")
+            self.details.select(1)
+        self._start(lambda: request(path), show)
+
+    def delete_results(self):
+        filename = self.filename.get()
+        if not filename or self.busy:
+            return
+        if messagebox.askyesno("删除结果集", f"永久删除「{filename}」的全部商品记录？此操作不能撤销。", parent=self):
+            self._start(lambda: request("/api/results/files/" + quote(filename, safe=""), "DELETE"), lambda _r: self.load_files())
+
+    def export_results(self, raw_jsonl=False):
+        if self.busy or not self.filename.get():
+            return
+        source = self.filename.get()
+        extension = ".jsonl" if raw_jsonl else ".csv"
+        target = filedialog.asksaveasfilename(parent=self, title="保存原始记录" if raw_jsonl else "导出全部筛选结果",
+                                            defaultextension=extension, filetypes=[(extension[1:].upper(), "*" + extension)])
+        if not target:
+            return
+        path = "/api/results/files/" + quote(source, safe="") if raw_jsonl else (
+            f"/api/results/{quote(source, safe='')}/export?{urlencode(self._filters())}")
+        def save(data):
+            temporary = None
+            try:
+                if not raw_jsonl:
+                    output = io.StringIO(newline="")
+                    writer = csv.writer(output)
+                    for row in csv.reader(io.StringIO(data.decode("utf-8-sig"))):
+                        writer.writerow([safe_csv_cell(cell) for cell in row])
+                    data = output.getvalue().encode("utf-8-sig")
+                with tempfile.NamedTemporaryFile(dir=Path(target).parent, delete=False) as stream:
+                    temporary = stream.name
+                    stream.write(data)
+                os.replace(temporary, target)
+                self.status.set("原始记录已保存" if raw_jsonl else "全部筛选结果已导出")
+            except OSError:
+                self.status.set("导出失败，原文件已保留。请检查位置和文件占用后重试。")
+            finally:
+                if temporary is not None and os.path.exists(temporary):
+                    os.unlink(temporary)
+        self._start(lambda: request(path, timeout=60, raw=True), save)
 
 
 def safe_csv_cell(value):
