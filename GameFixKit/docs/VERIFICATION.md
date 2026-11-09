@@ -1,5 +1,13 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-09：GUI 测试初始化失败后的清理与本机复验
+
+修复 `MarketWindowTests.setUp` 在 Tk 初始化失败时泄漏 mock 的问题：用 unittest 的 `enterContext` 注册 patch 清理，创建根窗口后立即注册销毁回调。新增回归先模拟 Tcl 初始化失败，再确认两个 request 和确认对话框恢复原对象；修复前该回归失败，修复后通过。
+
+默认沙箱无法初始化本机 Tcl，也拒绝 HKCU 探针写入；在正常本机权限下 GUI smoke 和注册表自检均通过，无需修改 Python 安装或 GUI 启动代码。完整 unittest **155/155 通过（14.339 秒）**，selftest **9/9**，scan、scan --json、proxy-reset dry-run、gui --smoke 均 rc=0。JSON 顶层与 finding 字段保持原结构，112 findings / 4 games；独立 dry-run 目录未创建，代理与 Connections 注册表快照不变。
+
+命令、失败原因和范围见 [35 号验证记录](evidence/35-test-cleanup-verification-2026-11-09.md)。未执行真实系统修复或修改安全边界。
+
 ## 2026-11-08：剩余隐私动作与写入/回滚复核
 
 当前45个计划（37项设置）。完整unittest **154/154通过（16.546秒）**；selftest **9/9**；scan、scan --json、proxy-reset及两项新增设置的dry-run、gui --smoke均rc=0。JSON顶层仍为app/system/findings/games，本机112 findings、17 games。三个独立干跑GAMEFIX_HOME均未创建。新增测试覆盖静默写入未生效、类型读回不一致、回滚失败保留可重试状态，以及两个隐私动作的真实参数/权限/错误类型拒绝；全部37项设置继续由参数化测试覆盖备份先于写入和精确回滚。

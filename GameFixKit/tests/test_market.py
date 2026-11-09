@@ -32,6 +32,22 @@ class MarketValidationTests(unittest.TestCase):
         self.assertEqual(shopping.safe_csv_cell("RTX 4070 SUPER"), "RTX 4070 SUPER")
 
 
+class MarketSetupTests(unittest.TestCase):
+    def test_failed_tk_initialization_restores_backend_patches(self):
+        original_market_request = market.request
+        original_shopping_request = shopping.request
+        original_askyesno = market.messagebox.askyesno
+        case = MarketWindowTests("test_native_task_create_edit_start_stop_delete")
+        result = unittest.TestResult()
+        with patch.object(tk, "Tk", side_effect=tk.TclError("fixture init failure")):
+            case.run(result)
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("fixture init failure", result.errors[0][1])
+        self.assertIs(market.request, original_market_request)
+        self.assertIs(shopping.request, original_shopping_request)
+        self.assertIs(market.messagebox.askyesno, original_askyesno)
+
+
 class MarketWindowTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
@@ -43,21 +59,16 @@ class MarketWindowTests(unittest.TestCase):
             patch("gamefixkit.market.messagebox.askyesno", return_value=True),
         ]
         for backend_patch in self.backend_patches:
-            backend_patch.start()
+            self.enterContext(backend_patch)
         self.root = tk.Tk()
+        self.addCleanup(self.root.destroy)
         self.root.withdraw()
         self.errors = []
         self.root.report_callback_exception = lambda *args: self.errors.append(args)
         self.top = market.MonitorWindow(self.root)
         self.top.withdraw()
         self.window = self.top.panel
-        self.addCleanup(self.cleanup)
         self.wait()
-
-    def cleanup(self):
-        self.root.destroy()
-        for backend_patch in self.backend_patches:
-            backend_patch.stop()
 
     def wait(self):
         deadline = time.monotonic() + 4
