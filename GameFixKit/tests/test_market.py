@@ -360,8 +360,48 @@ class MarketWindowTests(unittest.TestCase):
         self.assertIn("商品ID", results.reason.get("1.0", "end"))
         results.load_insights()
         self.wait()
-        self.assertIn("2500", results.insights.get("1.0", "end"))
+        self.assertIn("最低价：¥2,500", results.insights.get("1.0", "end"))
         self.assertIn("2026-11-09", results.insights.get("1.0", "end"))
+
+    def test_price_curve_expands_and_resets_when_results_change(self):
+        results = self.window.results
+        results.load_insights()
+        self.wait()
+        self.assertEqual(results.trend.points, [("2026-11-09", 3000.0, None)])
+        self.assertEqual(results.details.index(results.details.select()), 2)
+        results.expand_trend()
+        self.root.update()
+        window = results.chart_window
+        self.assertEqual(results.expanded_trend.points, results.trend.points)
+        self.assertGreaterEqual(results.expanded_trend.winfo_width(), 480)
+        results.expand_trend()
+        self.assertIs(results.chart_window, window)
+        results.load_page(1)
+        self.wait()
+        self.assertEqual(results.trend.points, [])
+        self.assertEqual(results.expanded_trend.points, [])
+        window.destroy()
+        results.expand_trend()
+        self.assertTrue(results.chart_window.winfo_exists())
+
+    def test_bad_price_response_preserves_chart_and_statistics(self):
+        results = self.window.results
+        results.load_insights()
+        self.wait()
+        before_points = list(results.trend.points)
+        before_text = results.insights.get("1.0", "end")
+        for data in (
+            {"daily_trend": [{"day": "2026-11-09", "avg_price": -1}]},
+            {"daily_trend": [], "market_summary": {"sample_count": True}},
+            {"daily_trend": [], "latest_snapshot_at": []},
+        ):
+            with self.subTest(data=data), patch("gamefixkit.shopping.request", return_value=data):
+                results.load_insights()
+                self.wait()
+            self.assertEqual(results.trend.points, before_points)
+            self.assertEqual(results.insights.get("1.0", "end"), before_text)
+            self.assertIn("格式不兼容", results.status.get())
+            self.assertFalse(results.busy)
 
     def test_full_filtered_export_and_raw_download_are_atomic(self):
         results = self.window.results

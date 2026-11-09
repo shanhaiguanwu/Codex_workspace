@@ -4,19 +4,159 @@ import http.client
 import csv
 import json
 import io
+import math
 import os
 import queue
 import threading
 import tempfile
 import tkinter as tk
 import webbrowser
+from datetime import date
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from urllib.parse import quote, urlencode, urlsplit
 
+from .theme import COLORS, FONT
+
 
 EXAMPLE = "RTX_4070_SUPER_full_data.jsonl"
 PAGE_SIZE = 20
+
+
+def price_value(value):
+    if value is None:
+        return None
+    if type(value) not in (int, float):
+        raise ValueError("价格必须为数字或空值")
+    try:
+        result = float(value)
+    except OverflowError:
+        raise ValueError("价格超出支持范围") from None
+    if not math.isfinite(result) or result < 0:
+        raise ValueError("价格必须为有限的非负数")
+    return result
+
+
+def price_label(value):
+    value = price_value(value)
+    if value is None:
+        return "暂无"
+    text = f"{value:,.2f}".rstrip("0").rstrip(".") if value < 1e9 else f"{value:.3g}"
+    return "¥" + text
+
+
+def parse_price_trend(points):
+    # Bound drawing work; the upstream endpoint currently returns a 30-day window.
+    if not isinstance(points, list) or len(points) > 366:
+        raise ValueError("每日价格趋势必须为不超过 366 天的列表")
+    result = []
+    seen = set()
+    for point in points:
+        if not isinstance(point, dict) or not isinstance(point.get("day"), str):
+            raise ValueError("价格趋势日期无效")
+        day = point["day"]
+        if date.fromisoformat(day).isoformat() != day or day in seen:
+            raise ValueError("价格趋势日期格式无效或重复")
+        seen.add(day)
+        result.append((day, price_value(point.get("avg_price")), price_value(point.get("median_price"))))
+    return sorted(result)
+
+
+def price_summary_text(summary):
+    if not isinstance(summary, dict):
+        raise ValueError("价格统计格式无效")
+    lines = []
+    for key, label in (("sample_count", "样本数"), ("unique_items", "不同商品数")):
+        value = summary.get(key)
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError("价格统计数量无效")
+        if key in summary:
+            lines.append(f"{label}：{value if value is not None else '暂无'}")
+    for key, label in (("avg_price", "均价"), ("median_price", "中位价"), ("min_price", "最低价"), ("max_price", "最高价")):
+        lines.append(f"{label}：{price_label(summary.get(key))}")
+    return "\n".join(lines)
+
+
+class PriceTrend(tk.Canvas):
+    """均价/中位价曲线；空值断线，点击或键盘选择日期。"""
+
+    def __init__(self, parent):
+        super().__init__(parent, width=280, height=230, background=COLORS["surface"],
+                         highlightthickness=1, highlightbackground=COLORS["border"],
+                         highlightcolor=COLORS["accent"], takefocus=True)
+        self.points = []
+        self.selected = 0
+        self.x_positions = []
+        self.bind("<Configure>", lambda _e: self.draw())
+        self.bind("<Button-1>", self._click)
+        self.bind("<Left>", lambda _e: self.select(self.selected - 1))
+        self.bind("<Right>", lambda _e: self.select(self.selected + 1))
+        self.bind("<Home>", lambda _e: self.select(0))
+        self.bind("<End>", lambda _e: self.select(len(self.points) - 1))
+
+    def set_points(self, points):
+        self.points = points
+        self.selected = max(0, len(points) - 1)
+        self.draw()
+
+    def select(self, index):
+        if self.points:
+            self.selected = max(0, min(index, len(self.points) - 1))
+            self.draw()
+        return "break"
+
+    def _click(self, event):
+        self.focus_set()
+        if self.x_positions:
+            self.select(min(range(len(self.x_positions)), key=lambda index: abs(self.x_positions[index] - event.x)))
+
+    def draw(self):
+        self.delete("all")
+        self.x_positions = []
+        width, height = self.winfo_width(), self.winfo_height()
+        if width < 220 or height < 190:
+            self.create_text(width / 2, height / 2, text="放大窗口查看曲线", font=FONT, fill=COLORS["muted"], tags="empty")
+            return
+        values = [value for _day, *prices in self.points for value in prices if value is not None]
+        if not values:
+            self.create_text(width / 2, height / 2, text="暂无每日价格数据", font=FONT, fill=COLORS["muted"], tags="empty")
+            return
+        left, top, right, bottom = 56, 38, width - 18, height - 78
+        low, high = min(values), max(values)
+        first = date.fromisoformat(self.points[0][0]).toordinal()
+        span = date.fromisoformat(self.points[-1][0]).toordinal() - first
+        self.x_positions = [left + (date.fromisoformat(day).toordinal() - first) / span * (right - left)
+                            if span else (left + right) / 2 for day, _avg, _median in self.points]
+        def y(value):
+            return bottom - (value - low) / (high - low) * (bottom - top) if high != low else (top + bottom) / 2
+        for value in (low, low + (high - low) / 2, high) if high != low else (low,):
+            position = y(value)
+            self.create_line(left, position, right, position, fill=COLORS["border"])
+            self.create_text(left - 5, position, text=f"{value:.3g}", anchor="e", font=FONT, fill=COLORS["muted"])
+        for column, label, color in ((1, "均价", COLORS["accent"]), (2, "中位价", COLORS["warning"])):
+            legend_x = 18 + (column - 1) * (width - 36) / 2
+            self.create_line(legend_x, 16, legend_x + 16, 16, fill=color, width=2)
+            self.create_text(legend_x + 20, 16, text=label, anchor="w", font=FONT, fill=COLORS["ink"])
+            segment = []
+            for index, point in enumerate(self.points):
+                if point[column] is None:
+                    if len(segment) >= 4:
+                        self.create_line(*segment, fill=color, width=2, tags=label)
+                    segment = []
+                    continue
+                x, position = self.x_positions[index], y(point[column])
+                segment.extend((x, position))
+                self.create_oval(x - 3, position - 3, x + 3, position + 3, fill=color, outline=color, tags=label)
+            if len(segment) >= 4:
+                self.create_line(*segment, fill=color, width=2, tags=label)
+        for x, day, anchor in ((left, self.points[0][0], "w"), (right, self.points[-1][0], "e")):
+            self.create_text(x, bottom + 16, text=day[5:], anchor=anchor, font=FONT, fill=COLORS["muted"])
+        x = self.x_positions[self.selected]
+        self.create_line(x, top, x, bottom, fill=COLORS["muted"], dash=(3, 3), tags="selection")
+        day, average, median = self.points[self.selected]
+        self.create_text(width / 2, height - 35, text=f"{day}\n均价 {price_label(average)}  中位价 {price_label(median)}",
+                         width=width - 12, font=FONT, fill=COLORS["ink"], tags="readout")
+        self.create_text(width / 2, height - 9, text="点选日期 / 方向键", font=FONT, fill=COLORS["muted"])
 
 
 def request(path, method="GET", payload=None, timeout=5, *, raw=False):
@@ -101,6 +241,7 @@ class ShoppingPanel(ttk.Frame):
         self.filename = tk.StringVar()
         self.filter = tk.StringVar(value="全部商品")
         self.include_hidden = tk.BooleanVar()
+        self.chart_window = None
         self.sort_by = tk.StringVar(value="采集时间")
         self.sort_order = tk.StringVar(value="降序")
 
@@ -152,7 +293,7 @@ class ShoppingPanel(ttk.Frame):
         ttk.Label(detail, text="推荐与筛选依据", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
         self.details = ttk.Notebook(detail)
         self.details.pack(fill="both", expand=True)
-        for name, title in (("reason", "商品详情"), ("insights", "价格趋势")):
+        for name, title in (("reason", "商品详情"), ("insights", "价格统计")):
             body = ttk.Frame(self.details)
             text = tk.Text(body, width=28, height=8, wrap="word", state="disabled")
             scroll = ttk.Scrollbar(body, command=text.yview)
@@ -161,6 +302,11 @@ class ShoppingPanel(ttk.Frame):
             text.pack(fill="both", expand=True)
             self.details.add(body, text=title)
             setattr(self, name, text)
+        chart = ttk.Frame(self.details)
+        ttk.Button(chart, text="展开价格曲线", command=self.expand_trend).pack(anchor="e", pady=(0, 4))
+        self.trend = PriceTrend(chart)
+        self.trend.pack(fill="both", expand=True)
+        self.details.add(chart, text="价格曲线")
         self.open = ttk.Button(detail, text="打开商品原页", style="Primary.TButton", command=self.open_product)
         self.open.pack(fill="x", pady=(14, 0))
         split.add(table_frame, weight=3)
@@ -284,6 +430,7 @@ class ShoppingPanel(ttk.Frame):
         self.insights.delete("1.0", "end")
         self.insights.insert("1.0", "点击「读取价格趋势」查看当前结果集的市场价格和历史趋势。")
         self.insights.configure(state="disabled")
+        self._set_trend([])
         self._start(lambda: result_page(filename, page, **filters), lambda result: self._show_page(page, *result))
 
     def _show_page(self, page, records, pages):
@@ -390,18 +537,44 @@ class ShoppingPanel(ttk.Frame):
             return
         path = f"/api/results/{quote(self.filename.get(), safe='')}/insights"
         def show(data):
-            if not isinstance(data, dict) or not isinstance(data.get("daily_trend"), list):
+            if not isinstance(data, dict):
                 raise ValueError("价格趋势格式无效")
-            text = "当前市场\n" + json.dumps(data.get("market_summary", {}), ensure_ascii=False, indent=2)
-            text += "\n\n历史统计\n" + json.dumps(data.get("history_summary", {}), ensure_ascii=False, indent=2)
-            text += "\n\n每日趋势\n" + json.dumps(data["daily_trend"], ensure_ascii=False, indent=2)
-            text += f"\n\n最近快照：{data.get('latest_snapshot_at') or '暂无'}"
+            points = parse_price_trend(data.get("daily_trend"))
+            snapshot = data.get("latest_snapshot_at")
+            if snapshot is not None and not isinstance(snapshot, str):
+                raise ValueError("价格快照时间无效")
+            text = "当前市场\n" + price_summary_text(data.get("market_summary", {}))
+            text += "\n\n历史统计\n" + price_summary_text(data.get("history_summary", {}))
+            daily = sorted(data["daily_trend"], key=lambda point: point["day"])
+            text += "\n\n每日统计\n" + ("\n\n".join(point["day"] + "\n" + price_summary_text(point) for point in daily) or "暂无每日数据")
+            text += f"\n\n最近快照：{snapshot or '暂无'}"
             self.insights.configure(state="normal")
             self.insights.delete("1.0", "end")
             self.insights.insert("1.0", text)
             self.insights.configure(state="disabled")
-            self.details.select(1)
+            self._set_trend(points)
+            self.details.select(2)
+            self.status.set("价格曲线已更新。可点击日期或用方向键查看，详情见「价格统计」。")
         self._start(lambda: request(path), show)
+
+    def _set_trend(self, points):
+        self.trend.set_points(points)
+        if self.chart_window is not None and self.chart_window.winfo_exists():
+            self.chart_window.title(f"价格曲线 · {self.filename.get()}")
+            self.expanded_trend.set_points(points)
+
+    def expand_trend(self):
+        if self.chart_window is not None and self.chart_window.winfo_exists():
+            self.chart_window.deiconify()
+            self.chart_window.lift()
+            return
+        self.chart_window = tk.Toplevel(self)
+        self.chart_window.title(f"价格曲线 · {self.filename.get()}")
+        self.chart_window.geometry("680x440")
+        self.chart_window.minsize(480, 320)
+        self.expanded_trend = PriceTrend(self.chart_window)
+        self.expanded_trend.pack(fill="both", expand=True, padx=12, pady=12)
+        self.expanded_trend.set_points(self.trend.points)
 
     def delete_results(self):
         filename = self.filename.get()

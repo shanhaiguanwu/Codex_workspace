@@ -136,12 +136,13 @@ class GameFixApp:
         ttk.Button(help_bar, text="安全说明", command=self.on_about).pack(side="right")
         ttk.Button(help_bar, text="打开日志", command=self.on_open_logs).pack(side="right", padx=6)
 
-        body = ttk.PanedWindow(page, orient="vertical")
+        body = tk.PanedWindow(page, orient="vertical", sashwidth=8, showhandle=True,
+                              background=COLORS["border"], borderwidth=0, opaqueresize=True)
         body.pack(fill="both", expand=True, pady=8)
 
         table_frame = ttk.Frame(body)
         cols = ("status", "category", "title", "detail")
-        self.tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=16)
+        self.tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=8)
         for col, text, width in (("status", "状态", 65), ("category", "分类", 85),
                                  ("title", "检测项", 200), ("detail", "详情", 390)):
             self.tree.heading(col, text=text)
@@ -154,16 +155,16 @@ class GameFixApp:
         scroll.pack(side="right", fill="y")
         self.tree.bind("<Double-1>", lambda _e: self.on_repair_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._update_repair_button())
-        body.add(table_frame, weight=4)
+        body.add(table_frame, minsize=120, stretch="always")
 
         log_frame = ttk.LabelFrame(body, text="日志")
-        self.log_text = tk.Text(log_frame, height=5, wrap="word", state="disabled",
-                                font=("Consolas", 9))
+        self.log_text = tk.Text(log_frame, height=8, wrap="word", state="disabled",
+                                font=("Consolas", 10), padx=8, pady=6)
         log_scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=log_scroll.set)
         self.log_text.pack(side="left", fill="both", expand=True)
         log_scroll.pack(side="right", fill="y")
-        body.add(log_frame, weight=2)
+        body.add(log_frame, minsize=160, stretch="always")
 
         self.status_var = tk.StringVar(value="就绪")
         ttk.Label(page, textvariable=self.status_var, style="Muted.TLabel", padding=(0, 8)).pack(fill="x")
