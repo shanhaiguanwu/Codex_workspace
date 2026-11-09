@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import catalog, core, detect, settings
+from . import catalog, core, detect, settings, pagefile, dns, desktop
 
 
 class NeedElevation(RuntimeError):
@@ -54,6 +54,18 @@ class RepairResult:
 
 
 PLANS: dict[str, Plan] = {
+    "pagefile-auto": Plan("pagefile-auto", "页面文件改为系统自动管理（下次启动配置）", True, True,
+        "高：配置可恢复，但不恢复运行态或物理文件；可能需手动重启，不自动重启",
+        ["核对并备份管理模式、所有路径/容量及PagingFiles原值", "启用自动管理后回读复核；异常保留备份"],
+        extra_flag="--i-understand-pagefile-change"),
+    "dns-auto": Plan("dns-auto", "所选接口的IPv4 DNS恢复自动获取", True, False,
+        "高：可能暂时无法解析域名；仅明确GUID接口，不改IP或IPv6，保留原来源和有序地址",
+        ["用--interface指定GUID并核对接口身份、来源及原值", "备份后恢复自动DNS并复核，失败保留备份"],
+        extra_flag="--i-understand-dns-change"),
+    "desktop-migrate": Plan("desktop-migrate", "桌面复制到新目录（保留源文件）", False, False,
+        "高：仅不存在的新目录，不覆盖；验证复制后改路径，需注销应用；回滚遇用户改动拒绝删除",
+        ["用--destination指定新的本地目录，核对源和目标", "备份原路径和文件清单后复制校验，再改路径"],
+        extra_flag="--i-understand-desktop-change"),
     "power-high-performance": Plan(
         "power-high-performance", "切换到高性能电源方案（可选偏好）", requires_admin=False,
         requires_reboot=False, risk="中：可能增加耗电、发热和风扇噪声；先备份原方案，可回滚；不保证 FPS 收益",
@@ -174,6 +186,7 @@ def concrete_steps(repair_id: str, report: dict | None = None) -> list[str]:
 # ------------------------------------------------------------------ 执行
 
 HIGH_PERFORMANCE_GUID = settings.HIGH_PERFORMANCE_GUID
+CONFIGURATION_ACTIONS = {"pagefile-auto": pagefile, "dns-auto": dns, "desktop-migrate": desktop}
 
 
 def _active_power_scheme() -> str:
@@ -197,7 +210,9 @@ def _set_power_scheme(guid: str, *, dry_run: bool, logger=None) -> None:
 class Executor:
     def __init__(self, *, dry_run: bool = False, assume_yes: bool = False, offline_dir: str | None = None,
                  allow_unpinned: bool = False, proxy: str | None = None,
-                 network_reset_ok: bool = False, logger=None, store_timeout: float = 5):
+                 network_reset_ok: bool = False, pagefile_ok: bool = False,
+                 dns_ok: bool = False, desktop_ok: bool = False,
+                 interface: str | None = None, destination: str | None = None, logger=None, store_timeout: float = 5):
         self.dry_run = dry_run
         self.assume_yes = assume_yes
         self.offline_dir = Path(offline_dir) if offline_dir else None
@@ -205,6 +220,12 @@ class Executor:
         system_proxy = core.get_system_proxy()
         self.proxy = proxy or ((system_proxy.get("server") or None) if system_proxy.get("enabled") else None)
         self.network_reset_ok = network_reset_ok
+        self.interface = interface
+        self.destination = destination
+        self.approved_flags = {"--i-understand-network-reset": network_reset_ok,
+                               "--i-understand-pagefile-change": pagefile_ok,
+                               "--i-understand-dns-change": dns_ok,
+                               "--i-understand-desktop-change": desktop_ok}
         self.log = logger or core.get_logger(dry_run=dry_run)
         # dry-run 下不创建备份库，保证"干跑 = 零写盘"
         self.store = None if dry_run else core.BackupStore(timeout=store_timeout)
@@ -219,9 +240,11 @@ class Executor:
         if self.dry_run:
             return
         if plan.extra_flag:
-            if not self.network_reset_ok:
+            if not self.approved_flags.get(plan.extra_flag, False):
                 raise RepairAborted(f"高风险动作需要 {plan.extra_flag}")
-            if not core.confirm("网络栈重置不可完全回滚，可能丢失 VPN/自定义配置且需要重启。再次确认执行？"):
+            prompt = ("网络栈重置不可完全回滚，可能丢失 VPN/自定义配置且需要重启。再次确认执行？"
+                      if plan.repair_id == "net-reset" else f"{plan.title}：{plan.risk}。核对以上快照后再次确认执行？")
+            if not core.confirm(prompt):
                 raise RepairAborted("未通过高风险动作二次确认")
         if self.assume_yes:
             return
@@ -286,6 +309,10 @@ class Executor:
         rid = normalize_repair_id(repair_id)
         plan = PLANS[rid]
         self._need_admin(plan)
+        if rid in CONFIGURATION_ACTIONS:
+            self.result = RepairResult(repair_id=rid)
+            self._do_configuration(plan)
+            return self.result
         self._confirm(plan)
         self.result = RepairResult(repair_id=rid)
         if rid in settings.REPAIR_SETTINGS:
@@ -293,6 +320,45 @@ class Executor:
         else:
             getattr(self, f"_do_{rid.replace('-', '_')}")(plan, report or detect.detect())
         return self.result
+
+    def _do_configuration(self, plan: Plan) -> None:
+        assert self.result
+        if self.dry_run:
+            self.result.executed.append("预览：" + "；".join(plan.steps) + "（未读取动态快照或执行命令）")
+            return
+        if not self.approved_flags.get(plan.extra_flag, False):
+            raise RepairAborted(f"高风险动作需要 {plan.extra_flag}")
+        module = CONFIGURATION_ACTIONS[plan.repair_id]
+        try:
+            if plan.repair_id == "dns-auto":
+                if not self.interface:
+                    raise ValueError("dns-auto必须指定--interface GUID")
+                before = module.snapshot(interface=self.interface)
+            elif plan.repair_id == "desktop-migrate":
+                if not self.destination:
+                    raise ValueError("desktop-migrate必须指定--destination新目录")
+                before = module.snapshot(destination=self.destination)
+            else:
+                before = module.snapshot()
+            print(before.get("summary", str(before)))
+            if plan.repair_id == "pagefile-auto" and before.get("automatic") is True:
+                self.result.skipped.append("页面文件已自动管理，未写入或记录变更")
+                return
+            if plan.repair_id == "dns-auto" and "nameserver" in before and (
+                    before["nameserver"] is None or not before["nameserver"]["value"].strip()):
+                self.result.skipped.append("该接口IPv4 DNS已自动获取，未写入或记录变更")
+                return
+            self._confirm(plan)
+            op_id = self._record(plan.repair_id.split("-", 1)[0],
+                                 self.interface or self.destination or "pagefile configuration",
+                                 before=before, note=plan.title)
+            self._track(op_id)
+            module.apply(before, logger=self.log)
+            self.result.executed.append(plan.title + "；配置已复核；备份可用于回滚")
+        except RepairAborted:
+            raise
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            self.result.failed.append(f"{exc}；已记录操作: {self.result.operation_ids}，失败后请保留备份")
 
     def _do_setting(self, setting: settings.Setting) -> None:
         assert self.result
@@ -340,6 +406,8 @@ class Executor:
             self.result.executed.append("已切换高性能电源方案；可能增加耗电和发热，不保证性能收益")
         except (OSError, RepairAborted) as exc:
             self.result.failed.append(str(exc))
+
+
 
     def _do_vcredist(self, plan: Plan, report: dict) -> None:
         assert self.result
@@ -543,7 +611,7 @@ class Executor:
 # ------------------------------------------------------------------ 回滚
 
 def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = False,
-             logger=None) -> int:
+             configuration_ok: bool = False, logger=None) -> int:
     """回滚一条操作；返回 0 成功。"""
     log = logger or core.get_logger(dry_run=dry_run)
     if dry_run and not core.backup_db_path(create=False).exists():
@@ -575,7 +643,17 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
     kind = op["kind"]
     before = op.get("before") or {}
     try:
-        if kind == "market_preferences":
+        if kind in ("pagefile", "dns", "desktop"):
+            if not dry_run:
+                if not configuration_ok:
+                    print("此配置回滚需CLI --i-understand-configuration-rollback 与二次确认")
+                    return 1
+                if not core.confirm(f"回滚操作 #{op_id} {kind}，可能中断解析、改变桌面或待启动配置；冲突会拒绝覆盖。再次确认？"):
+                    return 1
+            module = {"pagefile": pagefile, "dns": dns, "desktop": desktop}[kind]
+            module.restore(before, dry_run=dry_run, logger=log)
+            print(f"{'预览' if dry_run else '已复核'}配置回滚: {kind} #{op_id}")
+        elif kind == "market_preferences":
             if op["target"] != "results":
                 raise ValueError("未知的浏览记忆目标")
             store = core.BackupStore(read_only=dry_run)
@@ -627,7 +705,7 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
         else:
             print(f"操作类型 {kind} 不支持自动回滚（{op['target']}），请人工确认")
             return 1
-    except (OSError, sqlite3.Error, ValueError, KeyError, RepairAborted) as exc:
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, RuntimeError) as exc:
         print(f"回滚失败: {exc}")
         return 1
     if not dry_run:

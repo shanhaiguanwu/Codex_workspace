@@ -1,5 +1,14 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-09：三项配置功能发布验证
+
+合并远程main最新选品更新后，在隔离发布目录完整unittest **282/282通过（42.391秒）**、selftest **9/9**；scan、scan --json、plan --json、代理和三项配置干跑、GUI smoke全部rc=0。当前发布48个计划；四个独立干跑HOME未创建，JSON结构不变。未混入本地未发布game-boost；下方217项是早期开发工作区历史记录，不是此次发布版本测试数。详见[43号发布验证](evidence/43-configuration-publish-2026-11-09.md)。未执行真实系统变更。
+
+## 2026-11-09：页面文件、IPv4 DNS、桌面复制与配置回滚
+
+最终完整unittest **217/217通过（18.363秒）**，selftest **9/9**；scan及scan --json、proxy-reset和三个新计划的dry-run、gui --smoke均rc=0；四个独立干跑GAMEFIX_HOME均未创建，JSON顶层保持app/system/findings/games，本机113 findings、17 games。git diff --check通过。新动作以专用flag+快照摘要+不可被--yes绕过的确认授权，持久记录before后才写；回滚另需flag及确认，冲突/恢复失败保留原记录。页面文件真实只读快照成功，其余系统写入均mock，桌面操作限临时fixture；未执行真实配置修复或重启。细节、命令及范围见[38号验收记录](evidence/38-configuration-integration-2026-11-09.md)，不可据此宣称真实跨重启运行态已验收。
+
+
 ## 2026-11-09：跨重启浏览记忆、总览价格图和活动跳转
 
 结果集、推荐/隐藏筛选和排序复用备份库操作记录持久化，经 `_record()` 保存并支持倒序回滚；启动只读，350 ms 合并写入、正常退出补存，存储失败不影响浏览。总览新增重点结果价格图及展开窗口、可选择活动表和按钮/双击/Enter 跳转，目标存在性检查与价格失败恢复保持只读。同步更新安全边界和剩余差异清单。

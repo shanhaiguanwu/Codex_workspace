@@ -94,6 +94,10 @@ SQLite 偏好读写使用 0.1 秒锁等待；多个窗口以最后保存的整�
 
 ## 4. 备份与可审计
 
+- `pagefile-auto`、`dns-auto --interface GUID`、`desktop-migrate --destination PATH`分别需要`--i-understand-pagefile-change`、`--i-understand-dns-change`、`--i-understand-desktop-change`；缺flag在读取动态快照前拒绝。打印所选目标/原配置摘要后强制确认，`--yes`不能绕过；完整before先通过Executor._record持久保存，之后才调用模块写入。干跑不读动态快照、不执行命令、不建DB。
+- 三类回滚需CLI `--i-understand-configuration-rollback`及独立确认。恢复复核失败或发现外部配置/文件冲突时不标rolled_back，保留原ID可重试。页文件只针对可核对的管理模式/CIM手动容量/PagingFiles配置，不备份物理pagefile.sys，不自动重启；DNS只改指定DHCP接口IPv4解析来源，拒绝策略、不明来源及接口身份变化；桌面保留全部源文件，仅全新目标，复制验证后才改路径，清理只针对可证明归属且内容未改的目标数据。
+- 桌面复制和目标归属日志是用户本次明确授权的文件写入扩展；不覆盖现有目标、不删除源、不修改ACL。目标继承其父目录权限，由用户选取适当位置；不保证复制全部NTFS元数据。源/目标有链接、加密/不支持数据形态、归属日志不明或目标用户改动时拒绝，详见37/38号记录。系统运行期间的并发变更和跨重启运行态不在配置快照恢复保证内。
+
 - 所有写操作落 `%LOCALAPPDATA%\GameFixKit\backup.db`；
 - 日志落 `%LOCALAPPDATA%\GameFixKit\logs\gamefixkit-YYYYMMDD.log`；
 - 回滚命令：`python -m gamefixkit rollback --list / --last / --op <id>`。

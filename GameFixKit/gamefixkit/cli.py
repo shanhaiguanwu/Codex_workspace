@@ -118,6 +118,9 @@ def cmd_repair(args) -> int:
         dry_run=args.dry_run, assume_yes=args.yes, offline_dir=args.offline_dir,
         allow_unpinned=args.allow_unpinned, proxy=args.proxy,
         network_reset_ok=args.i_understand_network_reset,
+        pagefile_ok=args.i_understand_pagefile_change,
+        dns_ok=args.i_understand_dns_change, desktop_ok=args.i_understand_desktop_change,
+        interface=args.interface, destination=args.destination,
     )
     try:
         result = executor.repair(rid, detect.detect())
@@ -166,7 +169,28 @@ def cmd_rollback(args) -> int:
         for op in ops:
             print(f"{op['id']:>4}  {op['ts']:<19}  {op['kind']:<10}  {op['status']:<12}  {op['target']}")
         return 0
-    return repair.rollback(op_id=args.op, last=args.last, dry_run=args.dry_run)
+    return repair.rollback(op_id=args.op, last=args.last, dry_run=args.dry_run,
+                           configuration_ok=args.i_understand_configuration_rollback)
+
+
+def cmd_config_snapshot(args) -> int:
+    module = repair.CONFIGURATION_ACTIONS[args.kind]
+    try:
+        if args.kind == "dns-auto":
+            if not args.interface:
+                raise ValueError("需要--interface GUID")
+            state = module.snapshot(interface=args.interface)
+        elif args.kind == "desktop-migrate":
+            if not args.destination:
+                raise ValueError("需要--destination新目录")
+            state = module.snapshot(destination=args.destination)
+        else:
+            state = module.snapshot()
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+        return 0
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
+        print(f"无法创建只读配置快照: {exc}")
+        return 1
 
 
 def cmd_selftest(args) -> int:
@@ -211,6 +235,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--allow-unpinned", action="store_true", help="允许没有有效 Authenticode 的安装包")
     s.add_argument("--proxy", help="下载代理，如 http://127.0.0.1:7897")
     s.add_argument("--i-understand-network-reset", action="store_true", help="网络栈重置的必要确认（高风险）")
+    s.add_argument("--i-understand-pagefile-change", action="store_true")
+    s.add_argument("--i-understand-dns-change", action="store_true")
+    s.add_argument("--i-understand-desktop-change", action="store_true")
+    s.add_argument("--interface", help="DNS操作的唯一接口GUID，不改其它接口")
+    s.add_argument("--destination", help="桌面复制的全新本地目标目录")
     s.set_defaults(func=cmd_repair)
 
     s = sub.add_parser("rollback", help="回滚已记录的操作")
@@ -219,7 +248,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--last", action="store_true", help="回滚最后一条 applied 操作")
     s.add_argument("--op", type=int, help="回滚指定操作 id")
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--i-understand-configuration-rollback", action="store_true")
     s.set_defaults(func=cmd_rollback)
+
+    s = sub.add_parser("config-snapshot", help="只读查看完整配置及备份范围，不写备份库")
+    s.add_argument("kind", choices=sorted(repair.CONFIGURATION_ACTIONS))
+    s.add_argument("--interface")
+    s.add_argument("--destination")
+    s.set_defaults(func=cmd_config_snapshot)
 
     s = sub.add_parser("selftest", help="自检（不修改系统，除 HKCU 测试键）")
     s.add_argument("--quiet", action="store_true")

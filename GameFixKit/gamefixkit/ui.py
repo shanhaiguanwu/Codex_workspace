@@ -418,6 +418,9 @@ class GameFixApp:
                 messagebox.showinfo("提示", "请选择一条记录", parent=win)
                 return
             op_id = int(tree.item(sel[0], "values")[0])
+            if tree.item(sel[0], "values")[2] in ("pagefile", "dns", "desktop"):
+                messagebox.showinfo("需要CLI确认", "此配置回滚请使用CLI rollback --op ID --i-understand-configuration-rollback并二次确认。", parent=win)
+                return
             if not messagebox.askyesno("确认回滚", f"回滚操作 #{op_id}？", parent=win):
                 return
             rc = repair.rollback(op_id=op_id)
