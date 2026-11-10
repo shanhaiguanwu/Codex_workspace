@@ -735,22 +735,24 @@ def rollback(*, op_id: int | None = None, last: bool = False, dry_run: bool = Fa
             module = {"pagefile": pagefile, "dns": dns, "desktop": desktop}[kind]
             module.restore(before, dry_run=dry_run, logger=log)
             print(f"{'预览' if dry_run else '已复核'}配置回滚: {kind} #{op_id}")
-        elif kind == "market_preferences":
-            if op["target"] != "results":
-                raise ValueError("未知的浏览记忆目标")
+        elif kind in ("market_preferences", "local_ai_settings"):
+            target, label = {"market_preferences": ("results", "浏览记忆"),
+                             "local_ai_settings": ("text_analysis", "本地模型配置")}[kind]
+            if op["target"] != target:
+                raise ValueError("未知的配置记忆目标")
             store = core.BackupStore(read_only=dry_run)
             try:
                 if not dry_run:
                     store._conn.execute("BEGIN IMMEDIATE")
                 latest = store.latest_applied(kind, op["target"])
                 if latest is None or latest["id"] != int(op_id):
-                    print("请按倒序回滚浏览记忆；当前记录不是最新的有效记忆")
+                    print(f"请按倒序回滚{label}；当前记录不是最新的有效记忆")
                     return 1
                 if not dry_run:
                     store.set_status(int(op_id), "rolled_back")
             finally:
                 store.close()
-            print(f"{'[dry-run] 将回滚' if dry_run else '已回滚'}浏览记忆 #{op_id}；重开界面后生效")
+            print(f"{'[dry-run] 将回滚' if dry_run else '已回滚'}{label} #{op_id}；重开界面后生效")
             return 0
         elif kind == "power_scheme":
             _set_power_scheme(before["guid"], dry_run=dry_run, logger=log)

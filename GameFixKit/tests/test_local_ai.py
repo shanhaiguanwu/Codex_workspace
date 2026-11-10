@@ -1,0 +1,275 @@
+import contextlib
+import copy
+import http.server
+import io
+import json
+import logging
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from gamefixkit import core, local_ai, preferences, repair
+from test_details import full_record
+
+
+def result_fixture():
+    return {"recommendation": "uncertain", "reason": "缺少维修历史，需要向卖家确认。", "risk_tags": ["维修历史待确认"],
+            "checks": [{"criterion": "型号", "verdict": "pass", "evidence": "标题描述"}], "questions": ["是否维修过？"]}
+
+
+def response_fixture(result=None):
+    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(result_fixture() if result is None else result, ensure_ascii=False)}}]}
+
+
+class LocalSettingsTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="gamefixkit-local-settings-"))
+        self.home = Path(directory) / "home"
+        self.enterContext(patch.dict(os.environ, {"GAMEFIX_HOME": str(self.home)}))
+        self.enterContext(patch.object(core, 'get_logger', return_value=logging.getLogger('tests.local_ai')))
+
+    def values(self, **changes):
+        return {**local_ai.DEFAULTS, "model": "fixture-model", **changes}
+
+    def test_defaults_and_dry_run_are_zero_write(self):
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+        self.assertEqual(local_ai.save_settings(self.values(), dry_run=True), 0)
+        self.assertFalse(self.home.exists())
+
+    def test_config_is_independent_and_recorded_before_visible(self):
+        original_preferences = preferences.load()
+        first = local_ai.save_settings(self.values())
+        self.assertGreater(first, 0)
+        self.assertEqual(local_ai.save_settings(self.values()), 0)
+        self.assertEqual(local_ai.load_settings(), self.values())
+
+        self.assertEqual(preferences.load(), original_preferences)
+        store = core.BackupStore(read_only=True)
+        try:
+            entry = store.get(first)
+            self.assertEqual(entry['kind'], 'local_ai_settings')
+            self.assertEqual(entry['before'], local_ai.DEFAULTS)
+            self.assertEqual(entry['after'], self.values())
+        finally:
+            store.close()
+        with patch.object(repair.Executor, '_record', side_effect=sqlite3.OperationalError('fixture')):
+            with self.assertRaises(sqlite3.OperationalError):
+                local_ai.save_settings(self.values(model='other'))
+        self.assertEqual(local_ai.load_settings(), self.values())
+
+    def test_saved_config_survives_a_fresh_python_process(self):
+        local_ai.save_settings(self.values())
+        result = subprocess.run([sys.executable, '-c', 'import json; from gamefixkit import local_ai; print(json.dumps(local_ai.load_settings()))'],
+                                capture_output=True, text=True, encoding='utf8', timeout=10,
+                                env={**os.environ, 'PYTHONUTF8': '1', 'PYTHONDONTWRITEBYTECODE': '1'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), self.values())
+
+    def test_settings_rollback_restores_previous_config_and_dry_run_writes_nothing(self):
+        first = local_ai.save_settings(self.values())
+        second = local_ai.save_settings(self.values(model='second'))
+        snapshot = core.backup_db_path(create=False).read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(repair.rollback(op_id=second, dry_run=True), 0)
+            self.assertEqual(core.backup_db_path(create=False).read_bytes(), snapshot)
+            self.assertEqual(local_ai.load_settings()['model'], 'second')
+            self.assertEqual(repair.rollback(op_id=first), 1)
+            self.assertEqual(repair.rollback(op_id=second), 0)
+            self.assertEqual(local_ai.load_settings(), self.values())
+            self.assertEqual(repair.rollback(op_id=first), 0)
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+
+    def test_invalid_settings_never_create_storage(self):
+        for changes in ({'api_key': 'secret'}, {'timeout': True}, {'timeout': 29}, {'timeout': 601},
+                        {'criteria': ''}, {'criteria': '长' * 3001}, {'model': 'm-cloud'}, {'model': 'bad\nname'},
+                        {'base_url': 'https://example.com/v1'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                local_ai.save_settings(self.values(**changes))
+        self.assertFalse(self.home.exists())
+
+    def test_corrupt_config_and_locked_store_do_not_overwrite_previous_state(self):
+        local_ai.save_settings(self.values())
+        store = core.BackupStore()
+        try:
+            store._conn.execute('BEGIN EXCLUSIVE')
+            with self.assertRaises(sqlite3.OperationalError):
+                local_ai.save_settings(self.values(model='other'))
+        finally:
+            store.close()
+        self.assertEqual(local_ai.load_settings(), self.values())
+        store = core.BackupStore()
+        try:
+            store.add('local_ai_settings', 'text_analysis', after={'model': 'bad'})
+        finally:
+            store.close()
+        with self.assertRaises(ValueError):
+            local_ai.load_settings()
+
+
+class LocalPayloadTests(unittest.TestCase):
+    def test_only_loopback_literal_endpoints_are_accepted_and_localhost_is_normalized(self):
+        self.assertEqual(local_ai.endpoint('http://localhost:1234/v1/'), ('127.0.0.1', 1234))
+        self.assertEqual(local_ai.endpoint('http://[::1]:11434/v1'), ('::1', 11434))
+        for url in ('https://127.0.0.1:1234/v1', 'http://127.0.0.2:1234/v1', 'http://127.1:1234/v1',
+                    'http://localhost.evil.test:1234/v1', 'http://user@127.0.0.1:1234/v1', 'http://127.0.0.1/v1',
+                    'http://127.0.0.1:1234/v1?x=1', 'http://127.0.0.1:1234/v1#', 'http://127.0.0.1:1234/v1/other',
+                    'http://127.0.0.1:1234/v1\r\n', 'http://127.0.0.1:65536/v1', 'http://[', None):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                local_ai.endpoint(url)
+
+    def test_text_projection_omits_original_analysis_images_credentials_and_identifiers(self):
+        record = full_record()
+        record['cookie'] = 'fixture secret'
+        record['商品信息']['credentials'] = 'fixture secret'
+        record['卖家信息']['卖家ID'] = 'fixture-id'
+        before = copy.deepcopy(record)
+        text = local_ai.product_text(record)
+        payload = json.loads(text)
+        self.assertEqual(payload['商品文字']['当前售价'], 0)
+        self.assertIn('卖家收到的评价列表', payload['卖家公开信息摘要'])
+        for excluded in ('fixture secret', 'fixture-id', 'https://img.', '演示卖家', 'ai_analysis', 'is_recommended', '需确认维修历史'):
+            self.assertNotIn(excluded, text)
+        self.assertEqual(record, before)
+
+    def test_long_fields_are_explicitly_shortened_and_malformed_fields_are_omitted(self):
+        record = full_record()
+        record['商品信息']['商品描述'] = '长' * 100000
+        record['商品信息']['当前售价'] = 10 ** 500
+        record['卖家信息']['卖家收到的评价列表'] *= 10
+        data = json.loads(local_ai.product_text(record))
+        self.assertTrue(data['内容有截短'])
+        self.assertEqual(len(data['商品文字']['商品描述']), 2400)
+        self.assertEqual(len(data['卖家公开信息摘要']['卖家收到的评价列表']), 5)
+        self.assertNotIn('当前售价', data['商品文字'])
+        with self.assertRaises(ValueError):
+            local_ai.product_text({'商品信息': {'商品标题': []}})
+        with self.assertRaises(ValueError):
+            local_ai.product_text(None)
+
+    def test_uncertain_and_rejection_remain_distinct_and_schema_is_strict(self):
+        self.assertEqual(local_ai.parse_result(result_fixture())['recommendation'], 'uncertain')
+        for changes in ({'recommendation': False}, {'recommendation': []}, {'reason': ''}, {'risk_tags': 'x'},
+                        {'questions': ['x'] * 11}, {'checks': [{'criterion': 'x', 'verdict': 'pass'}]}, {'unknown': 'secret'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                local_ai.parse_result({**result_fixture(), **changes})
+        for text in ('{"recommendation":"reject","recommendation":"recommend"}', '{"x":NaN}', '```json\n{}\n```', '[' * 1200):
+            with self.subTest(text=text[:40]), self.assertRaises(ValueError):
+                local_ai._json(text)
+
+
+class LocalTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.requests = []
+        self.response = response_fixture()
+        self.status = 200
+        self.content_type = 'application/json'
+        self.length = None
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.stall = False
+        case = self
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                case.requests.append((self.path, dict(self.headers), json.loads(body)))
+                case.entered.set()
+                data = case.response if isinstance(case.response, bytes) else json.dumps(case.response, ensure_ascii=False).encode('utf8')
+                self.send_response(case.status)
+                self.send_header('Content-Type', case.content_type)
+                self.send_header('Content-Length', str(len(data)) if case.length is None else case.length)
+                self.send_header('Location', 'https://example.invalid/never-follow')
+                self.end_headers()
+                if case.stall:
+                    case.release.wait(5)
+                try:
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.cleanup)
+
+    def cleanup(self):
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(2)
+
+    def job(self):
+        return local_ai.AnalysisRequest({**local_ai.DEFAULTS, 'model': 'fixture-model',
+            'base_url': f'http://localhost:{self.server.server_port}/v1', 'timeout': 30}, local_ai.product_text(full_record()))
+
+    def test_real_loopback_request_is_text_only_and_ignores_environment_proxy_and_cloud_keys(self):
+        with patch.dict(os.environ, {'HTTP_PROXY': 'http://invalid:1', 'OPENAI_API_KEY': 'fixture secret'}):
+            result = self.job().run()
+        self.assertEqual(result, result_fixture())
+        path, headers, payload = self.requests[0]
+        self.assertEqual(path, '/v1/chat/completions')
+        self.assertNotIn('Authorization', headers)
+        self.assertNotIn('Cookie', headers)
+        self.assertNotIn('fixture secret', json.dumps(payload))
+        self.assertFalse(payload['stream'])
+        self.assertEqual(payload['model'], 'fixture-model')
+        self.assertEqual(payload['response_format']['json_schema']['schema'], local_ai.SCHEMA)
+        self.assertTrue(all(isinstance(row['content'], str) for row in payload['messages']))
+
+    def test_redirect_and_non_success_never_retry(self):
+        for status in (302, 400, 401, 404, 500):
+            self.status = status
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                self.job().run()
+        self.assertEqual(len(self.requests), 5)
+
+    def test_response_bounds_types_and_finish_reason_fail_without_echoing_body(self):
+        cases = [(b'fixture secret', 'text/html', None), (b'x', 'application/json', str(local_ai.RESPONSE_LIMIT + 1)),
+                 (b'x', 'application/json', '²'), (b'x', 'application/json', '9' * 5000),
+                 (b'x' * (local_ai.RESPONSE_LIMIT + 1), 'application/json', None),
+                 ({'choices': []}, 'application/json', None), (response_fixture({}), 'application/json', None),
+                 ({'choices': [{'finish_reason': 'length', 'message': {'content': 'fixture secret'}}]}, 'application/json', None)]
+        for body, content_type, length in cases:
+            self.response, self.content_type, self.length = body, content_type, length
+            with self.subTest(body=str(body)[:50]), self.assertRaises(ValueError) as error:
+                self.job().run()
+            self.assertNotIn('secret', str(error.exception))
+
+    def test_cancel_before_request_makes_no_connection_and_cancel_during_read_unblocks(self):
+        job = self.job()
+        job.cancel()
+        with self.assertRaises(ValueError):
+            job.run()
+        self.assertFalse(self.requests)
+        self.stall = True
+        job = self.job()
+        errors = []
+        def run():
+            try:
+                job.run()
+            except ValueError as exc:
+                errors.append(exc)
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        self.assertTrue(self.entered.wait(2))
+        job.cancel()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(errors)
+
+    def test_overall_deadline_stops_waiting_even_when_server_stalls(self):
+        self.stall = True
+        real_timer = threading.Timer
+        def timer(seconds, callback):
+            self.assertEqual(seconds, 30)
+            return real_timer(.1, callback)
+        job = self.job()
+        with patch('gamefixkit.local_ai.threading.Timer', side_effect=timer), self.assertRaises(ValueError):
+            job.run()
+        self.assertTrue(job.cancelled.is_set())

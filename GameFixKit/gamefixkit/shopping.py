@@ -20,6 +20,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from .theme import COLORS, FONT
 from . import details, media, preferences
+from .local_analysis import LocalAnalysis
 from .preferences import valid_result_filename
 
 
@@ -449,6 +450,7 @@ class ShoppingPanel(ttk.Frame):
         self.include_hidden = tk.BooleanVar()
         self.chart_window = None
         self.gallery = None
+        self.local_windows = []
         self.thumbnails = {}
         self.thumbnail_updates = queue.Queue()
         self.thumbnail_cancel = None
@@ -499,6 +501,8 @@ class ShoppingPanel(ttk.Frame):
             self.sort_selectors.append(selector)
         self.image_preview = ttk.Button(sorting, text="查看商品图片", command=self.open_images)
         self.image_preview.pack(side="right")
+        self.local_analyze = ttk.Button(sorting, text="本地文字分析", command=self.open_local_analysis)
+        self.local_analyze.pack(side="right", padx=(0, 6))
         ttk.Checkbutton(sorting, text="自动刷新", variable=self.auto_refresh).pack(side="right", padx=8)
 
         columns = ("title", "price", "published")
@@ -655,7 +659,7 @@ class ShoppingPanel(ttk.Frame):
         else:
             if failed:
                 failed()
-                self.status.set("操作未完成，请查看图片窗口提示或重试。")
+                self.status.set("操作未完成，请查看操作窗口提示或重试。")
             else:
                 self.status.set("尚未连接监控服务。请在上方启动服务或检查连接，然后刷新。")
         self._update_buttons()
@@ -669,6 +673,7 @@ class ShoppingPanel(ttk.Frame):
         self.recommendation.configure(state="disabled" if self.busy else "readonly")
         self.hidden.configure(state="disabled" if self.busy else "normal")
         self.image_preview.configure(state="normal" if not self.busy and self._selected() else "disabled")
+        self.local_analyze.configure(state="normal" if not self.busy and self._selected() else "disabled")
         self.thumbnail_load.configure(
             text="取消图片加载" if self.thumbnail_cancel is not None else "加载本页缩略图",
             state="normal" if self.thumbnail_cancel is not None or (not self.busy and self.items) else "disabled")
@@ -859,6 +864,17 @@ class ShoppingPanel(ttk.Frame):
     def _selected(self):
         selection = self.table.selection()
         return self.items[int(selection[0])] if selection else {}
+
+    def open_local_analysis(self):
+        if self.busy or not self._selected():
+            return
+        try:
+            window = LocalAnalysis(self, self._selected())
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.local_windows = [w for w in self.local_windows if w.winfo_exists()]
+        self.local_windows.append(window)
 
     def selected_link(self):
         item = self._selected().get("商品信息")

@@ -9,6 +9,7 @@ import tempfile
 from unittest.mock import patch
 
 from gamefixkit.ui import GameFixApp
+from gamefixkit.local_analysis import LocalAnalysis
 
 
 class EnvironmentLayoutTests(unittest.TestCase):
@@ -58,7 +59,7 @@ class EnvironmentLayoutTests(unittest.TestCase):
                     self.root.update()
                     panel = self.app.market_panel
                     results = panel.results
-                    controls = [results.previous, results.next, results.open, results.export, results.image_preview, results.thumbnail_load, results.expand_record,
+                    controls = [results.previous, results.next, results.open, results.export, results.image_preview, results.thumbnail_load, results.expand_record, results.local_analyze,
                                 results.blacklist, panel.status_label, *results.item_actions, *results.file_actions]
                     for control in controls:
                         self.assertTrue(control.winfo_ismapped(), control.cget("text"))
@@ -115,3 +116,19 @@ class EnvironmentLayoutTests(unittest.TestCase):
                     self.assertGreater(control.winfo_height(), 20)
                     self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), finder.winfo_rootx() + finder.winfo_width())
                     self.assertLessEqual(control.winfo_rooty() + control.winfo_height(), finder.winfo_rooty() + finder.winfo_height())
+
+    def test_local_analysis_controls_fit_supported_window_sizes(self):
+        with patch('gamefixkit.market.request', return_value=[]), \
+                patch('gamefixkit.shopping.request', return_value={'files': []}):
+            self.app.show_market('results')
+            view = LocalAnalysis(self.app.market_panel.results, {'商品信息': {'商品标题': '长标题' * 40, '商品ID': 'x' * 80}})
+            for size in ('760x680', '560x600', '760x680'):
+                view.geometry(size)
+                self.root.update()
+                for control in (*view.controls, view.criteria, view.result, view.save_button, view.start_button, view.stop_button):
+                    self.assertTrue(control.winfo_ismapped())
+                    self.assertGreater(control.winfo_height(), 20)
+                    self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), view.winfo_rootx() + view.winfo_width())
+                    self.assertLessEqual(control.winfo_rooty() + control.winfo_height(), view.winfo_rooty() + view.winfo_height())
+                    if isinstance(control, ttk.Button):
+                        self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())

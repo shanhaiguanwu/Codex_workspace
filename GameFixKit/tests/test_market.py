@@ -11,9 +11,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from gamefixkit import core, market, preferences, shopping
+from gamefixkit import core, local_ai, market, preferences, shopping
 from test_details import full_record
 from test_media import WEBP_RGBA
+from test_local_ai import result_fixture
 
 
 def task_values():
@@ -660,6 +661,122 @@ class MarketWindowTests(unittest.TestCase):
         results.table.selection_set("0")
         self.root.update()
         return results
+
+    def local_window(self):
+        results = self.window.results
+        results.table.selection_set('0')
+        self.root.update()
+        results.open_local_analysis()
+        window = results.local_windows[-1]
+        window.inputs['model'].set('fixture-model')
+        return window
+
+    def test_local_analysis_open_and_cancel_make_no_model_request_or_save(self):
+        original = copy.deepcopy(self.window.results.items)
+        with patch('gamefixkit.local_ai.AnalysisRequest.run') as run:
+            view = self.local_window()
+            run.assert_not_called()
+            with patch('gamefixkit.local_analysis.messagebox.askyesno', return_value=False):
+                view.start()
+                view.save()
+            run.assert_not_called()
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+        self.assertEqual(self.window.results.items, original)
+        self.assertIn('原分析', str(view.original.master.master.tab(view.original.master, 'text')))
+        self.assertEqual(str(view.stop_button.cget('state')), 'disabled')
+
+    def test_local_analysis_uses_frozen_text_keeps_original_and_does_not_write_backend(self):
+        results = self.window.results
+        original = copy.deepcopy(results.items[0])
+        view = self.local_window()
+        sent = view.sent_text.get('1.0', 'end-1c')
+        other = full_record()
+        other['商品信息']['商品标题'] = '后来选择的商品'
+        results._show_page(2, [other], 2)
+        self.calls.clear()
+        with patch('gamefixkit.local_ai.AnalysisRequest.run', return_value=result_fixture()) as run:
+            view.start()
+            self.assertEqual(str(view.start_button.cget('state')), 'disabled')
+            self.wait()
+        run.assert_called_once()
+        text = view.result.get('1.0', 'end-1c')
+        self.assertIn('待确认', text)
+        self.assertIn('fixture-model', text)
+        self.assertNotIn('后来选择的商品', text)
+        self.assertEqual(view.sent_text.get('1.0', 'end-1c'), sent)
+        self.assertIn(original['ai_analysis']['reason'], view.original.get('1.0', 'end-1c'))
+        self.assertEqual(results.items, [other])
+        self.assertFalse(self.calls)
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+
+    def test_local_settings_save_restore_and_cloud_configuration_stays_independent(self):
+        cloud_values = self.window.ai_form.get()
+        original_settings = copy.deepcopy(self.settings)
+        view = self.local_window()
+        view.inputs['base_url'].set('http://localhost:1234/v1')
+        view.inputs['timeout'].set('300')
+        view.criteria.delete('1.0', 'end')
+        view.criteria.insert('1.0', '预算 3000，优先无维修记录')
+        self.calls.clear()
+        view.save()
+        self.assertEqual(self.window.ai_form.get(), cloud_values)
+        self.assertEqual(self.settings, original_settings)
+        self.assertFalse(self.calls)
+        view.destroy()
+        self.window.results.open_local_analysis()
+        reopened = self.window.results.local_windows[-1]
+        self.assertEqual(reopened.inputs['base_url'].get(), 'http://127.0.0.1:1234/v1')
+        self.assertEqual(reopened.inputs['model'].get(), 'fixture-model')
+        self.assertEqual(reopened.inputs['timeout'].get(), '300')
+        self.assertIn('预算 3000', reopened.criteria.get('1.0', 'end'))
+
+    def test_local_model_failure_replaces_old_result_without_rejection_and_recovers_controls(self):
+        view = self.local_window()
+        with patch('gamefixkit.local_ai.AnalysisRequest.run', return_value=result_fixture()):
+            view.start()
+            self.wait()
+        with patch('gamefixkit.local_ai.AnalysisRequest.run', side_effect=ValueError('模型未返回有效结论')):
+            view.start()
+            self.wait()
+        self.assertIn('未完成', view.result.get('1.0', 'end'))
+        self.assertNotIn('建议：不推荐', view.result.get('1.0', 'end'))
+        self.assertEqual(str(view.start_button.cget('state')), 'normal')
+        self.assertEqual(str(view.stop_button.cget('state')), 'disabled')
+
+    def test_local_stop_and_close_during_request_are_safe_and_single_concurrency_is_preserved(self):
+        view = self.local_window()
+        entered = threading.Event()
+        def run(job):
+            entered.set()
+            self.assertTrue(job.cancelled.wait(3))
+            raise ValueError('已停止等待')
+        with patch('gamefixkit.local_ai.AnalysisRequest.run', autospec=True, side_effect=run) as infer:
+            view.start()
+            self.assertTrue(entered.wait(2))
+            view.start()
+            self.assertEqual(infer.call_count, 1)
+            view.stop()
+            self.wait()
+            self.assertIn('未完成', view.result.get('1.0', 'end'))
+            entered.clear()
+            view.start()
+            self.assertTrue(entered.wait(2))
+            view.destroy()
+            self.wait()
+        self.assertFalse(self.window.results.busy)
+
+    def test_local_invalid_configuration_and_store_errors_never_start_inference(self):
+        view = self.local_window()
+        view.inputs['base_url'].set('https://example.invalid/v1')
+        with patch('gamefixkit.local_ai.AnalysisRequest.run') as run:
+            view.start()
+            run.assert_not_called()
+        self.assertIn('仅支持', view.status.get())
+        view.inputs['base_url'].set(local_ai.DEFAULTS['base_url'])
+        with patch('gamefixkit.local_ai.save_settings', side_effect=OSError('fixture secret')):
+            view.save()
+        self.assertIn('保存失败', view.status.get())
+        self.assertNotIn('secret', view.status.get())
 
     def test_image_preview_requires_confirmation_and_uses_only_selected_url(self):
         results = self.image_record()
