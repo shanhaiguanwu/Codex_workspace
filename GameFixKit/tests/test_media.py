@@ -21,6 +21,30 @@ def png(width, height, pixels):
 
 
 class ProductMediaTests(unittest.TestCase):
+    def test_analysis_png_matches_preview_and_strips_source_metadata(self):
+        for source in (WEBP_RGBA, png(2, 1, bytes((255, 0, 0, 255, 0, 0, 255, 0)))):
+            ppm, encoded = media.analysis_image(source)
+            self.assertEqual(media.image_dimensions(encoded), media.image_dimensions(source))
+            self.assertEqual(media.thumbnail_ppm(encoded), ppm)
+            kinds = []
+            position = 8
+            while position < len(encoded):
+                length = int.from_bytes(encoded[position:position + 4], 'big')
+                kinds.append(encoded[position + 4:position + 8])
+                position += 12 + length
+            self.assertEqual(kinds, [b'IHDR', b'IDAT', b'IEND'])
+        source = png(1024, 512, bytes((10, 20, 30, 255)) * (1024 * 512))
+        ppm, encoded = media.analysis_image(source)
+        self.assertEqual(media.image_dimensions(encoded), (512, 256))
+        self.assertLess(len(encoded), 1024 * 1024)
+
+    def test_analysis_image_rejects_corrupt_or_invalid_native_pixels(self):
+        with self.assertRaises(ValueError):
+            media.analysis_image(b'not an image')
+        for ppm in (b'P6\n2 2\n255\n\xff\0\0', b'P6\n513 1\n255\n' + b'x' * (513 * 3)):
+            with patch('gamefixkit.media.thumbnail_ppm', return_value=ppm), self.assertRaises(ValueError):
+                media.analysis_image(WEBP_RGBA)
+
     def test_source_rejects_unapproved_hosts_schemes_credentials_and_controls(self):
         self.assertEqual(media.image_source('https://img.alicdn.com/a.jpg').hostname, 'img.alicdn.com')
         self.assertEqual(media.image_source('https://gw.alicdn.com/a.png?size=large').hostname, 'gw.alicdn.com')

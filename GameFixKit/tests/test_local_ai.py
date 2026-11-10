@@ -1,4 +1,5 @@
 import contextlib
+import base64
 import copy
 import http.client
 import http.server
@@ -18,6 +19,7 @@ from unittest.mock import patch
 
 from gamefixkit import core, local_ai, preferences, repair
 from test_details import full_record
+from test_media import png
 
 
 def result_fixture():
@@ -115,6 +117,15 @@ class LocalSettingsTests(unittest.TestCase):
 
 
 class LocalPayloadTests(unittest.TestCase):
+    def test_vision_input_rejects_non_png_oversized_and_large_dimensions(self):
+        settings = {**local_ai.DEFAULTS, 'model': 'fixture-model'}
+        for image in ('https://img.alicdn.com/a.png', b'not a png', b'\x89PNG\r\n\x1a\n' + b'x' * (1024 * 1024),
+                      png(513, 1, b'\xff\0\0\xff' * 513)):
+            with self.subTest(image=str(image)[:40]), self.assertRaises(ValueError):
+                local_ai.AnalysisRequest(settings, 'fixture text', image=image)
+        self.assertEqual(local_ai.AnalysisRequest(settings, 'text').request_limit, 64 * 1024)
+        self.assertEqual(local_ai.AnalysisRequest(settings, 'text', image=png(1, 1, b'\xff\0\0\xff')).request_limit, 2 * 1024 * 1024)
+
     def test_model_list_validates_ids_filters_cloud_and_keeps_stable_unique_order(self):
         data = {'object': 'list', 'data': [{'id': 'model-b', 'owned_by': 'fixture secret'},
                 {'id': 'model-a'}, {'id': 'model-b'}, {'id': 'remote:cloud'}, {'id': 'REMOTE-CLOUD'}]}
@@ -240,6 +251,34 @@ class LocalTransportTests(unittest.TestCase):
         self.assertEqual(payload['model'], 'fixture-model')
         self.assertEqual(payload['response_format']['json_schema']['schema'], local_ai.SCHEMA)
         self.assertTrue(all(isinstance(row['content'], str) for row in payload['messages']))
+
+    def test_vision_request_embeds_only_png_pixels_with_text_and_keeps_original_schema(self):
+        encoded = png(2, 1, b'\xff\0\0\xff' * 2)
+        job = local_ai.AnalysisRequest(self.job().settings, 'fixture product text', image=encoded)
+        self.assertEqual(job.run(), result_fixture())
+        path, headers, payload = self.requests[0]
+        self.assertEqual(path, '/v1/chat/completions')
+        content = payload['messages'][1]['content']
+        self.assertEqual(content[0]['type'], 'text')
+        self.assertIn('fixture product text', content[0]['text'])
+        self.assertEqual(content[1]['type'], 'image_url')
+        self.assertEqual(base64.b64decode(content[1]['image_url']['url'].split(',', 1)[1]), encoded)
+        self.assertTrue(content[1]['image_url']['url'].startswith('data:image/png;base64,'))
+        self.assertNotIn('https://', json.dumps(payload))
+        self.assertNotIn('Authorization', headers)
+        self.assertEqual(payload['response_format']['json_schema']['schema'], local_ai.SCHEMA)
+        self.assertIn('辨认不清', payload['messages'][0]['content'])
+
+    def test_vision_body_can_exceed_text_limit_but_unsupported_vision_never_falls_back(self):
+        pixels = os.urandom(128 * 128 * 4)
+        encoded = png(128, 128, pixels)
+        job = local_ai.AnalysisRequest(self.job().settings, 'text', image=encoded)
+        job.run()
+        self.assertGreater(len(json.dumps(self.requests[-1][2]).encode('utf8')), 64 * 1024)
+        self.status = 400
+        with self.assertRaises(ValueError):
+            local_ai.AnalysisRequest(self.job().settings, 'text', image=encoded).run()
+        self.assertEqual(len(self.requests), 2)
 
     def test_model_list_uses_only_get_and_no_credentials_or_inference(self):
         self.response = {'data': [{'id': 'fixture-model'}, {'id': 'other'}, {'id': 'remote-cloud'}]}

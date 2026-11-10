@@ -21,6 +21,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from .theme import COLORS, FONT
 from . import details, media, preferences
 from .local_analysis import LocalAnalysis
+from .media import product_images
 from .preferences import valid_result_filename
 
 
@@ -250,25 +251,6 @@ def product_link(value):
     if url.scheme == "https" and url.netloc.lower() in {"www.goofish.com", "goofish.com"}:
         return value
     return ""
-
-
-def product_images(record):
-    item = record.get("商品信息", {})
-    if not isinstance(item, dict):
-        return []
-    values = item.get("商品图片列表", [])
-    values = list(values[:32]) if isinstance(values, list) else []
-    if isinstance(item.get("商品主图链接"), str):
-        values.append(item["商品主图链接"])
-    urls = []
-    for url in values:
-        try:
-            media.image_source(url)
-        except ValueError:
-            continue
-        if url not in urls:
-            urls.append(url)
-    return urls[:32]
 
 
 class BlacklistEditor(simpledialog.Dialog):
@@ -501,7 +483,7 @@ class ShoppingPanel(ttk.Frame):
             self.sort_selectors.append(selector)
         self.image_preview = ttk.Button(sorting, text="查看商品图片", command=self.open_images)
         self.image_preview.pack(side="right")
-        self.local_analyze = ttk.Button(sorting, text="本地文字分析", command=self.open_local_analysis)
+        self.local_analyze = ttk.Button(sorting, text="本地商品分析", command=self.open_local_analysis)
         self.local_analyze.pack(side="right", padx=(0, 6))
         ttk.Checkbutton(sorting, text="自动刷新", variable=self.auto_refresh).pack(side="right", padx=8)
 

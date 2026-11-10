@@ -122,14 +122,33 @@ class EnvironmentLayoutTests(unittest.TestCase):
                 patch('gamefixkit.shopping.request', return_value={'files': []}):
             self.app.show_market('results')
             view = LocalAnalysis(self.app.market_panel.results, {'商品信息': {'商品标题': '长标题' * 40, '商品ID': 'x' * 80}})
-            for size in ('760x680', '560x600', '760x680'):
+            for size in ('760x680', '560x640', '760x680'):
                 view.geometry(size)
                 self.root.update()
                 for control in (*view.controls, view.criteria, view.result, view.save_button, view.start_button, view.stop_button,
-                                view.models_button, view.test_button):
+                                view.models_button, view.test_button, view.vision_button):
                     self.assertTrue(control.winfo_ismapped())
                     self.assertGreater(control.winfo_height(), 20)
                     self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), view.winfo_rootx() + view.winfo_width())
                     self.assertLessEqual(control.winfo_rooty() + control.winfo_height(), view.winfo_rooty() + view.winfo_height())
                     if isinstance(control, ttk.Button):
                         self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())
+
+    def test_local_product_image_tab_preview_fits_small_window(self):
+        with patch('gamefixkit.market.request', return_value=[]), \
+                patch('gamefixkit.shopping.request', return_value={'files': []}):
+            self.app.show_market('results')
+            view = LocalAnalysis(self.app.market_panel.results, {'商品信息': {'商品标题': '演示商品',
+                '商品图片列表': ['https://img.alicdn.com/a.webp']}})
+            view.tabs.select(view.image_tab)
+            view.photo = tk.PhotoImage(master=view, data=b'P6\n512 512\n255\n' + b'\xff\0\0' * 512 * 512, format='PPM')
+            for size in ('760x680', '560x640'):
+                view.geometry(size)
+                self.root.update()
+                view.resize_image()
+                self.assertLessEqual(view.display_photo.width(), view.image_preview.winfo_width())
+                self.assertLessEqual(view.display_photo.height(), view.image_preview.winfo_height())
+                for control in (view.image_selector, view.image_load_button, view.image_clear_button, view.image_preview):
+                    self.assertGreater(control.winfo_height(), 20)
+                    self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), view.winfo_rootx() + view.winfo_width())
+                    self.assertLessEqual(control.winfo_rooty() + control.winfo_height(), view.winfo_rooty() + view.winfo_height())

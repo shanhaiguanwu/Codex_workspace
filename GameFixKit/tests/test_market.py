@@ -685,6 +685,107 @@ class MarketWindowTests(unittest.TestCase):
         self.assertIn('原分析', str(view.original.master.master.tab(view.original.master, 'text')))
         self.assertEqual(str(view.stop_button.cget('state')), 'disabled')
 
+    def local_image_window(self):
+        self.window.results.items[0]['商品信息']['商品图片列表'] = [
+            'https://img.alicdn.com/first.webp', 'https://gw.alicdn.com/second.webp', 'https://evil.test/a.png']
+        return self.local_window()
+
+    def test_local_image_open_select_cancel_and_missing_image_make_no_requests(self):
+        with patch('gamefixkit.media.fetch_image') as fetch, patch('gamefixkit.local_ai.AnalysisRequest.run') as infer:
+            view = self.local_image_window()
+            self.assertEqual(len(view.image_urls), 2)
+            view.tabs.select(view.image_tab)
+            view.image_selector.current(1)
+            view.image_selector.event_generate('<<ComboboxSelected>>')
+            self.root.update()
+            with patch('gamefixkit.local_analysis.messagebox.askyesno', return_value=False):
+                view.load_image()
+            view.start(with_image=True)
+            fetch.assert_not_called()
+            infer.assert_not_called()
+        self.assertIsNone(view.image_png)
+        self.assertEqual(str(view.vision_button.cget('state')), 'disabled')
+
+    def test_local_loaded_webp_preview_and_vision_keep_original_and_text_mode_omits_image(self):
+        view = self.local_image_window()
+        original = copy.deepcopy(self.window.results.items)
+        with patch('gamefixkit.media.fetch_image', return_value=WEBP_RGBA) as fetch, \
+                patch('gamefixkit.local_ai.AnalysisRequest.run') as infer:
+            view.load_image()
+            self.wait()
+            fetch.assert_called_once_with('https://img.alicdn.com/first.webp')
+            infer.assert_not_called()
+        self.assertEqual(view.photo.get(0, 0), (255, 0, 0))
+        self.assertTrue(view.image_png.startswith(b'\x89PNG'))
+        with patch('gamefixkit.local_analysis.messagebox.askyesno', return_value=False), \
+                patch('gamefixkit.local_ai.AnalysisRequest.run') as infer:
+            view.start(with_image=True)
+            infer.assert_not_called()
+        seen = []
+        def run(job):
+            seen.append(job.image)
+            return result_fixture()
+        with patch('gamefixkit.local_ai.AnalysisRequest.run', autospec=True, side_effect=run):
+            view.start(with_image=True)
+            self.wait()
+            self.assertIn('图文分析', view.result.get('1.0', 'end'))
+            self.assertIn('第 1 张商品图', view.result.get('1.0', 'end'))
+            view.start()
+            self.wait()
+        self.assertEqual(seen, [view.image_png, None])
+        self.assertEqual(self.window.results.items, original)
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+
+    def test_local_image_selection_clear_and_failure_never_reuse_previous_pixels(self):
+        view = self.local_image_window()
+        with patch('gamefixkit.media.fetch_image', return_value=WEBP_RGBA):
+            view.load_image()
+            self.wait()
+        view.image_selector.current(1)
+        view.image_selector.event_generate('<<ComboboxSelected>>')
+        self.root.update()
+        self.assertIsNone(view.image_png)
+        with patch('gamefixkit.media.fetch_image', side_effect=OSError('fixture secret')):
+            view.load_image()
+            self.wait()
+        self.assertIsNone(view.image_png)
+        self.assertNotIn('secret', view.status.get())
+        self.assertEqual(str(view.image_load_button.cget('state')), 'normal')
+        self.assertEqual(str(view.vision_button.cget('state')), 'disabled')
+
+    def test_local_image_late_reply_and_close_are_safe(self):
+        view = self.local_image_window()
+        entered, release = threading.Event(), threading.Event()
+        def fetch(_url):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return WEBP_RGBA
+        with patch('gamefixkit.media.fetch_image', side_effect=fetch):
+            view.load_image()
+            self.assertTrue(entered.wait(2))
+            view.image_selector.current(1)
+            release.set()
+            self.wait()
+        self.assertIsNone(view.image_png)
+        self.assertIn('已丢弃', view.status.get())
+        with patch('gamefixkit.media.fetch_image', return_value=WEBP_RGBA):
+            view.load_image()
+            view.destroy()
+            self.wait()
+
+    def test_local_vision_failure_does_not_report_rejection_or_retry_as_text(self):
+        view = self.local_image_window()
+        with patch('gamefixkit.media.fetch_image', return_value=WEBP_RGBA):
+            view.load_image()
+            self.wait()
+        with patch('gamefixkit.local_ai.AnalysisRequest.run', side_effect=ValueError('模型不支持图片')) as infer:
+            view.start(with_image=True)
+            self.wait()
+        self.assertEqual(infer.call_count, 1)
+        self.assertIn('未完成', view.result.get('1.0', 'end'))
+        self.assertNotIn('建议：不推荐', view.result.get('1.0', 'end'))
+        self.assertEqual(str(view.vision_button.cget('state')), 'normal')
+
     def test_local_model_list_and_test_require_confirmation_and_never_auto_run(self):
         view = self.local_window()
         with patch('gamefixkit.local_ai.ModelListRequest.run') as listing, \

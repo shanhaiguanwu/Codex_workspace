@@ -4,6 +4,7 @@ import ctypes
 import http.client
 import struct
 import uuid
+import zlib
 from urllib.parse import quote, urlsplit
 
 from . import catalog
@@ -92,6 +93,43 @@ def image_source(url):
     if origin not in catalog.GOOFISH_IMAGE_BASE_URLS or not parsed.path or parsed.fragment:
         raise ValueError("图片来源不在允许的官方图片入口中")
     return parsed
+
+
+def product_images(record):
+    item = record.get("商品信息", {}) if isinstance(record, dict) else None
+    if not isinstance(item, dict):
+        return []
+    values = item.get("商品图片列表", [])
+    values = list(values[:32]) if isinstance(values, list) else []
+    if isinstance(item.get("商品主图链接"), str):
+        values.append(item["商品主图链接"])
+    urls = []
+    for url in values:
+        try:
+            image_source(url)
+        except ValueError:
+            continue
+        if url not in urls:
+            urls.append(url)
+    return urls[:32]
+
+
+def analysis_image(payload):
+    """复用原生静态解码，预览与模型使用同一份像素；不携带源图元数据。"""
+    ppm = thumbnail_ppm(payload)
+    try:
+        magic, size, maximum, pixels = ppm.split(b"\n", 3)
+        width, height = map(int, size.split())
+    except (ValueError, TypeError):
+        raise ValueError("图片像素格式无效") from None
+    if magic != b"P6" or maximum != b"255" or not 1 <= width <= 512 or not 1 <= height <= 512 or len(pixels) != width * height * 3:
+        raise ValueError("图片像素尺寸无效")
+    def chunk(kind, data):
+        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + pixels[row * width * 3:(row + 1) * width * 3] for row in range(height))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return ppm, png
 
 
 def fetch_image(url):
