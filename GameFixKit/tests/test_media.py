@@ -1,9 +1,15 @@
+import base64
 import struct
 import unittest
 import zlib
 from unittest.mock import patch
 
 from gamefixkit import media
+
+# Local ffmpeg-generated fixtures; tests need no encoder, network or extra package.
+WEBP_RGBA = base64.b64decode('UklGRigAAABXRUJQVlA4TBwAAAAvAUAAEB8Q8y8gKPJ/NAFB0XXLBfwQbsAQ0f8Q')
+WEBP_LARGE = base64.b64decode('UklGRjoAAABXRUJQVlA4TC0AAAAv/8N/AAdQlFKUp/8BgUCyv/gIRfQ/4z//+c9//vOf//znP//5z3/+85///F8A')
+WEBP_LOSSY = base64.b64decode('UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAAA=')
 
 
 def png(width, height, pixels):
@@ -66,6 +72,57 @@ class ProductMediaTests(unittest.TestCase):
         result = media.thumbnail_ppm(large)
         self.assertTrue(result.startswith(b'P6\n512 256\n255\n'))
         self.assertEqual(len(result), len(b'P6\n512 256\n255\n') + 512 * 256 * 3)
+
+    def test_webp_native_decoder_preserves_rgb_alpha_and_scales(self):
+        self.assertEqual(media.thumbnail_ppm(WEBP_RGBA), b'P6\n2 2\n255\n' +
+                         bytes((255, 0, 0, 0, 0, 255, 255, 255, 255, 255, 127, 127)))
+        result = media.thumbnail_ppm(WEBP_LARGE, max_size=48)
+        self.assertEqual(result, b'P6\n48 24\n255\n' + bytes((20, 40, 60)) * (48 * 24))
+        self.assertTrue(media.thumbnail_ppm(WEBP_LOSSY).startswith(b'P6\n2 2\n255\n'))
+        extended = b'VP8X' + struct.pack('<I', 10) + b'\x10\0\0\0\x01\0\0\x01\0\0' + WEBP_RGBA[12:]
+        payload = b'RIFF' + struct.pack('<I', 4 + len(extended)) + b'WEBP' + extended
+        self.assertEqual(media.image_dimensions(payload), (2, 2))
+        self.assertEqual(media.thumbnail_ppm(payload), media.thumbnail_ppm(WEBP_RGBA))
+
+    def test_webp_invalid_or_huge_headers_are_rejected_before_loading_decoder(self):
+        huge = b'VP8X' + struct.pack('<I', 10) + b'\0' * 4 + b'\xff' * 6
+        huge = b'RIFF' + struct.pack('<I', len(huge) + 4) + b'WEBP' + huge
+        for payload in (WEBP_RGBA[:-1], WEBP_RGBA + b'x', huge,
+                        WEBP_RGBA[:16] + b'\xff' * 4 + WEBP_RGBA[20:]):
+            with self.subTest(payload=payload), patch('gamefixkit.media.ctypes.WinDLL') as load:
+                with self.assertRaises(ValueError):
+                    media.thumbnail_ppm(payload)
+                load.assert_not_called()
+
+    def test_webp_decoder_unavailable_is_an_actionable_error(self):
+        original = media.ctypes.WinDLL
+        def load(name, **kwargs):
+            if name == 'mswebp.dll':
+                raise OSError('fixture secret')
+            return original(name, **kwargs)
+        with patch('gamefixkit.media.ctypes.WinDLL', side_effect=load), self.assertRaises(ValueError) as error:
+            media.thumbnail_ppm(WEBP_RGBA)
+        self.assertIn('商品原页', str(error.exception))
+        self.assertNotIn('secret', str(error.exception))
+
+    @patch('gamefixkit.media.http.client.HTTPSConnection')
+    def test_webp_mime_is_accepted_without_relaxing_source_policy(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.getheader.side_effect = lambda key, default=None: 'image/webp' if key == 'Content-Type' else None
+        response.read.return_value = WEBP_RGBA
+        self.assertEqual(media.fetch_image('https://img.alicdn.com/a.webp'), WEBP_RGBA)
+        self.assertIn('image/webp', connect.return_value.request.call_args.kwargs['headers']['Accept'])
+        with self.assertRaises(ValueError):
+            media.fetch_image('https://evil.test/a.webp')
+        self.assertEqual(connect.call_count, 1)
+
+    def test_thumbnail_size_is_bounded_for_all_formats(self):
+        self.assertEqual(media.thumbnail_ppm(png(96, 48, b'\xff\0\0\xff' * (96 * 48)), max_size=48),
+                         b'P6\n48 24\n255\n' + b'\xff\0\0' * (48 * 24))
+        for limit in (0, 513, True, '48'):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                media.thumbnail_ppm(WEBP_RGBA, max_size=limit)
 
     def test_native_decoder_keeps_top_down_and_bottom_up_bmp_rows_correct(self):
         top = bytes((0, 0, 255, 0, 255, 0, 0, 0))

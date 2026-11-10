@@ -1,5 +1,13 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-10：WebP 预览与商品列表缩略图
+
+补齐 JPEG/PNG/GIF/BMP/WebP 受限预览与本页商品主图缩略图。WebP 使用固定 Windows 系统解码器，验证 RIFF/块边界/尺寸，支持有损、无损和透明图片；没有新增依赖或下载解码组件。列表通过「加载本页缩略图」确认来源与数量，最多读取 20 个去重地址，可取消后续请求；仅内存缓存，翻页、筛选、自动刷新和重启不自动请求图片。来源白名单、无登录态、无重定向、8 MB / 2000 万像素边界保留。
+
+完整 unittest **316/316 通过（41.299 秒，无跳过，0 Tcl 后台回调错误）**，新增 12 个用例并扩展布局断言；selftest **9/9**；scan、scan --json、plan --json、proxy-reset 和 game-boost dry-run、gui --smoke 全部 rc=0。113 findings / 4 games，49 项计划，JSON 结构不变。两个干跑 HOME 未创建，代理快照不变；HKCU 探针恢复，闲鱼端四个配置/数据文件 SHA-256 一致。`git diff --check` 通过。
+
+图片测试使用本地固定 WebP 样本和模拟网络，未访问真实图片 CDN、闲鱼、模型或通知；未执行真实修复，界面由用户检查。系统 WebP 解码器缺失或不可用时提示查看商品原页，不自动安装。详见 [46 号验证记录](evidence/46-market-webp-thumbnails-verification-2026-11-10.md)。
+
 ## 2026-11-10：中文详情发布前整合远端更新
 
 推送前发现远端 main 新增两个提交，已将中文详情改动重放到 `ca8b387`，保留页面文件/DNS/桌面配置与 GameBoost 模块及全部历史验证记录。唯一冲突为本文件顶部新增章节，按日期同时保留。整合后完整 unittest **304/304 通过（39.242 秒，无跳过，0 Tcl 后台回调错误）**，selftest **9/9**；scan、scan --json、plan --json、proxy-reset 和 game-boost dry-run、gui --smoke 均 rc=0。113 findings / 4 games、49 项计划，JSON 字段不变；两项干跑 HOME 未创建，代理快照不变，HKCU 探针恢复，闲鱼端四个配置/数据文件哈希一致。未执行真实系统修复或外部业务验证。详见 [45 号发布整合记录](evidence/45-chinese-details-publish-verification-2026-11-10.md)。下方 241 项为整合远端更新之前的功能验证。

@@ -4,6 +4,7 @@ import json
 import os
 import time
 import tempfile
+import threading
 import tkinter as tk
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 from gamefixkit import core, market, preferences, shopping
 from test_details import full_record
+from test_media import WEBP_RGBA
 
 
 def task_values():
@@ -595,6 +597,132 @@ class MarketWindowTests(unittest.TestCase):
             self.assertLessEqual(gallery.display_photo.width(), gallery.image.winfo_width())
             self.assertLessEqual(gallery.display_photo.height(), gallery.image.winfo_height())
             self.assertTrue(gallery.load_button.winfo_ismapped())
+
+    def test_webp_preview_uses_native_decoder_after_confirmation(self):
+        results = self.image_record()
+        with patch('gamefixkit.shopping.media.fetch_image', return_value=WEBP_RGBA) as fetch:
+            results.open_images()
+            fetch.assert_not_called()
+            results.gallery.load_image()
+            self.wait()
+        self.assertEqual(results.gallery.photo.get(0, 0), (255, 0, 0))
+
+    def test_list_thumbnails_require_confirmation_and_reuse_memory_on_refresh(self):
+        results = self.image_record()
+        records = copy.deepcopy(results.items)
+        with patch('gamefixkit.shopping.media.fetch_image', return_value=WEBP_RGBA) as fetch:
+            results._show_page(1, records + records, 1)
+            results.table.selection_set('0')
+            results.show_reason()
+            fetch.assert_not_called()
+            with patch('gamefixkit.shopping.messagebox.askyesno', return_value=False):
+                results.load_thumbnails()
+            fetch.assert_not_called()
+            results.load_thumbnails()
+            self.wait()
+            fetch.assert_called_once_with('https://img.alicdn.com/fixture.png')
+            photo = results.thumbnails['https://img.alicdn.com/fixture.png']
+            self.assertEqual(photo.get(0, 0), (255, 0, 0))
+            self.assertTrue(results.table.item('0', 'image'))
+            self.assertEqual(results.table.item('0', 'image'), results.table.item('1', 'image'))
+            results._show_page(1, records, 1)
+            results.load_thumbnails()
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(len(results.thumbnails), 1)
+            results._show_page(1, [], 1)
+            self.assertFalse(results.thumbnails)
+
+    def test_thumbnail_failures_are_isolated_and_retryable(self):
+        results = self.image_record()
+        other = copy.deepcopy(results.items[0])
+        other['商品信息']['商品主图链接'] = 'https://gw.alicdn.com/other.webp'
+        results._show_page(1, [results.items[0], other], 1)
+        with patch('gamefixkit.shopping.media.fetch_image', side_effect=[OSError('fixture secret'), WEBP_RGBA]) as fetch:
+            results.load_thumbnails()
+            self.wait()
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(results.table.item('0', 'text'), '加载失败')
+        self.assertTrue(results.table.item('1', 'image'))
+        self.assertNotIn('secret', results.status.get())
+        with patch('gamefixkit.shopping.media.fetch_image', return_value=WEBP_RGBA) as fetch:
+            results.load_thumbnails()
+            self.wait()
+        fetch.assert_called_once_with('https://img.alicdn.com/fixture.png')
+        self.assertTrue(results.table.item('0', 'image'))
+
+    def test_thumbnail_cancel_stops_remaining_requests_and_does_not_misattach_old_rows(self):
+        results = self.image_record()
+        other = copy.deepcopy(results.items[0])
+        other['商品信息']['商品主图链接'] = 'https://gw.alicdn.com/other.webp'
+        results._show_page(1, [results.items[0], other], 1)
+        entered, release = threading.Event(), threading.Event()
+        def fetch(_url):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return WEBP_RGBA
+        with patch('gamefixkit.shopping.media.fetch_image', side_effect=fetch) as download:
+            results.load_thumbnails()
+            self.assertTrue(entered.wait(5))
+            results.load_thumbnails()
+            results._show_page(1, [other], 1)
+            release.set()
+            self.wait()
+        self.assertEqual(download.call_count, 1)
+        self.assertFalse(results.table.item('0', 'image'))
+        self.assertFalse(results.thumbnails)
+        self.assertIsNone(results.thumbnail_cancel)
+        self.assertIn('已取消', results.status.get())
+
+    def test_thumbnail_whitelist_and_page_limit_apply_before_confirmation(self):
+        results = self.image_record()
+        bad = {'商品信息': {'商品图片列表': ['https://evil.test/a.webp']}}
+        results._show_page(1, [bad], 1)
+        with patch('gamefixkit.shopping.messagebox.askyesno') as confirm, patch('gamefixkit.shopping.media.fetch_image') as fetch:
+            results.load_thumbnails()
+            confirm.assert_not_called()
+            fetch.assert_not_called()
+        records = [{'商品信息': {'商品主图链接': f'https://img.alicdn.com/{i}.webp'}} for i in range(25)]
+        results._show_page(1, records, 1)
+        with patch('gamefixkit.shopping.media.fetch_image', return_value=WEBP_RGBA) as fetch:
+            results.load_thumbnails()
+            self.wait()
+        self.assertEqual(fetch.call_count, shopping.PAGE_SIZE)
+        self.assertEqual(len(results.thumbnails), shopping.PAGE_SIZE)
+
+    def test_thumbnail_url_changes_and_page_changes_never_fetch_implicitly(self):
+        results = self.image_record()
+        with patch('gamefixkit.shopping.media.fetch_image', return_value=WEBP_RGBA) as fetch:
+            results.load_thumbnails()
+            self.wait()
+            changed = copy.deepcopy(results.items[0])
+            changed['商品信息']['商品主图链接'] = 'https://gw.alicdn.com/new.webp'
+            results._show_page(1, [changed], 2)
+            self.assertFalse(results.table.item('0', 'image'))
+            self.assertFalse(results.thumbnails)
+            results._show_page(2, [changed], 2)
+            self.assertEqual(fetch.call_count, 1)
+
+    def test_destroy_during_thumbnail_loading_stops_remaining_requests(self):
+        results = self.image_record()
+        records = [copy.deepcopy(results.items[0]) for _ in range(2)]
+        records[1]['商品信息']['商品主图链接'] = 'https://gw.alicdn.com/other.webp'
+        results._show_page(1, records, 1)
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        def fetch(_url):
+            entered.set()
+            release.wait(5)
+            return WEBP_RGBA
+        def decode(*_args, **_kwargs):
+            finished.set()
+            return b'P6\n1 1\n255\n\xff\0\0'
+        with patch('gamefixkit.shopping.media.fetch_image', side_effect=fetch) as download, \
+                patch('gamefixkit.shopping.media.thumbnail_ppm', side_effect=decode):
+            results.load_thumbnails()
+            self.assertTrue(entered.wait(5))
+            results.destroy()
+            release.set()
+            self.assertTrue(finished.wait(5))
+        self.assertEqual(download.call_count, 1)
 
     def test_account_json_edit_create_and_cancel_preserve_credentials(self):
         self.window.load_accounts()

@@ -58,7 +58,7 @@ class EnvironmentLayoutTests(unittest.TestCase):
                     self.root.update()
                     panel = self.app.market_panel
                     results = panel.results
-                    controls = [results.previous, results.next, results.open, results.export, results.image_preview, results.expand_record,
+                    controls = [results.previous, results.next, results.open, results.export, results.image_preview, results.thumbnail_load, results.expand_record,
                                 results.blacklist, panel.status_label, *results.item_actions, *results.file_actions]
                     for control in controls:
                         self.assertTrue(control.winfo_ismapped(), control.cget("text"))

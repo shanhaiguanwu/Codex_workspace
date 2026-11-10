@@ -449,6 +449,9 @@ class ShoppingPanel(ttk.Frame):
         self.include_hidden = tk.BooleanVar()
         self.chart_window = None
         self.gallery = None
+        self.thumbnails = {}
+        self.thumbnail_updates = queue.Queue()
+        self.thumbnail_cancel = None
         self.sort_by = tk.StringVar(value="采集时间")
         self.sort_order = tk.StringVar(value="降序")
         self.auto_refresh = tk.BooleanVar(value=True)
@@ -483,6 +486,8 @@ class ShoppingPanel(ttk.Frame):
         self.hidden = ttk.Checkbutton(filters, text="包含隐藏和过期商品", variable=self.include_hidden,
                                       command=lambda: self.load_page(1))
         self.hidden.pack(side="left")
+        self.thumbnail_load = ttk.Button(filters, text="加载本页缩略图", command=self.load_thumbnails)
+        self.thumbnail_load.pack(side="right")
         sorting = ttk.Frame(self, padding=(8, 0, 8, 8))
         sorting.grid(row=2, column=0, sticky="ew")
         ttk.Label(sorting, text="排序").pack(side="left", padx=(0, 8))
@@ -500,7 +505,11 @@ class ShoppingPanel(ttk.Frame):
         split = ttk.PanedWindow(self, orient="horizontal")
         split.grid(row=3, column=0, sticky="nsew", padx=8, pady=(0, 8))
         table_frame = ttk.Frame(split)
-        self.table = ttk.Treeview(table_frame, columns=columns, height=5, show="headings", selectmode="browse")
+        ttk.Style(self).configure("Product.Treeview", rowheight=60)
+        self.table = ttk.Treeview(table_frame, columns=columns, height=5, show="tree headings",
+                                  selectmode="browse", style="Product.Treeview")
+        self.table.heading("#0", text="图片")
+        self.table.column("#0", width=76, minwidth=76, stretch=False)
         for key, title, width in zip(columns, ("商品", "售价", "发布时间"), (250, 75, 125)):
             self.table.heading(key, text=title)
             self.table.column(key, width=width, stretch=key == "title")
@@ -581,6 +590,8 @@ class ShoppingPanel(ttk.Frame):
         self.load_files()
 
     def destroy(self):
+        if self.thumbnail_cancel is not None:
+            self.thumbnail_cancel.set()
         if self.memory_timer is not None:
             self.after_cancel(self.memory_timer)
             self.memory_timer = None
@@ -627,6 +638,7 @@ class ShoppingPanel(ttk.Frame):
 
     def _poll(self):
         self.poll_id = None
+        self._show_thumbnails()
         try:
             display, value, error, failed = self.results.get_nowait()
         except queue.Empty:
@@ -657,6 +669,9 @@ class ShoppingPanel(ttk.Frame):
         self.recommendation.configure(state="disabled" if self.busy else "readonly")
         self.hidden.configure(state="disabled" if self.busy else "normal")
         self.image_preview.configure(state="normal" if not self.busy and self._selected() else "disabled")
+        self.thumbnail_load.configure(
+            text="取消图片加载" if self.thumbnail_cancel is not None else "加载本页缩略图",
+            state="normal" if self.thumbnail_cancel is not None or (not self.busy and self.items) else "disabled")
         for selector in self.sort_selectors:
             selector.configure(state="disabled" if self.busy else "readonly")
         for button in self.file_actions:
@@ -758,18 +773,88 @@ class ShoppingPanel(ttk.Frame):
 
     def _show_page(self, page, records, pages, *, selected_id=None):
         self.table.delete(*self.table.get_children())
+        urls = {self._thumbnail_url(record) for record in records[:PAGE_SIZE]}
+        self.thumbnails = {url: photo for url, photo in self.thumbnails.items() if url in urls}
         self.items = records
         self.page, self.pages = page, pages
         for index, record in enumerate(records):
             item = record.get("商品信息")
             item = item if isinstance(item, dict) else {}
-            self.table.insert("", "end", iid=str(index), values=(
+            url = self._thumbnail_url(record)
+            self.table.insert("", "end", iid=str(index), image=self.thumbnails.get(url, ""),
+                              text="" if url in self.thumbnails else ("待加载" if url else "无图片"), values=(
                 item.get("商品标题") or "（无标题）", item.get("当前售价", ""), item.get("发布时间", ""),
             ))
             if selected_id is not None and item.get("商品ID") == selected_id:
                 self.table.selection_set(str(index))
         self.show_reason()
         self.status.set(f"第 {page} / {pages} 页" if records else "没有符合当前条件的商品，可切换「全部商品」或刷新。")
+
+    @staticmethod
+    def _thumbnail_url(record):
+        item = record.get("商品信息")
+        if isinstance(item, dict):
+            try:
+                media.image_source(item.get("商品主图链接"))
+                return item["商品主图链接"]
+            except ValueError:
+                pass
+        return next(iter(product_images(record)), "")
+
+    def load_thumbnails(self):
+        if self.thumbnail_cancel is not None:
+            self.thumbnail_cancel.set()
+            self.status.set("正在取消图片加载；当前请求结束后停止。")
+            return
+        if self.busy:
+            return
+        urls = list(dict.fromkeys(self._thumbnail_url(record) for record in self.items[:PAGE_SIZE]))
+        urls = [url for url in urls if url and url not in self.thumbnails]
+        if not urls:
+            self.status.set("本页缩略图已加载，或没有允许来源的图片。")
+            return
+        hosts = "、".join(sorted({media.image_source(url).hostname for url in urls}))
+        if not messagebox.askyesno("加载本页缩略图", f"将从 {hosts} 读取本页 {len(urls)} 张图片。\n"
+                                  "每张最多 8 MB，仅在内存中生成静态缩略图，不携带登录信息。\n"
+                                  "只加载本次确认的地址；可取消后续请求。是否继续？", parent=self):
+            return
+        cancel = self.thumbnail_cancel = threading.Event()
+        def fetch():
+            loaded = failed = 0
+            for url in urls:
+                if cancel.is_set():
+                    break
+                try:
+                    ppm = media.thumbnail_ppm(media.fetch_image(url), max_size=48)
+                except (OSError, ValueError, http.client.HTTPException):
+                    ppm = None
+                    failed += 1
+                else:
+                    loaded += 1
+                self.thumbnail_updates.put((url, ppm))
+            return loaded, failed
+        def done(counts):
+            self._show_thumbnails()
+            self.thumbnail_cancel = None
+            self.status.set(f"{'已取消；' if cancel.is_set() else ''}缩略图加载 {counts[0]} 张，失败 {counts[1]} 张。"
+                            "失败可重试或查看商品原页。")
+        self._start(fetch, done)
+        self.status.set(f"正在加载本页 {len(urls)} 张缩略图，可取消后续请求…")
+
+    def _show_thumbnails(self):
+        while True:
+            try:
+                url, ppm = self.thumbnail_updates.get_nowait()
+            except queue.Empty:
+                return
+            rows = [str(index) for index, record in enumerate(self.items[:PAGE_SIZE]) if self._thumbnail_url(record) == url]
+            if not rows:
+                continue
+            photo = tk.PhotoImage(master=self, data=ppm, format="PPM") if ppm else None
+            if photo is not None:
+                self.thumbnails[url] = photo
+            for row in rows:
+                self.table.item(row, image=photo or "", text="" if photo else "加载失败")
 
     def _selected(self):
         selection = self.table.selection()

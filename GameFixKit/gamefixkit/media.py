@@ -3,6 +3,7 @@
 import ctypes
 import http.client
 import struct
+import uuid
 from urllib.parse import quote, urlsplit
 
 from . import catalog
@@ -28,6 +29,26 @@ def image_dimensions(payload):
             height = abs(height)
         else:
             raise ValueError("BMP 图片头无效")
+    elif payload.startswith(b"RIFF") and payload[8:12] == b"WEBP":
+        if len(payload) < 26 or int.from_bytes(payload[4:8], "little") + 8 != len(payload):
+            raise ValueError("WebP 图片长度无效")
+        position = 12
+        while position + 8 <= len(payload):
+            length = int.from_bytes(payload[position + 4:position + 8], "little")
+            position += 8 + length + (length & 1)
+        if position != len(payload):
+            raise ValueError("WebP 图片块不完整")
+        kind, length = payload[12:16], int.from_bytes(payload[16:20], "little")
+        if kind == b"VP8X" and length == 10:
+            width = 1 + int.from_bytes(payload[24:27], "little")
+            height = 1 + int.from_bytes(payload[27:30], "little")
+        elif kind == b"VP8L" and length >= 5 and payload[20] == 0x2f:
+            bits = int.from_bytes(payload[21:25], "little")
+            width, height = (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1
+        elif kind == b"VP8 " and length >= 10 and payload[23:26] == b"\x9d\x01\x2a":
+            width, height = (value & 0x3fff for value in struct.unpack_from("<HH", payload, 26))
+        else:
+            raise ValueError("WebP 图片头无效")
     elif payload.startswith(b"\xff\xd8"):
         position = 2
         width = height = 0
@@ -80,12 +101,12 @@ def fetch_image(url):
         path += "?" + quote(parsed.query, safe="=&%:@-._~!$'()*+,;/")
     connection = http.client.HTTPSConnection(parsed.hostname, timeout=15)
     try:
-        connection.request("GET", path, headers={"Accept": "image/jpeg,image/png,image/gif,image/bmp", "User-Agent": "GameFixKit"})
+        connection.request("GET", path, headers={"Accept": "image/jpeg,image/png,image/gif,image/bmp,image/webp", "User-Agent": "GameFixKit"})
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError("图片读取失败，不跟随重定向")
         if response.getheader("Content-Type", "").split(";", 1)[0].lower() not in {
-                "image/jpeg", "image/png", "image/gif", "image/bmp", "image/x-ms-bmp"}:
+                "image/jpeg", "image/png", "image/gif", "image/bmp", "image/x-ms-bmp", "image/webp"}:
             raise ValueError("图片格式暂不支持，请查看商品原页")
         length = response.getheader("Content-Length")
         if length is not None and (not length.isdigit() or int(length) > IMAGE_LIMIT):
@@ -114,11 +135,13 @@ class _BitmapData(ctypes.Structure):
                 ("format", ctypes.c_int), ("scan", ctypes.c_void_p), ("reserved", ctypes.c_size_t)]
 
 
-def thumbnail_ppm(payload):
+def thumbnail_ppm(payload, *, max_size=512):
     if (not isinstance(payload, bytes) or not payload or len(payload) > IMAGE_LIMIT
-            or not payload.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8", b"GIF87a", b"GIF89a", b"BM"))):
+            or type(max_size) is not int or not 1 <= max_size <= 512):
         raise ValueError("图片内容无效或格式不支持")
-    image_dimensions(payload)
+    dimensions = image_dimensions(payload)
+    if payload.startswith(b"RIFF"):
+        return _webp_thumbnail(payload, dimensions, max_size)
     dll = ctypes.WinDLL("gdiplus.dll", winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32)
     stream_dll = ctypes.WinDLL("shlwapi.dll", winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32)
     pointer = ctypes.c_void_p
@@ -157,7 +180,7 @@ def thumbnail_ppm(payload):
         check(size_y(image, ctypes.byref(height)))
         if not width.value or not height.value or width.value * height.value > 20_000_000:
             raise ValueError("图片尺寸超过支持范围（最多 2000 万像素）")
-        ratio = min(1, 512 / width.value, 512 / height.value)
+        ratio = min(1, max_size / width.value, max_size / height.value)
         w, h = max(1, int(width.value * ratio)), max(1, int(height.value * ratio))
         check(thumbnail(image, w, h, ctypes.byref(small), None, None))
         check(lock(small, ctypes.byref(_Rect(0, 0, w, h)), 1, _PIXEL_FORMAT_32_ARGB, ctypes.byref(data)))
@@ -181,3 +204,78 @@ def thumbnail_ppm(payload):
             table = ctypes.cast(stream, ctypes.POINTER(ctypes.POINTER(pointer))).contents
             ctypes.WINFUNCTYPE(ctypes.c_ulong, pointer)(table[2])(stream)
         shutdown(token)
+
+
+def _webp_thumbnail(payload, dimensions, max_size):
+    """固定系统 WebP 解码器；不枚举或加载用户注册的图片插件。"""
+    pointer, uint = ctypes.c_void_p, ctypes.c_uint
+    objects = []
+    def guid(value):
+        return ctypes.create_string_buffer(uuid.UUID(value).bytes_le)
+    def call(obj, index, types, *args):
+        table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(pointer))).contents
+        return ctypes.WINFUNCTYPE(ctypes.c_long, pointer, *types)(table[index])(obj, *args)
+    def check(status):
+        if status < 0:
+            raise ValueError("Windows WebP 解码器不可用或图片无效，请查看商品原页")
+    def create(dll, clsid, iid):
+        factory, result = pointer(), pointer()
+        function = dll.DllGetClassObject
+        function.argtypes, function.restype = [pointer, pointer, ctypes.POINTER(pointer)], ctypes.c_long
+        check(function(guid(clsid), guid("00000001-0000-0000-c000-000000000046"), ctypes.byref(factory)))
+        try:
+            check(call(factory, 3, [pointer, pointer, ctypes.POINTER(pointer)], None, guid(iid), ctypes.byref(result)))
+        finally:
+            call(factory, 2, [])
+        objects.append(result)
+        return result
+    ole = ctypes.WinDLL("combase.dll", winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32)
+    ole.RoInitialize.argtypes, ole.RoInitialize.restype = [uint], ctypes.c_long
+    ole.RoUninitialize.argtypes, ole.RoUninitialize.restype = [], None
+    initialized = ole.RoInitialize(1)
+    if initialized < 0 and initialized != -2147417850:  # Existing COM apartment can also decode.
+        check(initialized)
+    try:
+        codec = ctypes.WinDLL("mswebp.dll", winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32)
+        wic = ctypes.WinDLL("windowscodecs.dll", winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32)
+        streams = ctypes.WinDLL("shlwapi.dll", winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32)
+        decoder = create(codec, "7693e886-51c9-4070-8419-9f70738ec8fa", "9edde9e7-8dee-47ea-99df-e6faf2ed44bf")
+        factory = create(wic, "cacaf262-9370-4615-a13b-9f5539da4c0a", "ec5ec8a9-c395-4314-9c77-54d7a935ff70")
+        streams.SHCreateMemStream.argtypes, streams.SHCreateMemStream.restype = [pointer, uint], pointer
+        buffer = ctypes.create_string_buffer(payload)
+        stream = streams.SHCreateMemStream(buffer, len(payload))
+        if not stream:
+            raise ValueError("无法创建图片内存流")
+        objects.append(stream)
+        check(call(decoder, 4, [pointer, uint], stream, 0))
+        frame = pointer()
+        check(call(decoder, 13, [uint, ctypes.POINTER(pointer)], 0, ctypes.byref(frame)))
+        objects.append(frame)
+        width, height = uint(), uint()
+        check(call(frame, 3, [ctypes.POINTER(uint), ctypes.POINTER(uint)], ctypes.byref(width), ctypes.byref(height)))
+        if (width.value, height.value) != dimensions:
+            raise ValueError("WebP 图片尺寸不一致")
+        ratio = min(1, max_size / width.value, max_size / height.value)
+        w, h = max(1, int(width.value * ratio)), max(1, int(height.value * ratio))
+        scaler, converter = pointer(), pointer()
+        check(call(factory, 11, [ctypes.POINTER(pointer)], ctypes.byref(scaler)))
+        objects.append(scaler)
+        check(call(scaler, 8, [pointer, uint, uint, uint], frame, w, h, 1))
+        check(call(factory, 10, [ctypes.POINTER(pointer)], ctypes.byref(converter)))
+        objects.append(converter)
+        check(call(converter, 8, [pointer, pointer, uint, pointer, ctypes.c_double, uint], scaler,
+                   guid("6fddc324-4e03-4bfe-b185-3d77768dc90f"), 0, None, 0.0, 0))
+        raw = (ctypes.c_ubyte * (w * h * 4))()
+        check(call(converter, 7, [pointer, uint, uint, pointer], None, w * 4, len(raw), raw))
+        pixels = bytearray()
+        for offset in range(0, len(raw), 4):
+            blue, green, red, alpha = raw[offset:offset + 4]
+            pixels.extend(channel * alpha // 255 + 255 - alpha for channel in (red, green, blue))
+        return f"P6\n{w} {h}\n255\n".encode("ascii") + pixels
+    except (OSError, AttributeError):
+        raise ValueError("Windows WebP 解码器不可用，请查看商品原页") from None
+    finally:
+        for obj in reversed(objects):
+            call(obj, 2, [])
+        if initialized >= 0:
+            ole.RoUninitialize()
