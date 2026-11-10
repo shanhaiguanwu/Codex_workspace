@@ -1,6 +1,7 @@
 """所选商品的独立本地文字分析窗口，不改原结果或云端配置。"""
 
 import sqlite3
+import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
@@ -38,10 +39,16 @@ class LocalAnalysis(tk.Toplevel):
         for row, (key, title) in enumerate((("base_url", "本机接口地址"), ("model", "本地模型名称"), ("timeout", "等待上限（秒）"))):
             ttk.Label(config, text=title).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=3)
             variable = tk.StringVar(value=str(values[key]))
-            control = ttk.Entry(config, textvariable=variable)
+            control = ttk.Combobox(config, textvariable=variable) if key == "model" else ttk.Entry(config, textvariable=variable)
             control.grid(row=row, column=1, sticky="ew", pady=3)
             self.inputs[key] = variable
             self.controls.append(control)
+            if key == "model":
+                self.model_selector = control
+        self.models_button = ttk.Button(config, text="读取模型", command=self.read_models)
+        self.models_button.grid(row=0, column=2, padx=(8, 0), pady=3)
+        self.test_button = ttk.Button(config, text="测试连接", command=self.test_connection)
+        self.test_button.grid(row=1, column=2, padx=(8, 0), pady=3)
         ttk.Label(self, text="例如 Ollama：http://127.0.0.1:11434/v1；LM Studio：端口 1234。使用已下载的本地模型。",
                   style="Muted.TLabel", wraplength=520, padding=(10, 6)).grid(row=2, column=0, sticky="ew")
         criteria_frame = ttk.LabelFrame(self, text="选品要求（保存时记入本地配置）", padding=6)
@@ -78,14 +85,94 @@ class LocalAnalysis(tk.Toplevel):
         ttk.Label(self, textvariable=self.status, style="Muted.TLabel", wraplength=520,
                   padding=(10, 0, 10, 10)).grid(row=6, column=0, sticky="ew")
         self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.inputs["base_url"].trace_add("write", lambda *_args: self._connection_changed(address=True))
+        self.inputs["model"].trace_add("write", lambda *_args: self._connection_changed())
 
-    def settings(self):
+    def connection_settings(self):
         try:
             timeout = int(self.inputs["timeout"].get())
         except ValueError:
             raise ValueError("等待上限须为 30 到 600 的整数") from None
-        return local_ai.validate_settings({"base_url": self.inputs["base_url"].get().strip(),
-            "model": self.inputs["model"].get().strip(), "timeout": timeout, "criteria": self.criteria.get("1.0", "end-1c").strip()})
+        return local_ai.validate_settings({**local_ai.DEFAULTS, "base_url": self.inputs["base_url"].get().strip(), "timeout": timeout})
+
+    def settings(self):
+        return local_ai.validate_settings({**self.connection_settings(), "model": self.inputs["model"].get().strip(),
+                                         "criteria": self.criteria.get("1.0", "end-1c").strip()})
+
+    def _connection_changed(self, *, address=False):
+        if address:
+            self.model_selector.configure(values=())
+        self.status.set("地址已更改，请重新读取模型并测试连接。" if address else "模型已更改，请重新测试连接。")
+
+    def read_models(self):
+        if self.owner.busy:
+            self.status.set("当前操作尚未结束，请稍后读取模型。")
+            return
+        try:
+            request = local_ai.ModelListRequest(self.connection_settings())
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        if not messagebox.askyesno("读取本地模型列表", f"地址：{request.settings['base_url']}\n"
+                "仅查询服务可见的模型名称，不发送商品或选品要求、不发起推理。继续读取？", parent=self):
+            return
+        def show(names, _elapsed):
+            if self.connection_settings()["base_url"] != request.settings["base_url"]:
+                self.status.set("地址已更改，列表已丢弃；请重新读取。")
+                return
+            self.model_selector.configure(values=names)
+            self.status.set(f"已读取 {len(names)} 个可选模型（已去重并过滤 cloud 名称）。请选择或手填；列表不代表推理可用。" if names else
+                            "服务可达，但没有可选模型（cloud 名称已过滤）。请检查服务中的模型，仍可手工填写。")
+        self._probe(request, "读取模型", show)
+
+    def test_connection(self):
+        if self.owner.busy:
+            self.status.set("当前操作尚未结束，请稍后测试连接。")
+            return
+        try:
+            request = local_ai.ConnectionTestRequest({**self.connection_settings(), "model": self.inputs["model"].get().strip()})
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        if not messagebox.askyesno("测试本地模型连接", f"地址：{request.settings['base_url']}\n模型：{request.settings['model']}\n"
+                "将发送固定测试文字，检查简单结构化输出，不含商品或选品要求。模型可能加载并占用本机资源。继续测试？", parent=self):
+            return
+        def show(value, elapsed):
+            current = self.connection_settings()
+            if (current["base_url"] != request.settings["base_url"]
+                    or self.inputs["model"].get().strip() != request.settings["model"]):
+                self.status.set("地址或模型已更改，测试结果已丢弃；请重新测试。")
+            elif value is True:
+                self.status.set(f"连接测试通过：{request.settings['model'][:60]}，用时 {elapsed:.1f} 秒。仅验证简单结构化请求，不代表选品效果。")
+            else:
+                self.status.set("连接测试未通过，未收到有效结果；请检查模型后重试。")
+        self._probe(request, "连接测试", show)
+
+    def _probe(self, request, label, display):
+        self.request = request
+        self._busy(True)
+        started = time.monotonic()
+        def fetch():
+            try:
+                return request.run(), None
+            except ValueError as exc:
+                return None, str(exc)
+        def show(response):
+            if not self.winfo_exists():
+                return
+            self._busy(False)
+            self.request = None
+            value, error = response
+            if request.cancelled.is_set():
+                error = "已停止等待或达到等待上限；推理测试的模型可能仍在计算。"
+            if error:
+                self.status.set(label + "未完成：" + error)
+            else:
+                display(value, time.monotonic() - started)
+            self.owner.status.set(self.status.get())
+        self.owner._start(fetch, show, failed=lambda: show((None, "本地服务请求未完成，请检查后重试。")))
+        self.status.set(f"正在{label}，最多等待 {request.settings['timeout']} 秒；可停止等待。")
+        self.owner.status.set("正在进行已确认的本地模型操作…")
 
     def save(self):
         try:
@@ -99,7 +186,7 @@ class LocalAnalysis(tk.Toplevel):
             self.status.set("本地配置保存失败，原配置保留；请检查备份库后重试。")
 
     def _busy(self, value):
-        for control in (*self.controls, self.criteria, self.save_button, self.start_button):
+        for control in (*self.controls, self.criteria, self.save_button, self.start_button, self.models_button, self.test_button):
             control.configure(state="disabled" if value else "normal")
         self.stop_button.configure(state="normal" if value else "disabled")
 

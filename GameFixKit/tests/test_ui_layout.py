@@ -125,7 +125,8 @@ class EnvironmentLayoutTests(unittest.TestCase):
             for size in ('760x680', '560x600', '760x680'):
                 view.geometry(size)
                 self.root.update()
-                for control in (*view.controls, view.criteria, view.result, view.save_button, view.start_button, view.stop_button):
+                for control in (*view.controls, view.criteria, view.result, view.save_button, view.start_button, view.stop_button,
+                                view.models_button, view.test_button):
                     self.assertTrue(control.winfo_ismapped())
                     self.assertGreater(control.winfo_height(), 20)
                     self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), view.winfo_rootx() + view.winfo_width())

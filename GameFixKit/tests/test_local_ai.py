@@ -1,5 +1,6 @@
 import contextlib
 import copy
+import http.client
 import http.server
 import io
 import json
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -113,6 +115,18 @@ class LocalSettingsTests(unittest.TestCase):
 
 
 class LocalPayloadTests(unittest.TestCase):
+    def test_model_list_validates_ids_filters_cloud_and_keeps_stable_unique_order(self):
+        data = {'object': 'list', 'data': [{'id': 'model-b', 'owned_by': 'fixture secret'},
+                {'id': 'model-a'}, {'id': 'model-b'}, {'id': 'remote:cloud'}, {'id': 'REMOTE-CLOUD'}]}
+        self.assertEqual(local_ai.parse_models(data), ['model-b', 'model-a'])
+        self.assertEqual(local_ai.parse_models({'data': []}), [])
+        for data in ({}, {'data': {}}, {'data': [None]}, {'data': [{'id': ''}]},
+                     {'data': [{'id': 'bad\nmodel'}]}, {'data': [{'id': []}]},
+                     {'data': [{'id': 'm' * 201}]}, {'data': [{'id': 'm'}] * 501}):
+            with self.subTest(data=str(data)[:50]), self.assertRaises(ValueError) as error:
+                local_ai.parse_models(data)
+            self.assertNotIn('secret', str(error.exception))
+
     def test_only_loopback_literal_endpoints_are_accepted_and_localhost_is_normalized(self):
         self.assertEqual(local_ai.endpoint('http://localhost:1234/v1/'), ('127.0.0.1', 1234))
         self.assertEqual(local_ai.endpoint('http://[::1]:11434/v1'), ('::1', 11434))
@@ -180,6 +194,11 @@ class LocalTransportTests(unittest.TestCase):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers['Content-Length']))
                 case.requests.append((self.path, dict(self.headers), json.loads(body)))
+                self.respond()
+            def do_GET(self):
+                case.requests.append((self.path, dict(self.headers), None))
+                self.respond()
+            def respond(self):
                 case.entered.set()
                 data = case.response if isinstance(case.response, bytes) else json.dumps(case.response, ensure_ascii=False).encode('utf8')
                 self.send_response(case.status)
@@ -222,6 +241,58 @@ class LocalTransportTests(unittest.TestCase):
         self.assertEqual(payload['response_format']['json_schema']['schema'], local_ai.SCHEMA)
         self.assertTrue(all(isinstance(row['content'], str) for row in payload['messages']))
 
+    def test_model_list_uses_only_get_and_no_credentials_or_inference(self):
+        self.response = {'data': [{'id': 'fixture-model'}, {'id': 'other'}, {'id': 'remote-cloud'}]}
+        with patch.dict(os.environ, {'HTTP_PROXY': 'http://invalid:1', 'OPENAI_API_KEY': 'fixture secret'}):
+            self.assertEqual(local_ai.ModelListRequest(self.job().settings).run(), ['fixture-model', 'other'])
+        self.assertEqual(len(self.requests), 1)
+        path, headers, body = self.requests[0]
+        self.assertEqual(path, '/v1/models')
+        self.assertIsNone(body)
+        self.assertNotIn('Cookie', headers)
+        self.assertNotIn('Authorization', headers)
+
+    def test_connection_test_sends_only_fixed_probe_and_accepts_boolean_true(self):
+        self.response = response_fixture({'ok': True})
+        settings = {**self.job().settings, 'criteria': 'fixture private requirement'}
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture secret'}):
+            self.assertIs(local_ai.ConnectionTestRequest(settings).run(), True)
+        path, headers, body = self.requests[0]
+        self.assertEqual(path, '/v1/chat/completions')
+        self.assertEqual(body['response_format']['json_schema']['name'], 'connection_test')
+        self.assertEqual(body['model'], 'fixture-model')
+        self.assertEqual(body['max_tokens'], 128)
+        self.assertFalse(body['stream'])
+        self.assertNotIn('private requirement', json.dumps(body))
+        self.assertNotIn('fixture secret', json.dumps(headers))
+        self.assertNotIn('商品', json.dumps(body, ensure_ascii=False))
+
+    def test_connection_test_rejects_false_truthy_empty_or_mismatched_responses(self):
+        for value in ({'ok': False}, {'ok': 'true'}, {'ok': 1}, {}, {'ok': True, 'secret': 'fixture secret'}):
+            self.response = response_fixture(value)
+            with self.subTest(value=value), self.assertRaises(ValueError) as error:
+                local_ai.ConnectionTestRequest(self.job().settings).run()
+            self.assertNotIn('secret', str(error.exception))
+        with self.assertRaises(ValueError):
+            local_ai.ConnectionTestRequest({**self.job().settings, 'model': ''})
+
+    def test_model_list_and_connection_test_share_redirect_bounds_and_cancellation(self):
+        for request_type in (local_ai.ModelListRequest, local_ai.ConnectionTestRequest):
+            for status in (302, 401):
+                self.status = status
+                with self.subTest(request_type=request_type, status=status), self.assertRaises(ValueError):
+                    request_type(self.job().settings).run()
+            self.status = 200
+            self.response = b'x' * (local_ai.RESPONSE_LIMIT + 1)
+            with self.assertRaises(ValueError):
+                request_type(self.job().settings).run()
+            job = request_type(self.job().settings)
+            job.cancel()
+            count = len(self.requests)
+            with self.assertRaises(ValueError):
+                job.run()
+            self.assertEqual(len(self.requests), count)
+
     def test_redirect_and_non_success_never_retry(self):
         for status in (302, 400, 401, 404, 500):
             self.status = status
@@ -255,11 +326,20 @@ class LocalTransportTests(unittest.TestCase):
                 job.run()
             except ValueError as exc:
                 errors.append(exc)
-        worker = threading.Thread(target=run, daemon=True)
-        worker.start()
-        self.assertTrue(self.entered.wait(2))
-        job.cancel()
-        worker.join(2)
+        ready, continue_reading = threading.Event(), threading.Event()
+        original_getresponse = http.client.HTTPConnection.getresponse
+        def getresponse(connection):
+            response = original_getresponse(connection)
+            ready.set()
+            self.assertTrue(continue_reading.wait(3))
+            return response
+        with patch('gamefixkit.local_ai.http.client.HTTPConnection.getresponse', autospec=True, side_effect=getresponse):
+            worker = threading.Thread(target=run, daemon=True)
+            worker.start()
+            self.assertTrue(ready.wait(2))
+            job.cancel()
+            continue_reading.set()
+            worker.join(2)
         self.assertFalse(worker.is_alive())
         self.assertTrue(errors)
 
@@ -270,6 +350,8 @@ class LocalTransportTests(unittest.TestCase):
             self.assertEqual(seconds, 30)
             return real_timer(.1, callback)
         job = self.job()
+        started = time.monotonic()
         with patch('gamefixkit.local_ai.threading.Timer', side_effect=timer), self.assertRaises(ValueError):
             job.run()
+        self.assertLess(time.monotonic() - started, 2)
         self.assertTrue(job.cancelled.is_set())

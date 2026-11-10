@@ -685,6 +685,114 @@ class MarketWindowTests(unittest.TestCase):
         self.assertIn('原分析', str(view.original.master.master.tab(view.original.master, 'text')))
         self.assertEqual(str(view.stop_button.cget('state')), 'disabled')
 
+    def test_local_model_list_and_test_require_confirmation_and_never_auto_run(self):
+        view = self.local_window()
+        with patch('gamefixkit.local_ai.ModelListRequest.run') as listing, \
+                patch('gamefixkit.local_ai.ConnectionTestRequest.run') as testing:
+            view.model_selector.event_generate('<<ComboboxSelected>>')
+            self.root.update()
+            listing.assert_not_called()
+            testing.assert_not_called()
+            with patch('gamefixkit.local_analysis.messagebox.askyesno', return_value=False):
+                view.read_models()
+                view.test_connection()
+            listing.assert_not_called()
+            testing.assert_not_called()
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+
+    def test_local_model_list_populates_choices_without_overwriting_or_saving_draft(self):
+        view = self.local_window()
+        view.criteria.delete('1.0', 'end')
+        view.inputs['model'].set('bad model draft')
+        with patch('gamefixkit.local_ai.ModelListRequest.run', return_value=['model-a', 'model-b']):
+            view.read_models()
+            self.wait()
+        self.assertEqual(tuple(view.model_selector.cget('values')), ('model-a', 'model-b'))
+        self.assertEqual(view.inputs['model'].get(), 'bad model draft')
+        self.assertIn('2 个', view.status.get())
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+        view.inputs['model'].set('model-b')
+        view.inputs['base_url'].set('http://127.0.0.1:1234/v1')
+        self.assertEqual(tuple(view.model_selector.cget('values')), ())
+        self.assertEqual(view.inputs['model'].get(), 'model-b')
+        self.assertIn('重新', view.status.get())
+
+    def test_local_connection_test_is_separate_from_analysis_and_ignores_blank_requirements(self):
+        view = self.local_window()
+        before = view.result.get('1.0', 'end-1c'), view.original.get('1.0', 'end-1c'), view.snapshot
+        cloud = self.window.ai_form.get()
+        view.criteria.delete('1.0', 'end')
+        self.calls.clear()
+        with patch('gamefixkit.local_ai.ConnectionTestRequest.run', return_value=True), \
+                patch('gamefixkit.local_ai.AnalysisRequest.run') as analyze:
+            view.test_connection()
+            self.wait()
+            analyze.assert_not_called()
+        self.assertIn('连接测试通过', view.status.get())
+        self.assertEqual(before, (view.result.get('1.0', 'end-1c'), view.original.get('1.0', 'end-1c'), view.snapshot))
+        self.assertEqual(self.window.ai_form.get(), cloud)
+        self.assertFalse(self.calls)
+        self.assertEqual(local_ai.load_settings(), local_ai.DEFAULTS)
+        view.inputs['model'].set('other-model')
+        self.assertNotIn('通过', view.status.get())
+
+    def test_local_empty_list_failure_and_invalid_configuration_recover_without_stale_success(self):
+        view = self.local_window()
+        with patch('gamefixkit.local_ai.ModelListRequest.run', return_value=[]):
+            view.read_models()
+            self.wait()
+        self.assertIn('没有可选模型', view.status.get())
+        with patch('gamefixkit.local_ai.ConnectionTestRequest.run', return_value=True):
+            view.test_connection()
+            self.wait()
+        with patch('gamefixkit.local_ai.ConnectionTestRequest.run', side_effect=ValueError('本地服务拒绝请求')):
+            view.test_connection()
+            self.wait()
+        self.assertIn('未完成', view.status.get())
+        self.assertNotIn('测试通过', view.status.get())
+        self.assertEqual(str(view.test_button.cget('state')), 'normal')
+        view.inputs['base_url'].set('https://example.invalid/v1')
+        with patch('gamefixkit.local_ai.ModelListRequest.run') as listing:
+            view.read_models()
+            listing.assert_not_called()
+        self.assertIn('仅支持', view.status.get())
+
+    def test_local_probe_stop_close_and_address_change_discard_stale_result(self):
+        view = self.local_window()
+        entered, release = threading.Event(), threading.Event()
+        def run(job):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return ['old-model']
+        with patch('gamefixkit.local_ai.ModelListRequest.run', autospec=True, side_effect=run) as listing:
+            view.read_models()
+            self.assertTrue(entered.wait(2))
+            self.assertEqual(str(view.test_button.cget('state')), 'disabled')
+            view.test_connection()
+            view.inputs['base_url'].set('http://127.0.0.1:1234/v1')
+            release.set()
+            self.wait()
+            self.assertEqual(listing.call_count, 1)
+        self.assertEqual(tuple(view.model_selector.cget('values')), ())
+        self.assertIn('已丢弃', view.status.get())
+        def test(job):
+            entered.set()
+            self.assertTrue(job.cancelled.wait(3))
+            raise ValueError('已停止等待')
+        with patch('gamefixkit.local_ai.ConnectionTestRequest.run', autospec=True, side_effect=test):
+            entered.clear()
+            view.test_connection()
+            self.assertTrue(entered.wait(2))
+            view.stop()
+            self.wait()
+            self.assertIn('已停止', view.status.get())
+            entered.clear()
+            view.test_connection()
+            self.assertTrue(entered.wait(2))
+            view.destroy()
+            self.wait()
+        self.assertFalse(self.window.results.busy)
+
     def test_local_analysis_uses_frozen_text_keeps_original_and_does_not_write_backend(self):
         results = self.window.results
         original = copy.deepcopy(results.items[0])
