@@ -78,9 +78,16 @@ class EnvironmentLayoutTests(unittest.TestCase):
                 self.app.show_market(page)
                 self.root.update()
                 panel = self.app.market_panel
-                controls = list(self.app.navigation.values()) + [panel.status_label]
+                controls = list(self.app.navigation.values()) + [panel.status_label, panel.find_task_button]
                 if page == "dashboard":
                     controls.append(panel.dashboard_expand)
+                if page == "logs":
+                    controls.append(panel.log_scroll_toggle)
+                if page == "notifications":
+                    panel.notification_results.set('最近一次通知测试：' + '；'.join(
+                        f'{channel}：失败，请检查配置或服务日志' for channel in ('ntfy', 'Bark', '企业微信', 'PushPlus', 'Gotify', 'Telegram', 'Webhook')))
+                    self.root.update()
+                    controls.append(panel.notification_report)
                 controls += [button for button in panel.actions if button.master.master == panel.pages[page]]
                 for control in controls:
                     with self.subTest(page=page, text=control.cget("text")):
@@ -90,3 +97,21 @@ class EnvironmentLayoutTests(unittest.TestCase):
                                              self.root.winfo_rootx() + self.root.winfo_width())
                         self.assertLessEqual(control.winfo_rooty() + control.winfo_height(),
                                              self.root.winfo_rooty() + self.root.winfo_height())
+
+    def test_task_finder_controls_fit_supported_window_sizes(self):
+        with patch('gamefixkit.market.request', return_value=[]), \
+                patch('gamefixkit.shopping.request', return_value={'files': []}):
+            self.app.show_market('results')
+            panel = self.app.market_panel
+            panel.find_tasks()
+            finder = panel.task_finder
+            finder.tasks = []
+            finder.render()
+            for size in ('640x440', '480x360'):
+                finder.geometry(size)
+                self.root.update()
+                for control in (finder.entry, finder.table, finder.open_button):
+                    self.assertTrue(control.winfo_ismapped())
+                    self.assertGreater(control.winfo_height(), 20)
+                    self.assertLessEqual(control.winfo_rootx() + control.winfo_width(), finder.winfo_rootx() + finder.winfo_width())
+                    self.assertLessEqual(control.winfo_rooty() + control.winfo_height(), finder.winfo_rooty() + finder.winfo_height())

@@ -23,6 +23,27 @@ def task_values():
 
 
 class MarketValidationTests(unittest.TestCase):
+    def test_notification_summary_reports_each_channel_without_backend_text(self):
+        data = {'message': 'fixture secret', 'results': {
+            'wecom': {'success': True, 'label': 'fixture secret', 'message': 'fixture secret'},
+            'bark': {'success': False, 'message': 'fixture secret'}}}
+        summary = market.notification_test_summary(data)
+        self.assertIn('企业微信：成功', summary)
+        self.assertIn('Bark：失败', summary)
+        self.assertIn('测试未通过', summary)
+        self.assertNotIn('secret', summary)
+        self.assertIn('测试成功', market.notification_test_summary({'results': {'wecom': {'success': True}}}, 'wecom'))
+
+    def test_notification_summary_rejects_empty_malformed_and_wrong_channel_results(self):
+        for result in (None, [], {}, {'results': {}}, {'results': []},
+                       {'results': {'bark': {'success': 'true'}}}, {'results': {'bark': None}},
+                       {'results': {'fixture secret': {'success': True}}}):
+            with self.subTest(result=result):
+                summary = market.notification_test_summary(result)
+                self.assertIn('测试未通过', summary)
+                self.assertNotIn('secret', summary)
+        self.assertIn('测试未通过', market.notification_test_summary({'results': {'bark': {'success': True}}}, 'wecom'))
+
     def test_partial_task_updates_keep_account_fields_required_by_upstream(self):
         for strategy, account in (("auto", None), ("fixed", "state/sample.json"), ("rotate", None)):
             task = {"account_strategy": strategy, "account_state_file": account}
@@ -232,6 +253,103 @@ class MarketWindowTests(unittest.TestCase):
         self.window.delete_task()
         self.wait()
         self.assertFalse(self.tasks)
+
+    def test_task_finder_searches_all_original_fields_locally_and_limits_results(self):
+        self.tasks = [{**task_values(), 'id': i, 'task_name': f'任务 {i}',
+                       'description': '特别需求' if i == 6 else '', 'region': '北京' if i == 5 else ''} for i in range(8)]
+        self.window.find_tasks()
+        self.wait()
+        finder = self.window.task_finder
+        self.assertEqual(len(finder.table.get_children()), 6)
+        self.assertIn('8 个', finder.status.get())
+        self.calls.clear()
+        for query, expected in [('特别需求', ('6',)), ('北京', ('5',)), ('任务 7', ('7',)), ('rtx', tuple(map(str, range(6)))), ('找不到', ())]:
+            finder.query.set(query)
+            self.assertEqual(finder.table.get_children(), expected)
+        self.assertFalse(self.calls)
+        self.window.find_tasks()
+        self.assertIs(self.window.task_finder, finder)
+        self.assertEqual(finder.query.get(), '找不到')
+        self.assertEqual(str(finder.open_button.cget('state')), 'disabled')
+
+    def test_task_finder_opens_selected_task_with_keyboard_without_writes(self):
+        self.tasks = [{**task_values(), 'id': i, 'task_name': f'任务 {i}'} for i in range(2)]
+        self.window.find_tasks()
+        self.wait()
+        finder = self.window.task_finder
+        finder.entry.focus_force()
+        self.root.update()
+        finder.entry.event_generate('<Down>')
+        self.root.update()
+        self.assertEqual(finder.table.selection(), ('1',))
+        finder.entry.event_generate('<Return>')
+        self.wait()
+        self.assertFalse(finder.winfo_exists())
+        self.assertEqual(self.window.current_page, 'tasks')
+        self.assertEqual(self.window.task_id, 1)
+        self.assertEqual(self.window.task_form.inputs['task_name'].get(), '任务 1')
+        self.assertTrue(all(method == 'GET' for _path, method, _payload in self.calls))
+
+    def test_task_finder_preserves_draft_until_switch_is_confirmed(self):
+        self.tasks = [{**task_values(), 'id': 0}]
+        self.window.task_form.inputs['max_price'].set('3500')
+        self.window.find_tasks()
+        self.wait()
+        finder = self.window.task_finder
+        self.assertEqual(self.window.task_form.inputs['max_price'].get(), '3500')
+        self.calls.clear()
+        with patch('gamefixkit.market.messagebox.askyesno', return_value=False):
+            finder.open_selected()
+        self.assertFalse(self.calls)
+        self.assertEqual(self.window.task_form.inputs['max_price'].get(), '3500')
+        finder.open_selected()
+        self.wait()
+        self.assertEqual(self.window.task_id, 0)
+        self.assertFalse(self.window.task_form.modified())
+        self.window.task_form.inputs['max_price'].set('3600')
+        self.window.find_tasks()
+        self.wait()
+        with patch('gamefixkit.market.messagebox.askyesno') as confirm:
+            self.window.task_finder.open_selected()
+            self.wait()
+        confirm.assert_not_called()
+        self.assertEqual(self.window.task_form.inputs['max_price'].get(), '3600')
+        self.assertTrue(self.window.task_form.modified())
+
+    def test_task_finder_deleted_target_failure_and_early_close_preserve_edits(self):
+        self.tasks = [{**task_values(), 'id': 0}]
+        self.window.task_form.inputs['max_price'].set('3500')
+        self.window.find_tasks()
+        self.wait()
+        finder = self.window.task_finder
+        self.tasks = []
+        finder.open_selected()
+        self.wait()
+        self.assertIn('已被删除', finder.status.get())
+        self.assertEqual(self.window.task_form.inputs['max_price'].get(), '3500')
+        finder.destroy()
+        with patch('gamefixkit.market.request', side_effect=OSError('fixture secret')):
+            self.window.find_tasks()
+            self.wait()
+        finder = self.window.task_finder
+        self.assertIn('读取失败', finder.status.get())
+        self.assertNotIn('secret', finder.status.get())
+        finder.destroy()
+        self.window.find_tasks()
+        self.window.task_finder.destroy()
+        self.wait()
+        self.assertEqual(self.window.task_form.inputs['max_price'].get(), '3500')
+
+    def test_task_finder_rejects_duplicate_tasks_without_changing_existing_list(self):
+        self.tasks = [{**task_values(), 'id': 0}]
+        self.window.load_tasks()
+        self.wait()
+        original = copy.deepcopy(self.window.tasks)
+        self.tasks *= 2
+        self.window.find_tasks()
+        self.wait()
+        self.assertEqual(self.window.tasks, original)
+        self.assertIn('读取失败', self.window.task_finder.status.get())
 
     def test_dashboard_refresh_preserves_edits_and_updates_running_state(self):
         self.tasks = [{**task_values(), "id": 0, "is_running": False}]
@@ -827,6 +945,115 @@ class MarketWindowTests(unittest.TestCase):
             self.wait()
         self.assertEqual(request.call_args.args[2]["channel"], "wecom")
         self.assertIn("测试成功", self.window.status.get())
+
+    def test_notification_details_survive_navigation_and_replace_stale_success_on_failure(self):
+        self.window.loaded_settings['notifications'] = {}
+        with patch('gamefixkit.market.request', return_value={'results': {'bark': {'success': True}, 'wecom': {'success': False, 'message': 'fixture secret'}}}):
+            self.window.test_settings('notifications', self.window.notifications_form)
+            self.wait()
+        report = self.window.notification_results.get()
+        self.assertIn('Bark：成功', report)
+        self.assertIn('企业微信：失败', report)
+        self.assertNotIn('secret', report)
+        self.window.loaded_pages.add('notifications')
+        self.window.select_page('notifications')
+        self.root.update()
+        self.window.select_page('results')
+        self.root.update()
+        self.window.select_page('notifications')
+        self.root.update()
+        self.assertEqual(self.window.notification_results.get(), report)
+        with patch('gamefixkit.market.messagebox.askyesno', return_value=False), patch('gamefixkit.market.request') as send:
+            self.window.test_settings('notifications', self.window.notifications_form)
+            send.assert_not_called()
+        self.assertEqual(self.window.notification_results.get(), report)
+        with patch('gamefixkit.market.request', side_effect=OSError('fixture secret')):
+            self.window.test_settings('notifications', self.window.notifications_form)
+            self.assertIn('正在发送', self.window.notification_results.get())
+            self.wait()
+        self.assertIn('未确认送达', self.window.notification_results.get())
+        self.assertNotIn('成功', self.window.notification_results.get())
+        self.assertNotIn('secret', self.window.notification_results.get())
+
+    def test_notification_single_channel_must_match_response_and_ai_success_is_boolean(self):
+        self.window.loaded_settings['notifications'] = {}
+        self.window.notification_channel.set('wecom')
+        with patch('gamefixkit.market.request', return_value={'results': {'bark': {'success': True}}}):
+            self.window.test_settings('notifications', self.window.notifications_form)
+            self.wait()
+        self.assertIn('测试未通过', self.window.notification_results.get())
+        self.window.loaded_settings['ai'] = {}
+        with patch('gamefixkit.market.request', return_value={'success': 'false'}):
+            self.window.test_settings('ai', self.window.ai_form)
+            self.wait()
+        self.assertIn('测试未通过', self.window.status.get())
+
+    def test_log_refresh_keeps_selected_task_and_clears_deleted_task_content(self):
+        self.tasks = [{**task_values(), 'id': 0}, {**task_values(), 'id': 1, 'task_name': '另一个', 'is_running': True}]
+        self.window.load_log_tasks()
+        self.wait()
+        self.assertEqual(self.window.log_task_id, 1)
+        self.window.log_task.current(0)
+        self.window.load_logs()
+        self.wait()
+        self.tasks.reverse()
+        self.window.load_log_tasks()
+        self.wait()
+        self.assertEqual(self.window.log_task_id, 0)
+        self.assertEqual(self.window.log_task.current(), 1)
+        self.tasks = []
+        self.window.load_log_tasks()
+        self.wait()
+        self.assertEqual(self.window.log_text.get('1.0', 'end-1c'), '')
+        self.assertIsNone(self.window.log_task_id)
+        self.assertEqual(self.window.log_task.get(), '')
+        self.assertEqual(self.window.log_position, 0)
+
+    def test_log_autoscroll_is_independent_and_history_keeps_reading_anchor(self):
+        self.tasks = [{**task_values(), 'id': 0}]
+        self.top.geometry('900x700')
+        self.top.deiconify()
+        self.window.select_page('logs')
+        self.wait()
+        content = '\n'.join(f'line {i:03}' for i in range(200))
+        with patch('gamefixkit.market.request', return_value={'content': content, 'next_offset': 200, 'has_more': True, 'new_pos': 2000}):
+            self.window.load_logs()
+            self.wait()
+        text = self.window.log_text
+        self.window.log_autoscroll.set(False)
+        text.yview('60.0')
+        self.root.update()
+        anchor = text.get('@0,0 linestart', '@0,0 lineend')
+        with patch('gamefixkit.market.request', return_value={'new_content': '\nnew tail', 'new_pos': 2010}):
+            self.window.load_logs(live=True)
+            self.wait()
+        self.assertEqual(text.get('@0,0 linestart', '@0,0 lineend'), anchor)
+        self.assertTrue(self.window.auto_logs.get())
+        with patch('gamefixkit.market.request', return_value={'content': content, 'next_offset': 200, 'has_more': True, 'new_pos': 2010}):
+            self.window.load_logs()
+            self.wait()
+        self.assertEqual(text.get('@0,0 linestart', '@0,0 lineend'), anchor)
+        with patch('gamefixkit.market.request', return_value={'content': 'older\nolder two', 'next_offset': 202, 'has_more': False, 'new_pos': 2010}):
+            self.window.load_logs(earlier=True)
+            self.wait()
+        self.assertEqual(text.get('@0,0 linestart', '@0,0 lineend'), anchor)
+        self.calls.clear()
+        self.window.log_scroll_toggle.invoke()
+        self.root.update()
+        self.assertGreater(text.yview()[1], .99)
+        self.assertFalse(self.calls)
+
+    def test_log_invalid_metadata_does_not_replace_content_or_commit_new_task(self):
+        self.tasks = [{**task_values(), 'id': 0}, {**task_values(), 'id': 1}]
+        self.window.load_log_tasks()
+        self.wait()
+        original = self.window.log_text.get('1.0', 'end-1c')
+        self.window.log_task.current(1)
+        with patch('gamefixkit.market.request', return_value={'content': 'wrong data', 'next_offset': -1, 'has_more': False}):
+            self.window.load_logs()
+            self.wait()
+        self.assertEqual(self.window.log_task_id, 0)
+        self.assertEqual(self.window.log_text.get('1.0', 'end-1c'), original)
 
     def test_live_logs_append_history_prepend_and_clear_is_confirmed(self):
         self.tasks = [{**task_values(), "id": 0}]

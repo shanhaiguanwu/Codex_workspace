@@ -2,6 +2,8 @@
 
 基准：本机引用的 [Usagi-org/ai-goofish-monitor](https://github.com/Usagi-org/ai-goofish-monitor) master，提交 `77f8d75869acd65f9dba72731b95c7c49ea67bdf`（2026-10-10）。2026-11-09 已核对 GitHub 主线，与本机一致。下表按业务操作对照当前 API 路由、Vue 页面及原生实现，不把按钮存在或模拟测试通过当成真实采集已验收。
 
+2026-11-10 再次按本机该提交复查页面、组件、composable 与管理路由，补齐此前表格未覆盖的任务快速查找、日志独立自动滚动和逐渠道测试反馈；没有获取新版本或改动原项目。复查详情与完整验证见 [47 号记录](evidence/47-market-search-logs-notifications-verification-2026-11-10.md)。
+
 ## 业务操作
 
 | 原项目能力 | GameFixKit 入口与实现 | 使用的原项目接口 |
@@ -10,6 +12,7 @@
 | 总览重点价格和活动跳转 | 重点结果曲线/均价/中位价及展开窗口，活动按钮/双击/Enter 导航，跳转前检查目标存在 | 原 summary/insights/结果集列表接口 |
 | 总览优化建议 | 沿用原规则填入所选任务的页数、发布时间、包邮与个人卖家条件；不自动保存或启动 | 只读任务/账号接口，后续由用户保存 |
 | 任务列表与详情 | 监控任务页列表/分组表单，列表响应已包含任务详情 | `GET /api/tasks` |
+| 跨页面任务快速查找 | 闲鱼工作区顶部「查找任务」，按名称/关键词/需求/地区筛选前 6 条，可用方向键与 Enter 打开；复核存在性并保护草稿 | 原任务/账号只读列表接口，无逐键请求或写操作 |
 | 调度时间与状态同步 | 启用状态、服务端下次执行时间、本机每秒倒计时；15 秒状态刷新保留未保存编辑 | 任务列表中的 `next_run_at`、`enabled`、`cron`、`is_running` |
 | 普通任务创建、更新、删除 | 新建/保存/删除，账号策略、价格、地区、时间、页数、Cron 与分析参数保持原字段 | `POST /api/tasks/`、`PATCH/DELETE /api/tasks/{id}` |
 | AI 新任务生成与进度 | AI 模式保存、独立步骤进度窗口、断线后重试读取，完成后恢复启用状态与 Cron，保留账号绑定和后来编辑的草稿 | `POST /api/tasks/generate`、`GET /api/tasks/generate-jobs/{id}` |
@@ -21,7 +24,7 @@
 | 账号到新建任务 | 用此账号新建任务，预置固定账号，保留现有任务列表，不自动保存或启动 | 只读任务/账号接口，后续由用户保存 |
 | 默认登录态上传与删除 | 导入/删除默认登录态，读取配置状态 | `POST/DELETE /api/login-state` |
 | 模型设置与测试 | 模型设置页；原字段和测试接口 | `GET/PUT /api/settings/ai`、`POST /api/settings/ai/test` |
-| 通知设置、全部/单渠道测试 | 通知设置页；ntfy、Bark、企业微信、PushPlus、Gotify、Telegram、Webhook | `GET/PUT /api/settings/notifications`、`POST /api/settings/notifications/test` |
+| 通知设置、全部/单渠道测试 | 通知设置页；ntfy、Bark、企业微信、PushPlus、Gotify、Telegram、Webhook，逐渠道显示最近测试成败 | `GET/PUT /api/settings/notifications`、`POST /api/settings/notifications/test` |
 | 账号与代理轮换 | 账号与代理页，全部原设置字段 | `GET/PUT /api/settings/rotation` |
 | 配置与运行状态 | 检查连接，闲鱼账号页的配置与运行状态 | `GET /api/settings/status` |
 | 提示词列表与编辑 | 提示词页打开、保存；未保存内容保留与确认 | `GET /api/prompts`、`GET/PUT /api/prompts/{filename}` |
@@ -36,7 +39,7 @@
 | 隐藏、恢复、过期、屏蔽词 | 显式确认后更新；规则隐藏/过期商品不能直接恢复；屏蔽词支持多行/逗号、去重、清空与取消 | `PATCH /api/results/{filename}/items/{id}/status`、`GET/PUT /api/results/{filename}/blacklist-rules` |
 | 全部筛选结果导出 CSV | 导出全部筛选结果，保留当前排序和筛选；另保留当前页导出 | `GET /api/results/{filename}/export` |
 | 原始结果下载与结果集删除 | 下载原始 JSONL/删除结果集 | `GET/DELETE /api/results/files/{filename}` |
-| 日志历史、增量更新、清空 | 日志页更早日志、每 2 秒自动刷新、确认后清空 | `GET /api/logs/tail`、`GET/DELETE /api/logs` |
+| 日志历史、增量更新、自动滚动、清空 | 每 2 秒自动刷新与滚动独立开关，历史前插保留阅读位置，任务列表按 ID 保留选择，确认后清空 | `GET /api/logs/tail`、`GET/DELETE /api/logs`、原任务列表接口 |
 
 ## 原生呈现与安全差异
 
@@ -52,12 +55,15 @@
 - 网页使用 localStorage 保存浏览偏好；桌面复用可回滚操作记录，只持久化五个白名单字段，350 ms 合并写入并在正常退出补存。存储失败提示且可继续浏览；多个窗口最后保存的整份偏好生效。
 - 总览价格和最近活动按标签切换；价格只对应标注的重点结果，不随任务表选择改变。活动目标已删除时提示刷新，不跳到其他结果；任务活动导航保留草稿。
 - 中文详情按数据用途分组，已知字段和状态翻译，正文原文及未知扩展字段保留。每个格式化页最多 60000 字符、8 层嵌套，超限提示原始页；原始记录按需完整显示。展开窗口和主详情同步，同一商品刷新保留阅读位置。桌面使用页签和只读文本，保留与网页卡片的呈现差异。
+- 快速查找打开时读取快照，输入后在内存筛选；关闭重开可读取最新列表，真正打开任务前再次复核。原项目通过 WebSocket 更新搜索列表的路径仍采用桌面只读请求，不移植网页浮层。
+- 通知测试保留各渠道成功/失败，响应缺失、未知渠道、非布尔结果或单渠道错配均不报成功。为避免泄露凭据，不显示原项目返回的自由文本标签或消息，也不自动重发失败请求。
 
 ## 复查后仍保留的差异
 
 - 网页的登录页、移动布局和语言切换没有移植；桌面是中文、本机管理入口。闲鱼登录仍在浏览器完成。
 - 网页商品卡片的自动图片、动图播放和原图交互未移植；桌面保留逐张/本页确认，支持 WebP 静态预览与列表缩略图。
+- WebSocket 实时更新仍以活动页面轮询与用户发起的只读复核替代；搜索列表是窗口打开时的快照。
 
 这些是呈现、便捷能力和安全策略的差异，不应将当前实现称为网页完整复刻。全部现有 REST 业务操作已经有原生入口或从同一列表响应取得等效信息；本次没有更新本机原项目，也没有重新查询远端版本。
 
-以上是本地协议与模拟业务回归结果，不代表已完成真实闲鱼登录、采集、模型推理或推送通知的端到端验收。人工界面验收由用户完成；详细记录见 [37 号验收记录](evidence/37-market-parity-verification-2026-11-09.md)、[39 号价格曲线记录](evidence/39-price-curve-verification-2026-11-09.md)、[40 号功能补齐与布局记录](evidence/40-market-completion-verification-2026-11-09.md)、[41 号复查记录](evidence/41-market-workflow-parity-verification-2026-11-09.md)、[42 号浏览记忆与总览记录](evidence/42-market-memory-dashboard-verification-2026-11-09.md) 和 [43 号中文详情记录](evidence/43-market-chinese-details-verification-2026-11-10.md)。
+以上是本地协议与模拟业务回归结果，不代表已完成真实闲鱼登录、采集、模型推理或推送通知的端到端验收。人工界面验收由用户完成；详细记录见 [37 号验收记录](evidence/37-market-parity-verification-2026-11-09.md)、[39 号价格曲线记录](evidence/39-price-curve-verification-2026-11-09.md)、[40 号功能补齐与布局记录](evidence/40-market-completion-verification-2026-11-09.md)、[41 号复查记录](evidence/41-market-workflow-parity-verification-2026-11-09.md)、[42 号浏览记忆与总览记录](evidence/42-market-memory-dashboard-verification-2026-11-09.md)、[43 号中文详情记录](evidence/43-market-chinese-details-verification-2026-11-10.md)、[46 号 WebP 与缩略图记录](evidence/46-market-webp-thumbnails-verification-2026-11-10.md) 和 [47 号操作补齐记录](evidence/47-market-search-logs-notifications-verification-2026-11-10.md)。

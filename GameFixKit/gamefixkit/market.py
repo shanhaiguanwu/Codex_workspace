@@ -99,6 +99,22 @@ ROTATION_FIELDS = (
     ("PROXY_BLACKLIST_TTL", "代理冷却秒数", "int", 300),
 )
 
+NOTIFICATION_CHANNELS = {"ntfy": "ntfy", "bark": "Bark", "wecom": "企业微信", "pushplus": "PushPlus",
+                         "gotify": "Gotify", "telegram": "Telegram", "webhook": "Webhook"}
+
+
+def notification_test_summary(result, channel=None):
+    results = result.get("results") if isinstance(result, dict) else None
+    if (not isinstance(results, dict) or not results
+            or (channel is not None and set(results) != {channel})
+            or any(key not in NOTIFICATION_CHANNELS or not isinstance(value, dict)
+                   or type(value.get("success")) is not bool for key, value in results.items())):
+        return "测试未通过：未收到有效的渠道结果，请检查监控服务版本和日志。"
+    success = all(value["success"] for value in results.values())
+    return ("测试成功：" if success else "测试未通过：") + "；".join(
+        f"{label}：{'成功' if results[key]['success'] else '失败，请检查配置或服务日志'}"
+        for key, label in NOTIFICATION_CHANNELS.items() if key in results)
+
 
 def task_schedule(task, now=None):
     if not task.get("cron"):
@@ -452,6 +468,78 @@ class Form(ttk.Frame):
         return values
 
 
+class TaskFinder(tk.Toplevel):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.tasks = None
+        self.title("查找监控任务")
+        self.geometry("640x440")
+        self.minsize(480, 360)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(2, weight=1)
+        ttk.Label(self, text="搜索任务名称、关键词、需求或地区", padding=12).grid(row=0, column=0, sticky="w")
+        self.query = tk.StringVar()
+        self.entry = ttk.Entry(self, textvariable=self.query)
+        self.entry.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        self.table = ttk.Treeview(self, columns=("name", "keyword", "state"), show="headings", height=6, selectmode="browse")
+        for key, label, width in (("name", "任务", 200), ("keyword", "关键词", 150), ("state", "状态", 80)):
+            self.table.heading(key, text=label)
+            self.table.column(key, width=width, minwidth=60)
+        self.table.grid(row=2, column=0, sticky="nsew", padx=12)
+        self.status = tk.StringVar(value="正在读取任务…")
+        ttk.Label(self, textvariable=self.status, style="Muted.TLabel", padding=12,
+                  wraplength=440).grid(row=3, column=0, sticky="ew")
+        bar = ttk.Frame(self, padding=(12, 0, 12, 12))
+        bar.grid(row=4, column=0, sticky="ew")
+        self.open_button = ttk.Button(bar, text="打开任务", command=self.open_selected, state="disabled")
+        self.open_button.pack(side="left")
+        ttk.Button(bar, text="关闭", command=self.destroy).pack(side="right")
+        self.query.trace_add("write", lambda *_args: self.render())
+        self.entry.bind("<Down>", lambda _e: self.move(1))
+        self.entry.bind("<Up>", lambda _e: self.move(-1))
+        self.table.bind("<Double-1>", self.open_selected)
+        self.bind("<Return>", self.open_selected)
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.entry.focus_set()
+
+    def render(self):
+        if self.tasks is None:
+            return
+        query = self.query.get().strip().casefold()
+        matches = [task for task in self.tasks if any(query in str(task.get(key) or "").casefold()
+                   for key in ("task_name", "keyword", "description", "region"))]
+        self.table.delete(*self.table.get_children())
+        for task in matches[:6]:
+            state = "运行中" if task.get("is_running") else "已启用" if task.get("enabled") else "已停用"
+            self.table.insert("", "end", iid=str(task["id"]), values=(task["task_name"], task.get("keyword") or "", state))
+        rows = self.table.get_children()
+        if rows:
+            self.table.selection_set(rows[0])
+        self.open_button.configure(state="normal" if rows else "disabled")
+        self.status.set(f"找到 {len(matches)} 个任务；显示前 6 个，可继续输入缩小范围。" if len(matches) > 6 else
+                        f"找到 {len(matches)} 个任务。方向键选择，Enter 打开。" if matches else "没有匹配任务，可修改搜索词或关闭后重新读取。")
+
+    def move(self, step):
+        rows = self.table.get_children()
+        if rows:
+            selected = self.table.selection()
+            index = rows.index(selected[0]) if selected else 0
+            self.table.selection_set(rows[(index + step) % len(rows)])
+        return "break"
+
+    def open_selected(self, event=None):
+        if event is not None and event.type == tk.EventType.ButtonPress:
+            row = self.table.identify_row(event.y)
+            if not row:
+                return "break"
+            self.table.selection_set(row)
+        selection = self.table.selection()
+        if selection:
+            self.owner._action(lambda: self.owner.open_found_task(int(selection[0])))
+        return "break"
+
+
 class MonitorPanel(ttk.Frame):
     def __init__(self, parent, embedded=False):
         super().__init__(parent)
@@ -488,12 +576,14 @@ class MonitorPanel(ttk.Frame):
         self.generation_details = ""
         self.generation_window = None
         self.service_process = None
+        self.task_finder = None
         header = ttk.Frame(self, padding=(12, 10))
         header.grid(row=0, column=0, sticky="ew")
         self.connection = tk.StringVar(value="本机监控 · 状态未检查")
         ttk.Label(header, textvariable=self.connection, style="Muted.TLabel").pack(side="left", padx=(0, 18))
         self._button(header, "检查连接", self.check_service)
         self._button(header, "启动服务", self.start_service)
+        self.find_task_button = self._button(header, "查找任务", self.find_tasks)
         self.tabs = ttk.Notebook(self, style="Workspace.TNotebook" if embedded else "TNotebook")
         self.tabs.grid(row=1, column=0, sticky="nsew", padx=12)
         self.results = ShoppingPanel(self.tabs)
@@ -891,6 +981,57 @@ class MonitorPanel(ttk.Frame):
         for key in ("description", "analyze_images", "ai_prompt_base_file", "ai_prompt_criteria_file"):
             self.task_form.show_field(key, mode == "ai")
 
+    def find_tasks(self):
+        if self.busy:
+            return
+        if self.task_finder is not None and self.task_finder.winfo_exists():
+            self.task_finder.deiconify()
+            self.task_finder.lift()
+            self.task_finder.entry.focus_set()
+            return
+        finder = self.task_finder = TaskFinder(self)
+        def show(data):
+            if finder.winfo_exists():
+                self._show_tasks(data, refresh_dashboard=False, preserve_edits=True)
+                finder.tasks = self.tasks
+                finder.render()
+        def failed():
+            if finder.winfo_exists():
+                finder.status.set("任务读取失败，关闭后重试；现有编辑已保留。")
+        self._run(lambda: (request("/api/tasks"), request("/api/accounts")), show, failed=failed)
+
+    def open_found_task(self, task_id):
+        if task_id != self.task_id and self.task_form.modified() and not messagebox.askyesno(
+                "打开查找的任务", "当前任务有未保存修改，确认切换并丢弃这些修改？", parent=self.task_finder):
+            return
+        finder = self.task_finder
+        def show(data):
+            if not finder.winfo_exists():
+                return
+            self._show_tasks(data, refresh_dashboard=False, preserve_edits=True)
+            task = next((task for task in self.tasks if task["id"] == task_id), None)
+            if task is None:
+                finder.tasks = self.tasks
+                finder.render()
+                finder.status.set("该任务已被删除，列表已更新；请重新选择。")
+                self.status.set("该任务已被删除，当前编辑已保留。")
+                return
+            if task_id != self.task_id:
+                self.task_id = task_id
+                self.task_form.set(task)
+            self.task_table.selection_set(str(task_id))
+            self.task_table.see(str(task_id))
+            self.loaded_pages.add("tasks")
+            self.select_page("tasks")
+            if self.embedded:
+                self.event_generate("<<MarketTasksRequested>>", when="tail")
+            finder.destroy()
+            self.status.set(f"正在编辑「{task['task_name']}」；尚未保存或启动。")
+        def failed():
+            if finder.winfo_exists():
+                finder.status.set("无法确认任务状态，关闭查找窗口后重试；当前编辑已保留。")
+        self._run(lambda: (request("/api/tasks"), request("/api/accounts")), show, failed=failed)
+
     def load_tasks(self, *, preserve_edits=False):
         if not preserve_edits and self.task_form.modified() and not messagebox.askyesno(
                 "刷新会丢弃编辑", "任务有未保存修改，确认重新读取？", parent=self):
@@ -906,7 +1047,8 @@ class MonitorPanel(ttk.Frame):
         if (any(not isinstance(task, dict) or type(task.get("id")) is not int or task["id"] < 0
                 or not isinstance(task.get("task_name"), str)
                 or any(key in task and type(task[key]) is not bool for key in ("enabled", "is_running"))
-                or any(task.get(key) is not None and not isinstance(task[key], str) for key in ("cron", "next_run_at")) for task in tasks)
+                or any(task.get(key) is not None and not isinstance(task[key], str)
+                       for key in ("cron", "next_run_at", "keyword", "description", "region")) for task in tasks)
                 or any(not isinstance(account, dict) or not isinstance(account.get("name"), str)
                        or not isinstance(account.get("path"), str) for account in accounts)):
             raise ValueError("无效的任务或账号记录")
@@ -1520,10 +1662,12 @@ class MonitorPanel(ttk.Frame):
             self._button(bar, "测试连接" if section == "ai" else "发送测试通知",
                          lambda: self.test_settings(section, form))
         if section == "notifications":
-            self.notification_channel = ttk.Combobox(pane, state="readonly", values=(
-                "全部已配置渠道", "ntfy", "bark", "wecom", "pushplus", "gotify", "telegram", "webhook"))
+            self.notification_channel = ttk.Combobox(pane, state="readonly", values=("全部已配置渠道", *NOTIFICATION_CHANNELS))
             self.notification_channel.set("全部已配置渠道")
             self.notification_channel.pack(anchor="w", pady=6)
+            self.notification_results = tk.StringVar(value="最近一次通知测试：尚未发送。")
+            self.notification_report = ttk.Label(pane, textvariable=self.notification_results, style="Muted.TLabel", wraplength=600)
+            self.notification_report.pack(anchor="w", fill="x", pady=(0, 6))
         ttk.Label(pane, text="密钥输入留空时保留现有值。所有保存操作均写入本机监控服务。", padding=(0, 8)).pack(anchor="w")
         form.pack(fill="both", expand=True)
         setattr(self, section + "_form", form)
@@ -1564,12 +1708,19 @@ class MonitorPanel(ttk.Frame):
             payload["channel"] = self.notification_channel.get()
         if messagebox.askyesno("发送测试请求", "将连接外部服务，模型测试可能产生 API 费用。继续？", parent=self):
             def show(result):
-                successful = result.get("success") if section == "ai" else (
-                    bool(result.get("results")) and all(
-                        isinstance(value, dict) and value.get("success") is True
-                        for value in result["results"].values()))
-                self.status.set("测试成功" if successful else "测试未通过，请检查服务日志和配置。")
-            self._run(lambda: request(f"/api/settings/{section}/test", "POST", payload, timeout=45), show)
+                if section == "notifications":
+                    summary = notification_test_summary(result, payload.get("channel"))
+                    self.notification_results.set("最近一次通知测试：" + summary)
+                    self.status.set(summary)
+                else:
+                    successful = isinstance(result, dict) and result.get("success") is True
+                    self.status.set("测试成功" if successful else "测试未通过，请检查服务日志和配置。")
+            def failed():
+                if section == "notifications":
+                    self.notification_results.set("最近一次通知测试：请求未完成，未确认送达。请检查连接或配置后重试。")
+            if section == "notifications":
+                self.notification_results.set("最近一次通知测试：正在发送，请稍候…")
+            self._run(lambda: request(f"/api/settings/{section}/test", "POST", payload, timeout=45), show, failed=failed)
 
     def _build_logs(self):
         pane = self._tab("logs")
@@ -1583,8 +1734,14 @@ class MonitorPanel(ttk.Frame):
         self._button(bar, "更早日志", lambda: self.load_logs(earlier=True), grid=(1, 2))
         self._button(bar, "清空日志", self.clear_logs, grid=(1, 3))
         self.auto_logs = tk.BooleanVar(value=True)
-        ttk.Checkbutton(pane, text="自动刷新当前任务日志（每 2 秒）", variable=self.auto_logs,
-                        command=self._schedule_logs).pack(anchor="w", pady=6)
+        log_options = ttk.Frame(pane)
+        log_options.pack(fill="x", pady=6)
+        ttk.Checkbutton(log_options, text="自动刷新当前任务日志（每 2 秒）", variable=self.auto_logs,
+                        command=self._schedule_logs).pack(side="left", padx=(0, 16))
+        self.log_autoscroll = tk.BooleanVar(value=True)
+        self.log_scroll_toggle = ttk.Checkbutton(log_options, text="自动滚动到最新", variable=self.log_autoscroll,
+                        command=lambda: self.log_text.see("end") if self.log_autoscroll.get() else None)
+        self.log_scroll_toggle.pack(side="left")
         log_body = ttk.Frame(pane)
         log_body.pack(fill="both", expand=True)
         self.log_text = tk.Text(log_body, wrap="word", state="disabled", padx=12, pady=12)
@@ -1614,12 +1771,26 @@ class MonitorPanel(ttk.Frame):
 
     def load_log_tasks(self):
         def show(tasks):
+            if (not isinstance(tasks, list) or any(not isinstance(task, dict)
+                    or type(task.get("id")) is not int or task["id"] < 0
+                    or not isinstance(task.get("task_name"), str) for task in tasks)
+                    or len({task["id"] for task in tasks}) != len(tasks)):
+                raise ValueError("无效任务列表")
             self.log_tasks = tasks
             self.log_task.configure(values=[t["task_name"] for t in tasks])
             if tasks:
-                self.log_task.current(0)
-                self.load_logs()
+                index = next((i for i, task in enumerate(tasks) if task["id"] == self.log_task_id), None)
+                if index is None:
+                    index = next((i for i, task in enumerate(tasks) if task.get("is_running")), 0)
+                self.log_task.current(index)
+                self.load_logs(live=tasks[index]["id"] == self.log_task_id)
             else:
+                self.log_task.set("")
+                self.log_task_id = None
+                self.log_offset = self.log_position = 0
+                self.log_text.configure(state="normal")
+                self.log_text.delete("1.0", "end")
+                self.log_text.configure(state="disabled")
                 self.status.set("还没有监控任务。创建任务后即可在这里查看日志。")
         self._run(lambda: request("/api/tasks"), show)
 
@@ -1628,27 +1799,39 @@ class MonitorPanel(ttk.Frame):
         if index < 0:
             raise ValueError("请先读取并选择任务")
         task_id = self.log_tasks[index]["id"]
-        if task_id != self.log_task_id:
-            self.log_task_id = task_id
-            self.log_offset = self.log_position = 0
+        changed_task = task_id != self.log_task_id
+        if changed_task:
             live = False
+            earlier = False
         offset = self.log_offset if earlier else 0
         def show(data):
             content = data["new_content"] if live else data["content"]
             position = data.get("new_pos", 0)
-            if not isinstance(content, str) or type(position) is not int or position < 0:
+            if (not isinstance(content, str) or type(position) is not int or position < 0
+                    or (not live and (type(data.get("next_offset")) is not int or data["next_offset"] < 0
+                                      or type(data.get("has_more")) is not bool))):
                 raise ValueError("无效日志")
             truncated = live and position < self.log_position
+            view_index = self.log_text.index("@0,0")
+            replacing = (not live and not earlier) or truncated
+            self.log_text.mark_set("reading_position", view_index)
+            self.log_text.mark_gravity("reading_position", "right")
             self.log_text.configure(state="normal")
-            if (not live and not earlier) or truncated:
+            if replacing:
                 self.log_text.delete("1.0", "end")
             if not truncated:
                 self.log_text.insert("end" if live else "1.0", content + ("\n" if earlier and content else ""))
             if len(self.log_text.get("1.0", "end-1c")) > 200000:
                 self.log_text.delete("1.0", "end-150000c")
-            if live or not earlier:
+            if earlier or (not self.log_autoscroll.get() and not changed_task):
+                self.log_text.yview(view_index if replacing else "reading_position")
+            elif self.log_autoscroll.get():
                 self.log_text.see("end")
+            else:
+                self.log_text.yview_moveto(0)
+            self.log_text.mark_unset("reading_position")
             self.log_text.configure(state="disabled")
+            self.log_task_id = task_id
             if not earlier:
                 self.log_position = 0 if truncated else position
             if not live:
