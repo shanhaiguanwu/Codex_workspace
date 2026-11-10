@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gamefixkit import core, market, preferences, shopping
+from test_details import full_record
 
 
 def task_values():
@@ -760,6 +761,79 @@ class MarketWindowTests(unittest.TestCase):
         self.wait()
         self.assertIn("最低价：¥2,500", results.insights.get("1.0", "end"))
         self.assertIn("2026-11-09", results.insights.get("1.0", "end"))
+
+    def test_chinese_details_and_lazy_raw_record_are_read_only_and_complete(self):
+        results = self.window.results
+        record = full_record()
+        record["商品信息"]["商品描述"] = "长描述" * 25_000 + "尾部仍可读取"
+        results._show_page(1, [record], 1, selected_id="123")
+        self.root.update()
+        self.calls.clear()
+        self.assertIn("演示卖家", results.seller_details.get("1.0", "end"))
+        self.assertIn("原分析是否推荐：不推荐", results.analysis_details.get("1.0", "end"))
+        self.assertIn("结论：通过", results.analysis_details.get("1.0", "end"))
+        self.assertIn("原始", results.reason.get("1.0", "end"))
+        self.assertIn("打开「原始」", results.raw_details.get("1.0", "end"))
+        results.record_tabs.select(3)
+        self.root.update()
+        restored = json.loads(results.raw_details.get("1.0", "end-1c"))
+        self.assertEqual(restored, record)
+        self.assertTrue(restored["商品信息"]["商品描述"].endswith("尾部仍可读取"))
+        self.assertFalse(self.calls)
+        for widget in (results.reason, results.seller_details, results.analysis_details, results.raw_details):
+            self.assertEqual(str(widget.cget("state")), "disabled")
+
+    def test_expanded_details_reuse_and_update_without_stale_seller_or_analysis(self):
+        results = self.window.results
+        results._show_page(1, [full_record()], 1, selected_id="123")
+        results.record_tabs.select(1)
+        results.expand_record_details()
+        self.root.update()
+        window = results.record_window
+        self.assertEqual(results.expanded_record.index(results.expanded_record.select()), 1)
+        self.assertIn("演示卖家", results.expanded_record.seller_details.get("1.0", "end"))
+        results.expand_record_details()
+        self.assertIs(results.record_window, window)
+        for size in ("720x600", "480x360"):
+            window.geometry(size)
+            for index, name in enumerate(("reason", "seller_details", "analysis_details", "raw_details")):
+                results.expanded_record.select(index)
+                self.root.update()
+                widget = getattr(results.expanded_record, name)
+                self.assertTrue(widget.winfo_ismapped())
+                self.assertGreater(widget.winfo_width(), 300)
+                self.assertGreater(widget.winfo_height(), 150)
+        results._show_page(1, [{"商品信息": {"商品ID": "new", "商品标题": "另一商品"}}], 1, selected_id="new")
+        self.root.update()
+        self.assertNotIn("演示卖家", results.seller_details.get("1.0", "end"))
+        self.assertNotIn("演示卖家", results.expanded_record.seller_details.get("1.0", "end"))
+        self.assertNotIn("维修历史", results.expanded_record.analysis_details.get("1.0", "end"))
+        results._show_page(1, [], 1)
+        self.assertIn("选择商品", results.reason.get("1.0", "end"))
+        window.destroy()
+        results.expand_record_details()
+        self.assertTrue(results.record_window.winfo_exists())
+
+    def test_live_update_keeps_detail_tab_and_scroll_position_for_same_product(self):
+        results = self.window.results
+        record = full_record()
+        record["卖家信息"]["卖家收到的评价列表"] = [{"评价内容": f"第 {index} 条演示评价"} for index in range(100)]
+        results._show_page(1, [record], 1, selected_id="123")
+        results.record_tabs.select(1)
+        results.expand_record_details()
+        self.root.update()
+        view = results.expanded_record
+        view.seller_details.yview_moveto(.5)
+        self.root.update()
+        before = view.seller_details.yview()[0]
+        self.assertGreater(before, .2)
+        newer = copy.deepcopy(record)
+        newer["商品信息"]["当前售价"] = 3100
+        results._show_page(1, [newer], 1, selected_id="123")
+        self.root.update()
+        self.assertEqual(results.record_tabs.index(results.record_tabs.select()), 1)
+        self.assertAlmostEqual(view.seller_details.yview()[0], before, places=2)
+        self.assertIn("当前售价：3100", results.reason.get("1.0", "end"))
 
     def test_price_curve_expands_and_resets_when_results_change(self):
         results = self.window.results

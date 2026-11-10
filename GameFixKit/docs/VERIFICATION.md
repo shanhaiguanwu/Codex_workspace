@@ -1,5 +1,17 @@
 # VERIFICATION — 测试与验收证据
 
+## 2026-11-10：中文详情发布前整合远端更新
+
+推送前发现远端 main 新增两个提交，已将中文详情改动重放到 `ca8b387`，保留页面文件/DNS/桌面配置与 GameBoost 模块及全部历史验证记录。唯一冲突为本文件顶部新增章节，按日期同时保留。整合后完整 unittest **304/304 通过（39.242 秒，无跳过，0 Tcl 后台回调错误）**，selftest **9/9**；scan、scan --json、plan --json、proxy-reset 和 game-boost dry-run、gui --smoke 均 rc=0。113 findings / 4 games、49 项计划，JSON 字段不变；两项干跑 HOME 未创建，代理快照不变，HKCU 探针恢复，闲鱼端四个配置/数据文件哈希一致。未执行真实系统修复或外部业务验证。详见 [45 号发布整合记录](evidence/45-chinese-details-publish-verification-2026-11-10.md)。下方 241 项为整合远端更新之前的功能验证。
+
+## 2026-11-10：商品、卖家与分析记录中文详情
+
+商品详情按商品/卖家/分析/原始分组，显示卖家商品和评价条目、风险/命中词/评分、逐项结论/说明/依据、价格参考与采集状态；保留未知字段和原始值。新增可展开阅读窗口并同步选中记录，同一商品自动刷新时保留详情页和滚动位置。格式化页限制长度/深度并提示，原始页按需完整显示；没有新增请求、依赖或持久化行为。
+
+完整 unittest **241/241 通过（39.564 秒，无跳过，0 Tcl 后台回调错误）**，新增 9 个测试并扩展布局断言；selftest **9/9**；scan、scan --json、proxy-reset dry-run、gui --smoke 全部 rc=0。112 findings / 4 games，0 detect-error，JSON 字段不变。干跑目录未创建、代理快照不变；HKCU 探针恢复；闲鱼端四个配置/数据文件 SHA-256 保持一致。
+
+测试使用模拟商品、卖家、评价与分析记录，不访问真实闲鱼、模型、通知或图片 CDN，不执行真实修复；未使用电脑控制，视觉验收由用户完成。详见 [43 号验证记录](evidence/43-market-chinese-details-verification-2026-11-10.md)。
+
 ## 2026-11-09：本地未发布改动同步
 
 当前发布完整unittest **295/295通过（42.550秒）**、selftest **9/9**，scan、scan --json、plan --json、代理及GameBoost干跑、GUI smoke全rc=0。现有49项计划，两个独立干跑HOME未创建。基于0576143发布本地GameBoost与关联测试/文档，保留已发布的配置/选品功能；会话记忆和临时样本排除。详见[44号验收](evidence/44-local-changes-publish-2026-11-09.md)。未执行真实系统修复。

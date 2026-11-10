@@ -19,7 +19,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from urllib.parse import quote, urlencode, urlsplit
 
 from .theme import COLORS, FONT
-from . import media, preferences
+from . import details, media, preferences
 from .preferences import valid_result_filename
 
 
@@ -364,6 +364,73 @@ class ProductImages(tk.Toplevel):
         self.owner.status.set("正在读取已确认的商品图片…")
 
 
+class RecordDetails(ttk.Notebook):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.record = None
+        self.item_id = self.raw_record_id = None
+        for name, title in (("reason", "商品"), ("seller_details", "卖家"), ("analysis_details", "分析"), ("raw_details", "原始")):
+            body = ttk.Frame(self)
+            text = tk.Text(body, width=28, height=8, wrap="word", state="disabled", padx=8, pady=8)
+            text.tag_configure("section", font=(*FONT, "bold"), foreground=COLORS["accent"], spacing1=8, spacing3=5)
+            scroll = ttk.Scrollbar(body, command=text.yview)
+            text.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            text.pack(fill="both", expand=True)
+            self.add(body, text=title)
+            setattr(self, name, text)
+        self.bind("<<NotebookTabChanged>>", lambda _e: self.show_raw())
+        self.set_record(None)
+
+    def set_record(self, record):
+        item = record.get("商品信息") if record is not None else None
+        item_id = item.get("商品ID") if isinstance(item, dict) else None
+        same_item = item_id is not None and item_id == self.item_id
+        self.record = record
+        contents = details.record_details(record) if record is not None else {
+            name: "在左侧选择商品后查看详细记录。\n\n首次使用时，先连接本机服务、导入账号，再创建选品任务。"
+            for name in ("reason", "seller_details", "analysis_details")}
+        for name, content in contents.items():
+            widget = getattr(self, name)
+            if widget.get("1.0", "end-1c") == content:
+                continue
+            scroll = widget.yview()[0] if same_item else 0
+            widget.configure(state="normal")
+            widget.delete("1.0", "end")
+            widget.insert("1.0", content)
+            for heading in details.SECTIONS:
+                start = widget.search(f"【{heading}】", "1.0", "end")
+                if start:
+                    widget.tag_add("section", start, f"{start}+{len(heading) + 2}c")
+            widget.configure(state="disabled")
+            widget.yview_moveto(scroll)
+        if not same_item:
+            self.raw_record_id = None
+            self.raw_details.configure(state="normal")
+            self.raw_details.delete("1.0", "end")
+            self.raw_details.insert("1.0", "打开「原始」页查看完整记录。" if record is not None else "请选择商品。")
+            self.raw_details.configure(state="disabled")
+        self.item_id = item_id
+        self.show_raw()
+
+    def show_raw(self):
+        if self.index(self.select()) != 3 or self.record is None:
+            return
+        try:
+            text = json.dumps(self.record, ensure_ascii=False)
+        except (ValueError, TypeError, RecursionError):
+            text = "记录格式无法在此展示，请下载原始 JSONL 查看。"
+        if self.raw_details.get("1.0", "end-1c") == text:
+            return
+        scroll = self.raw_details.yview()[0] if self.raw_record_id is not None and self.raw_record_id == self.item_id else 0
+        self.raw_details.configure(state="normal")
+        self.raw_details.delete("1.0", "end")
+        self.raw_details.insert("1.0", text)
+        self.raw_details.configure(state="disabled")
+        self.raw_details.yview_moveto(scroll)
+        self.raw_record_id = self.item_id
+
+
 class ShoppingPanel(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent)
@@ -386,6 +453,7 @@ class ShoppingPanel(ttk.Frame):
         self.sort_order = tk.StringVar(value="降序")
         self.auto_refresh = tk.BooleanVar(value=True)
         self.blacklist_editing = False
+        self.record_window = None
         self.memory_timer = None
         self.memory_status = tk.StringVar(value="结果集和筛选会记住，重启后恢复。")
         try:
@@ -450,18 +518,26 @@ class ShoppingPanel(ttk.Frame):
         detail.rowconfigure(2, weight=1)
         self.detail_title = tk.StringVar(value="选择一件商品")
         ttk.Label(detail, textvariable=self.detail_title, style="Section.TLabel", wraplength=240).grid(row=0, column=0, sticky="w", pady=(0, 8))
-        ttk.Label(detail, text="推荐与筛选依据", style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 6))
+        record_actions = ttk.Frame(detail)
+        record_actions.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(record_actions, text="推荐与筛选依据", style="Muted.TLabel").pack(side="left")
+        self.expand_record = ttk.Button(record_actions, text="展开详情", command=self.expand_record_details)
+        self.expand_record.pack(side="right", padx=(6, 0))
         self.details = ttk.Notebook(detail)
         self.details.grid(row=2, column=0, sticky="nsew")
-        for name, title in (("reason", "商品详情"), ("insights", "价格统计")):
-            body = ttk.Frame(self.details)
-            text = tk.Text(body, width=28, height=8, wrap="word", state="disabled")
-            scroll = ttk.Scrollbar(body, command=text.yview)
-            text.configure(yscrollcommand=scroll.set)
-            scroll.pack(side="right", fill="y")
-            text.pack(fill="both", expand=True)
-            self.details.add(body, text=title)
-            setattr(self, name, text)
+        record_tab = ttk.Frame(self.details)
+        self.details.add(record_tab, text="商品详情")
+        self.record_tabs = RecordDetails(record_tab)
+        self.record_tabs.pack(fill="both", expand=True)
+        for name in ("reason", "seller_details", "analysis_details", "raw_details"):
+            setattr(self, name, getattr(self.record_tabs, name))
+        body = ttk.Frame(self.details)
+        self.insights = tk.Text(body, width=28, height=8, wrap="word", state="disabled", padx=8, pady=8)
+        scroll = ttk.Scrollbar(body, command=self.insights.yview)
+        self.insights.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.insights.pack(fill="both", expand=True)
+        self.details.add(body, text="价格统计")
         chart = ttk.Frame(self.details)
         ttk.Button(chart, text="展开价格曲线", command=self.expand_trend).pack(anchor="e", pady=(0, 4))
         self.trend = PriceTrend(chart)
@@ -632,13 +708,8 @@ class ShoppingPanel(ttk.Frame):
             if files:
                 if live:
                     self.result_label.set(next(label for label, value in labels.items() if value == filename))
-                    self._show_page(*result)
+                    self._show_page(*result, selected_id=selected_id if filename == current else None)
                     if filename == current:
-                        for index, record in enumerate(self.items):
-                            item = record.get("商品信息")
-                            if selected_id is not None and isinstance(item, dict) and item.get("商品ID") == selected_id:
-                                self.table.selection_set(str(index))
-                                break
                         self.table.yview_moveto(scroll_position)
                     self.show_reason()
                     self.status.set(f"已自动刷新 · 第 {self.page} / {self.pages} 页")
@@ -685,7 +756,7 @@ class ShoppingPanel(ttk.Frame):
         self.insights.configure(state="disabled")
         self._set_trend([])
 
-    def _show_page(self, page, records, pages):
+    def _show_page(self, page, records, pages, *, selected_id=None):
         self.table.delete(*self.table.get_children())
         self.items = records
         self.page, self.pages = page, pages
@@ -695,6 +766,8 @@ class ShoppingPanel(ttk.Frame):
             self.table.insert("", "end", iid=str(index), values=(
                 item.get("商品标题") or "（无标题）", item.get("当前售价", ""), item.get("发布时间", ""),
             ))
+            if selected_id is not None and item.get("商品ID") == selected_id:
+                self.table.selection_set(str(index))
         self.show_reason()
         self.status.set(f"第 {page} / {pages} 页" if records else "没有符合当前条件的商品，可切换「全部商品」或刷新。")
 
@@ -707,22 +780,30 @@ class ShoppingPanel(ttk.Frame):
         return product_link(item.get("商品链接")) if isinstance(item, dict) else ""
 
     def show_reason(self, _event=None):
-        analysis = self._selected().get("ai_analysis")
-        reason = analysis.get("reason") if isinstance(analysis, dict) else None
-        item = self._selected().get("商品信息")
-        title = item.get("商品标题", "商品详情") if isinstance(item, dict) else "选择一件商品"
-        self.detail_title.set(title)
-        text = str(reason or "暂无分析理由。") if self.table.selection() else "在左侧选择商品，查看描述筛选依据与价格参考。\n\n首次使用时，先连接本机服务、导入账号，再创建选品任务。"
-        insight = self._selected().get("price_insight")
-        if isinstance(insight, dict):
-            text += f"\n价格参考 · 最低 {insight.get('min_price', '未知')} / 最高 {insight.get('max_price', '未知')} · 观察 {insight.get('observation_count', 0)} 次"
-        if self.table.selection():
-            text += "\n\n完整商品、卖家与分析记录\n" + json.dumps(self._selected(), ensure_ascii=False, indent=2)
-        self.reason.configure(state="normal")
-        self.reason.delete("1.0", "end")
-        self.reason.insert("1.0", text)
-        self.reason.configure(state="disabled")
+        record = self._selected()
+        item = record.get("商品信息")
+        title = str(item.get("商品标题") or "未提供商品标题") if isinstance(item, dict) else "选择一件商品"
+        self.detail_title.set(title[:60] + ("…" if len(title) > 60 else ""))
+        selected = record if self.table.selection() else None
+        self.record_tabs.set_record(selected)
+        if self.record_window is not None and self.record_window.winfo_exists():
+            self.record_window.title("商品详情 · " + self.detail_title.get())
+            self.expanded_record.set_record(selected)
         self._update_buttons()
+
+    def expand_record_details(self):
+        if self.record_window is not None and self.record_window.winfo_exists():
+            self.record_window.deiconify()
+            self.record_window.lift()
+            return
+        self.record_window = tk.Toplevel(self)
+        self.record_window.title("商品详情 · " + self.detail_title.get())
+        self.record_window.geometry("720x600")
+        self.record_window.minsize(480, 360)
+        self.expanded_record = RecordDetails(self.record_window)
+        self.expanded_record.pack(fill="both", expand=True, padx=12, pady=12)
+        self.expanded_record.select(self.record_tabs.index(self.record_tabs.select()))
+        self.expanded_record.set_record(self._selected() if self.table.selection() else None)
 
     def open_product(self):
         link = self.selected_link()
