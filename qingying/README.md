@@ -1,16 +1,16 @@
-# 清影 Android 影视 App
+# 清影 · Android 与 Windows 播放客户端
 
 [返回工具目录](../README.md)
 
 ## 介绍
 
-基于 Flutter + Android 平台服务实现的无广告点播影视客户端。直播功能已按用户要求移除。
+基于 Flutter 的无广告点播与个人片库客户端。Android 端通过原生服务提供后台下载和画中画，Windows x64 端提供桌面播放。直播功能已移除。
 
 ### 当前状态
 
-这是可构建、可安装的开发版本。原片源已接入，并在 Android 模拟器通过真实搜索、详情、线路解析和视频解码测试；尚未达到原 APK 的全部功能一致性验收。也支持兼容 MacCMS 的接口、视频链接和本地文件。
+Android 和 Windows 均有公开安装包。以下原片源能力与验证记录来自 Android 开发版，使用自行准备的本地配置；公开版的内容入口及功能范围见下方。
 
-### 已实现功能
+### Android 开发版功能
 
 已经实现：
 
@@ -33,21 +33,26 @@
 
 ## 安装使用
 
-### 安装与内容入口
+### 公开版下载
 
-最低支持 Android API 24。按下方“构建方法”生成 APK 后，将输出 APK 安装到 Android 设备。构建产物位于 `build/app/outputs/flutter-apk/`。
+| 平台 | 下载与安装 | 功能范围 |
+| --- | --- | --- |
+| Android 7.0 及以上 | 下载 APK 并安装。[Android 1.0.0 public.10](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-v1.0.0-public.10) | 支持自配 MacCMS、视频直链、本地文件和离线缓存。公开版不包含原片源账号、评论、弹幕或云同步。 |
+| Windows 10/11 x64 | 运行 EXE，或解压安装 ZIP 后运行其中的 EXE。从开始菜单打开清影。[Windows 1.0.0](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-windows-v1.0.0) | 支持自配 MacCMS、视频直链、本地文件、收藏、观看历史、倍速和全屏。后台缓存、画中画和屏幕亮度控制由 Android 端提供。 |
 
-可使用兼容 MacCMS 的接口、视频链接和本地文件；如需使用原片源详情与解析，先按下方说明准备本地配置。
+两个公开版均从空片源启动。首次打开可添加自己的 MacCMS 接口、输入 HTTP/HTTPS 视频直链或选择本地文件。校验值和第三方组件说明见各平台的 Release。
 
-### 日常使用
+### Android 日常使用
 
 通过分类、筛选或关键词搜索查找影片，在详情中选集和切换线路；播放器支持倍速、续播、全屏和手势控制。本地收藏与观看历史用于管理片库，下载缓存可供离线播放。账号、互动、云同步和投屏的验收范围见“已知限制”。
 
 ## 构建方法
 
-### 环境与构建命令
+### Android 环境与构建命令
 
-在 `qingying/` 项目目录中执行以下命令；`/path/to/base.apk` 请替换为本地原 APK 路径。
+公开 APK 在 `qingying/` 目录先执行 `flutter pub get`，然后执行 `flutter build apk --release --dart-define=PUBLIC_BUILD=true`。准备正式分发时，按下方签名说明配置发布证书。
+
+如需构建带原片源适配的 Android 开发版，在 `qingying/` 项目目录中执行以下命令；`/path/to/base.apk` 请替换为本地原 APK 路径。
 
 本地验证环境：Flutter 3.47.7 / Dart 3.13.5、JDK 21、Android SDK。最低 Android API 24。
 
@@ -61,7 +66,7 @@
 
 原片源适配针对用户提供的 4.0.0 APK。准备脚本只在本地读取并校验 APK 指纹，生成被 Git 忽略的 .local/original-defines.json；其中含原客户端内置解析材料，请勿上传或粘贴到公开日志。不运行准备脚本也能构建，但原片源详情/解析不可用，兼容 MacCMS 和本地视频不受影响。
 
-### 构建产物与签名
+### Android 构建产物与签名
 
 输出位于 build/app/outputs/flutter-apk/。工程支持读取 .local/release-signing.properties 配置本地签名（字段 storeFile、storePassword、keyAlias、keyPassword，storeFile 相对工程根目录）。本次本地安装包使用新生成的清影独立签名，签名文件及密码保存在 .local/，不进入仓库；后续升级请保留并备份这些文件。未配置该文件时，工程沿用 Flutter 开发签名。
 
@@ -144,5 +149,6 @@ release 安装包另已完成签名验证、安装及冷启动检查，实际加
 - lib/data：内容接口与 SQLite 片库。
 - lib/ui：发现、搜索、播放器、片库、缓存与设置。
 - lib/platform：DLNA 与原生桥接。
-- android/app/src/main/kotlin：画中画、文件选择和后台下载。
-- test、integration_test：单元与 Android 集成验证。
+- `android/app/src/main/kotlin/`：画中画、文件选择和后台下载。
+- `windows/release/`：Windows x64 公开版打包脚本、安装配置与第三方许可。
+- `test/`、`integration_test/`：单元、界面及 Android、Windows 集成验证。

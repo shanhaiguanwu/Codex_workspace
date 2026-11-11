@@ -10,13 +10,9 @@ Windows 本地只读文件识别和预览原型。通过 Magika 识别内容，�
 
 ### 安装包
 
-当前版本 **1.3.3** 修复 Word、Excel 预览中窄列表格和行尾空白处的文字串选。见 [下载安装包](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.3)及 [1.3.3 更新记录](release/RELEASE-1.3.3.md)。
+公开版 **1.3.3** 支持 Windows 11 x64，按当前用户安装，包含 Python 运行环境、本地 OCR 和 Office 预览组件。可直接运行 EXE，也可下载安装 ZIP，解压后运行其中的 EXE。安装后从开始菜单打开 FileLens。安装程序未进行代码签名，下载页提供 `SHA256SUMS.txt` 和 Office 组件来源说明。[公开下载](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FileLens-v1.3.3) · [1.3.3 更新记录](release/RELEASE-1.3.3.md)
 
-完整 MSIX 的本地构建和验证状态见 [release 说明](release/README.md)。EXE 安装包通过 GitHub Release 分发；未进行代码签名。MSIX 构建另见 release 说明。
-
-本地新版 **1.3.1**：[安装包](release/build-1.3.1/FileLens-1.3.1-win-x64-Setup.exe)，包含程序内“打开方式…”与资源管理器“打开方式”集成；安装时保留菜单集成选项即可启用。详见 [1.3.1 更新记录](release/RELEASE-1.3.1.md)。尚未发布到 GitHub。
-
-源码运行请先完成下方“构建方法”中的环境准备，再启动 `FileLens.exe`。
+若需要资源管理器右键入口，可在安装时保留菜单集成选项。EXE、MSIX 的打包与验证方式见[构建说明](release/README.md)。源码运行请先完成下方的环境准备。资源管理器「打开方式」的变更来源见 [1.3.1 更新记录](release/RELEASE-1.3.1.md)。
 
 ### 文件切换、页码和系统入口
 

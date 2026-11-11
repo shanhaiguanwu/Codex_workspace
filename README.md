@@ -1,63 +1,26 @@
 # Codex_workspace
 
-个人日常工具仓库，用于集中存放、管理和持续维护平时使用的实用工具。
+个人实用工具仓库，收录本地文件预览、影音播放、下载和游戏环境诊断工具。每个项目独立维护源码、使用说明、构建方法和验证记录。
 
-这里收录面向个人工作与生活场景的工具项目。每个工具放在独立目录中，分别维护源码、使用说明、构建方法和验证记录；本页作为统一入口，方便按用途查找。
+## 项目目录
 
-## 工具目录
+源码仓库需有访问权限。安装包和校验文件可通过[公开项目主页](https://shanhaiguanwu.github.io/)或下表的 Release 下载。公开发行版与仓库开发进度可能不同，下载包的功能范围以对应 Release 为准。
 
-| 工具 | 用途与主要功能 | 适用平台 | 当前状态 | 使用与开发文档 |
-| --- | --- | --- | --- | --- |
-| [FileLens](FileLens/) | 本地文件识别与只读预览，支持文本、图片、PDF 和 Office 文档；提供本地 OCR、文字选择复制、自适应阅读排版和右键菜单入口。 | Windows | 持续开发；提供安装包分发与本地构建说明，格式支持和限制见项目文档。 | [项目说明](FileLens/README.md) · [格式支持](FileLens/FORMAT-SUPPORT.md) · [安装包与构建说明](FileLens/release/README.md) |
-| [清影](qingying/) | 无广告点播影视客户端，支持分类与搜索、多线路播放、收藏与历史、离线缓存，以及账号、评论、弹幕和云端片库功能。 | Android | 开发版本；已进行模拟器播放与集成验证，真实账号、实体电视及更多设备网络场景仍需验收。 | [项目说明与构建方法](qingying/README.md) · [验证说明](qingying/verification/README.md) |
-| [FetchDock](FetchDock/) | Windows 多线程下载器 + 浏览器网盘助手；内置 LinkSwift 网盘适配，支持一键启动并添加任务、请求头传递与批量推送。 | Windows · Edge/Chrome | 2.0.0；本地下载和集成测试通过，真实网盘在线验收范围见验证记录。 | [部署与使用](FetchDock/README.md) · [验证记录](FetchDock/VERIFICATION.md) · [来源与许可](FetchDock/ATTRIBUTION.md) |
-| [GameFixKit](GameFixKit/) | 游戏环境只读体检、安全修复、备份回滚及游戏 PE 依赖线索；纯 Python 标准库。 | Windows | 124 项测试与自检 9/9 通过；受保护载荷及远端专项规则未验证。 | [项目说明](GameFixKit/README.md) · [对齐状态](GameFixKit/docs/ALIGNMENT_STATUS.md) · [验收](GameFixKit/docs/VERIFICATION.md) |
+| 项目 | 用途 | 公开下载 | 项目文档 |
+| --- | --- | --- | --- |
+| [FileLens](FileLens/) | Windows 本地文件识别与只读预览，支持文本、图片、PDF、Office、本地 OCR 和资源管理器菜单。 | [Windows 11 x64 1.3.3](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FileLens-v1.3.3) | [使用与源码构建](FileLens/README.md) · [格式支持](FileLens/FORMAT-SUPPORT.md) · [打包](FileLens/release/README.md) |
+| [清影](qingying/) | Android 与 Windows 播放和片库客户端，支持自配 MacCMS、视频直链、本地文件、收藏和历史。Android 端支持离线缓存。 | [Android 1.0.0 public.10](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-v1.0.0-public.10) · [Windows 10/11 x64 1.0.0](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-windows-v1.0.0) | [安装、构建与限制](qingying/README.md) · [验证入口](qingying/verification/README.md) |
+| [FetchDock](FetchDock/) | Windows 多线程下载器与 Edge/Chrome 网盘助手，支持断点续传、任务队列、网页资源抓取和批量推送。 | [Windows x64 2.0.2](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FetchDock-v2.0.2) | [使用与源码运行](FetchDock/README.md) · [安装与便携版](FetchDock/release/INSTALL.md) · [构建](FetchDock/release/BUILD.md) · [验证](FetchDock/VERIFICATION.md) |
+| [GameFixKit](GameFixKit/) | Windows 游戏环境只读体检、需确认的修复与备份回滚。开发版还可连接本机服务进行闲鱼选品。 | [Windows 10/11 x64 0.1.1](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/GameFixKit-v0.1.1) | [安装与源码运行](GameFixKit/README.md) · [安全边界](GameFixKit/docs/SECURITY.md) · [验收](GameFixKit/docs/VERIFICATION.md) |
 
-## 如何使用
+### 选择下载包
 
-1. 在工具目录中选择符合需求的项目，先阅读对应的项目说明。
-2. 按项目文档获取安装包，或准备环境并从源码构建。各工具的运行环境和安装方式分别维护。
-3. 遇到格式兼容、播放或设备问题时，查看该项目的限制、测试记录与验收说明。
+- **FileLens** 提供 EXE 和安装 ZIP。安装包内置 OCR 与 Office 转换组件，无需安装 Microsoft Office。复杂版式和 OCR 可能有误差，详见[格式支持](FileLens/FORMAT-SUPPORT.md)。
+- **清影** 手机用 APK，电脑用 Windows EXE 或安装 ZIP。两种公开版都从空片源启动。原片源适配及 Android 专属功能的范围见[清影说明](qingying/README.md)。
+- **FetchDock** 提供 EXE、安装 ZIP、免安装便携 ZIP、独立浏览器扩展 ZIP 和对应源码 ZIP。扩展首次使用需要手动加载并注册本机启动器，详见[安装说明](FetchDock/release/INSTALL.md)。
+- **GameFixKit** 提供 EXE 和安装 ZIP，自带 Python 和 Tk。先使用只读体检，修复前查看计划和回滚范围。选品依赖单独运行的本机服务，详见[项目说明](GameFixKit/README.md)。
 
-### FileLens：本地文件识别与预览
-
-适合在 Windows 上快速查看文件内容、阅读文档，以及从图片或扫描页中提取文字。支持 DOC/DOCX、XLS/XLSX、PPT/PPTX 的本地转换预览，无须安装 Microsoft Office。
-
-当前版本 [FileLens 1.3.0](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.0)：纯黑白“纸间”界面、独立图片预览、滚轮缩放与拖动、图片文字选择复制。
-
-文件识别仅供参考，OCR 和复杂文档排版可能存在误差；具体格式范围、大小限制与依赖准备方式见 [FileLens 文档](FileLens/README.md) 和 [格式支持矩阵](FileLens/FORMAT-SUPPORT.md)。
-
-### 清影：Android 点播与个人片库
-
-适合在 Android 上浏览、搜索和播放影视内容，并管理收藏、观看历史与离线缓存。支持兼容 MacCMS 的接口、视频链接和本地文件；原片源的详情与解析需要按项目文档在本地准备配置。
-
-片源可用性受上游服务和网络影响；账号、互动、云同步及投屏的实现与验收范围见 [清影文档](qingying/README.md)。
-
-### FetchDock：下载器与网盘助手
-
-在支持的网盘勾选文件后，可一键启动桌面下载器并添加任务；也支持网页右键下载、资源抓取、断点续传、HLS/DASH 与任务排队。浏览器扩展代码与依赖已本地打包，运行无需脚本管理器或 Node.js。
-
-部署方式与手动更新步骤见 [FetchDock 文档](FetchDock/README.md)。真实网盘平台的授权、接口和风控仍需账号环境验收，详见 [验证范围](FetchDock/VERIFICATION.md)。
-
-## 仓库结构
-
-```text
-Codex_workspace/
-├── README.md       # 仓库介绍与工具导航
-├── FileLens/       # Windows 文件识别与预览工具
-│   ├── README.md
-│   ├── FORMAT-SUPPORT.md
-│   ├── modern-menu/
-│   └── release/
-├── FetchDock/      # 多线程下载器、浏览器助手与 LinkSwift 适配源
-└── qingying/       # Android 点播影视客户端
-    ├── README.md
-    ├── lib/
-    ├── android/
-    ├── test/
-    ├── integration_test/
-    └── verification/
-```
+安装 ZIP 解压后仍需运行安装程序。若要核对下载文件，请使用对应 Release 附带的 SHA-256 清单。
 
 ## 维护说明
 

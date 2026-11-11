@@ -1,9 +1,8 @@
-# MSIX 构建
+# Windows 打包与发布
 
-当前 EXE 发布版本为 **1.3.3**，修复 Word、Excel 预览中的表格文字串选。见 [GitHub Release](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/FileLens-v1.3.3)及 [1.3.3 更新记录](RELEASE-1.3.3.md)。
+公开 EXE 版本为 **1.3.3**，提供 EXE、安装 ZIP、SHA-256 清单和 ONLYOFFICE Community 组件对应源码说明。Word、Excel 表格文字选择修复见[更新记录](RELEASE-1.3.3.md)。[公开下载](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FileLens-v1.3.3)
 
-本地新构建 **1.3.1** 位于 [build-1.3.1](build-1.3.1/)，含两处“打开方式”功能；安装包、SHA-256 和验证记录均保存在该目录。此构建未发布到 GitHub，变更见 [RELEASE-1.3.1.md](RELEASE-1.3.1.md)。
-
+## MSIX 构建
 
 `build_msix.py` 构建完整应用包，包含 C# 程序、原生菜单扩展、Python 运行环境、OCR 和 Office 预览模块。请先完成根目录 README.md 中的依赖设置，并通过 tools/setup_office.py 配置项目内 ONLYOFFICE Community 转换器。
 
