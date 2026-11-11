@@ -11,6 +11,8 @@ import 'domain/social.dart';
 import 'data/social_api.dart';
 import 'platform/native_bridge.dart';
 
+const enableOriginalSource = !bool.fromEnvironment('PUBLIC_BUILD');
+
 class AppState extends ChangeNotifier {
   final SharedPreferences prefs;
   final LibraryStore library;
@@ -21,7 +23,7 @@ class AppState extends ChangeNotifier {
   bool danmakuEnabled = false;
   AccountSession? session;
   bool get hasAccount => session != null && session!.sourceId == sourceId;
-  SocialApi? get social => provider is OriginalProvider
+  SocialApi? get social => enableOriginalSource && provider is OriginalProvider
       ? SocialApi(provider as OriginalProvider)
       : null;
   int skipIntro = 0, skipOutro = 0;
@@ -37,10 +39,18 @@ class AppState extends ChangeNotifier {
         source = SourceConfig.fromJson(jsonDecode(saved));
       } catch (_) {}
     }
-    source ??= originalSource;
-    provider = createProvider(source!);
+    if (enableOriginalSource) {
+      source ??= originalSource;
+    } else if (source?.kind == 'original') {
+      source = null;
+    }
+    final configured = source;
+    provider = configured == null
+        ? EmptyProvider()
+        : createProvider(configured);
   }
-  CatalogProvider createProvider(SourceConfig value) => value.kind == 'original'
+  CatalogProvider createProvider(SourceConfig value) =>
+      enableOriginalSource && value.kind == 'original'
       ? OriginalProvider(
           value,
           null,
@@ -51,7 +61,9 @@ class AppState extends ChangeNotifier {
   bool allowsFilm(Film film) =>
       film.genre != '直播' &&
       !film.lines.any((line) => line.metadata['code'] == 'dsxzb') &&
-      (provider is! OriginalProvider || film.typeId != '58');
+      (!enableOriginalSource ||
+          provider is! OriginalProvider ||
+          film.typeId != '58');
   Future<void> setSource(SourceConfig value) async {
     source = value;
     provider = createProvider(value);

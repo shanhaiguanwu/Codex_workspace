@@ -489,38 +489,53 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     player.dispose();
     health.dispose();
     presentation.dispose();
-    NativeBridge.invoke<void>('brightnessReset').catchError((Object _) {});
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (!NativeBridge.isWindows) {
+      NativeBridge.invoke<void>('brightnessReset').catchError((Object _) {});
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
     super.dispose();
   }
 
   Future<void> _full() async {
     if (presentation.locked) return;
     setState(() => fullscreen = true);
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => AnimatedBuilder(
-          animation: presentation,
-          builder: (_, _) => PopScope(
-            canPop: !presentation.locked,
-            child: Scaffold(
-              backgroundColor: Colors.black,
-              body: SafeArea(child: _videoView()),
+    if (NativeBridge.isWindows) {
+      await defaultEnterNativeFullscreen();
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
+    try {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => AnimatedBuilder(
+            animation: presentation,
+            builder: (_, _) => PopScope(
+              canPop: !presentation.locked,
+              child: Scaffold(
+                backgroundColor: Colors.black,
+                body: SafeArea(child: _videoView()),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    if (mounted) setState(() => fullscreen = false);
+      );
+    } finally {
+      if (NativeBridge.isWindows) {
+        await defaultExitNativeFullscreen();
+      } else {
+        await SystemChrome.setPreferredOrientations([
+          DeviceOrientation.portraitUp,
+        ]);
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      }
+      if (mounted) setState(() => fullscreen = false);
+    }
   }
 
   Future<void> _choosePlayback() async {
@@ -928,9 +943,10 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                 _brightness();
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'sleep', child: Text('定时停止')),
-              PopupMenuItem(value: 'brightness', child: Text('屏幕亮度')),
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'sleep', child: Text('定时停止')),
+              if (!NativeBridge.isWindows)
+                const PopupMenuItem(value: 'brightness', child: Text('屏幕亮度')),
             ],
           ),
           IconButton(
@@ -1034,29 +1050,31 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                           icon: const Icon(Icons.fullscreen),
                           label: const Text('全屏'),
                         ),
-                        TextButton.icon(
-                          onPressed: () async {
-                            try {
-                              await NativeBridge.pip();
-                            } catch (e) {
-                              if (context.mounted) {
-                                message(context, readableError(e));
+                        if (!NativeBridge.isWindows)
+                          TextButton.icon(
+                            onPressed: () async {
+                              try {
+                                await NativeBridge.pip();
+                              } catch (e) {
+                                if (context.mounted) {
+                                  message(context, readableError(e));
+                                }
                               }
-                            }
-                          },
-                          icon: const Icon(Icons.picture_in_picture_alt),
-                          label: const Text('小窗'),
-                        ),
+                            },
+                            icon: const Icon(Icons.picture_in_picture_alt),
+                            label: const Text('小窗'),
+                          ),
                         TextButton.icon(
                           onPressed: _cast,
                           icon: const Icon(Icons.cast),
                           label: const Text('投屏'),
                         ),
-                        TextButton.icon(
-                          onPressed: _download,
-                          icon: const Icon(Icons.download_outlined),
-                          label: const Text('缓存'),
-                        ),
+                        if (!NativeBridge.isWindows)
+                          TextButton.icon(
+                            onPressed: _download,
+                            icon: const Icon(Icons.download_outlined),
+                            label: const Text('缓存'),
+                          ),
                         PopupMenuButton<double>(
                           tooltip: '播放速度',
                           initialValue: rate,

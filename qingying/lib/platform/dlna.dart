@@ -22,7 +22,9 @@ class DlnaClient {
           .firstOrNull ??
       '';
   Future<List<CastDevice>> discover() async {
-    await NativeBridge.invoke<void>('multicast', {'enabled': true});
+    if (!NativeBridge.isWindows) {
+      await NativeBridge.invoke<void>('multicast', {'enabled': true});
+    }
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     final locations = <String>{};
     final devices = <String, CastDevice>{};
@@ -99,7 +101,9 @@ class DlnaClient {
     } finally {
       await sub.cancel();
       socket.close();
-      await NativeBridge.invoke<void>('multicast', {'enabled': false});
+      if (!NativeBridge.isWindows) {
+        await NativeBridge.invoke<void>('multicast', {'enabled': false});
+      }
     }
   }
 

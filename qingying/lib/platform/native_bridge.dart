@@ -1,13 +1,15 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
 class NativeBridge {
   static const channel = MethodChannel('app.qingying/platform');
+  static bool get isWindows => defaultTargetPlatform == TargetPlatform.windows;
   static final pictureInPicture = ValueNotifier<bool>(false);
   static bool _listening = false;
   static void listenToPictureInPicture() {
-    if (_listening) return;
+    if (_listening || isWindows) return;
     _listening = true;
     channel.setMethodCallHandler((call) async {
       if (call.method == 'pipChanged') {
@@ -34,7 +36,19 @@ class NativeBridge {
     }
   }
 
-  static Future<String?> pickVideo() => invoke<String>('pickVideo');
+  static Future<String?> pickVideo() async {
+    if (!isWindows) return invoke<String>('pickVideo');
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: '视频文件',
+          extensions: ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'ts'],
+        ),
+      ],
+    );
+    return file == null ? null : Uri.file(file.path, windows: true).toString();
+  }
+
   static Future<List<Map<String, dynamic>>> tasks() async =>
       (await invoke<List>('downloadList') ?? [])
           .map((e) => Map<String, dynamic>.from(e))

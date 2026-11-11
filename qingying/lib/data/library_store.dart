@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqflite/sqflite.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart' as sqflite;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../domain/models.dart';
 
@@ -10,17 +13,26 @@ class LibraryStore extends ChangeNotifier {
   final Database db;
   LibraryStore(this.db);
   static Future<LibraryStore> open() async {
-    final db = await openDatabase(
-      p.join(await getDatabasesPath(), 'qingying.db'),
-      version: 1,
-      onCreate: (db, v) async {
-        await db.execute(
-          'CREATE TABLE favorites (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, updated INTEGER NOT NULL)',
-        );
-        await db.execute(
-          'CREATE TABLE history (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, line INTEGER NOT NULL, episode INTEGER NOT NULL, position INTEGER NOT NULL, duration INTEGER NOT NULL, updated INTEGER NOT NULL)',
-        );
-      },
+    if (Platform.isWindows) sqfliteFfiInit();
+    final factory = Platform.isWindows
+        ? databaseFactoryFfi
+        : sqflite.databaseFactory;
+    final directory = Platform.isWindows
+        ? (await getApplicationSupportDirectory()).path
+        : await factory.getDatabasesPath();
+    final db = await factory.openDatabase(
+      p.join(directory, 'qingying.db'),
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, v) async {
+          await db.execute(
+            'CREATE TABLE favorites (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, updated INTEGER NOT NULL)',
+          );
+          await db.execute(
+            'CREATE TABLE history (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, line INTEGER NOT NULL, episode INTEGER NOT NULL, position INTEGER NOT NULL, duration INTEGER NOT NULL, updated INTEGER NOT NULL)',
+          );
+        },
+      ),
     );
     return LibraryStore(db);
   }

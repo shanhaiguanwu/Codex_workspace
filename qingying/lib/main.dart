@@ -5,12 +5,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_state.dart';
 import 'data/library_store.dart';
+import 'platform/native_bridge.dart';
 import 'ui/shell.dart';
 import 'ui/common.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  if (!NativeBridge.isWindows) {
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  }
   runApp(const Bootstrap());
 }
 
@@ -34,7 +37,9 @@ class _BootstrapState extends State<Bootstrap> {
       await SharedPreferences.getInstance(),
       await LibraryStore.open(),
     );
-    await state.restoreSession();
+    if (enableOriginalSource && !NativeBridge.isWindows) {
+      await state.restoreSession();
+    }
     return state;
   }
 

@@ -65,6 +65,27 @@
 
 输出位于 build/app/outputs/flutter-apk/。工程支持读取 .local/release-signing.properties 配置本地签名（字段 storeFile、storePassword、keyAlias、keyPassword，storeFile 相对工程根目录）。本次本地安装包使用新生成的清影独立签名，签名文件及密码保存在 .local/，不进入仓库；后续升级请保留并备份这些文件。未配置该文件时，工程沿用 Flutter 开发签名。
 
+### Windows x64 公开版
+
+在 Windows 上安装 Flutter、Visual Studio 的 C++ 桌面开发工具、Inno Setup 和 PowerShell 7。已验证 Flutter 3.47.7、Visual Studio 2022 Build Tools 与 Inno Setup 6。然后在 `qingying/` 目录运行：
+
+```powershell
+pwsh -NoProfile -File .\windows\release\build.ps1
+```
+
+脚本读取 `pubspec.yaml` 的版本和 `pubspec.lock`，构建从空片源启动的公开版。安装包、`SHA256SUMS.txt` 和第三方组件说明写入 `build/windows/installer/<版本>/`。电脑端支持本地文件、视频直链、自配 MacCMS、收藏与观看历史。后台缓存、画中画和屏幕亮度控制由 Android 端提供。
+
+Flutter 或 ISCC 未加入 PATH 时，可用 `-Flutter` 和 `-InnoSetup` 指定工具路径。Visual C++ 可再发行文件无法自动定位时，使用 `-VcRuntimeDirectory` 指向包含 x64 运行库 DLL 的目录。`-BuildNumber 11` 可复用首个 Windows 发行版的内部构建号。调整依赖后先更新 `pubspec.lock`，再重新打包。
+
+播放库的版本和校验值固定在 [Windows 插件构建配置](windows_dependencies/media_kit_libs_windows_video/windows/CMakeLists.txt)。对应源码和许可见 [第三方组件说明](windows/release/THIRD-PARTY-NOTICES.txt)。安装包按当前用户安装，默认未代码签名。
+
+打包后，可用一个至少 20 秒的本地 MP4 运行启动、播放和收藏集成测试：
+
+```powershell
+$video = (Resolve-Path .\smoke.mp4).Path
+flutter test --no-pub -d windows --dart-define=PUBLIC_BUILD=true "--dart-define=SMOKE_VIDEO=$video" integration_test/windows_public_test.dart
+```
+
 ## 已知限制
 
 ### 功能验收与兼容范围

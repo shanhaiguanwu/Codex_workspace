@@ -1,0 +1,23 @@
+清影 Windows x64 第三方组件说明
+
+播放依赖动态加载 LGPL 3.0 或更新版本的 libmpv-2.dll。
+该 DLL 来自 freeKC/libmpv-builds 的 20261021-1 x64 发行版，未经修改。
+
+二进制发行页、构建说明与校验：
+https://github.com/freeKC/libmpv-builds/releases/tag/20261021-1
+
+对应源码，包括完整构建配方、补丁和组件：
+https://github.com/freeKC/libmpv-builds/releases/download/20261021-1/libmpv-windows-20261021-1-sources.tar.xz
+SHA-256: 77e612c8110b1731c9b180cda840bb965939440c743d480f34cab957861e9d11
+
+随附 libmpv-licenses 和 libmpv-BUILDINFO.txt 列出组件的许可及确切版本。
+可按上游构建说明重新构建动态库。退出清影后，把 ABI 兼容的 x64 libmpv-2.dll 放到
+安装目录，替换同名文件，即可使用修改后的播放库。允许为调试 LGPL 组件的修改而对
+组合应用进行逆向分析。
+
+Flutter 与 Dart 依赖的通知随包位于 data/flutter_assets/NOTICES.Z。
+ANGLE 软件渲染组件来自 media_kit 选用的上游发布：
+https://github.com/alexmercerind/flutter-windows-ANGLE-OpenGL-ES/releases/tag/v1.0.1
+ANGLE 源码及许可：https://chromium.googlesource.com/angle/angle/
+SwiftShader 源码及许可：https://swiftshader.googlesource.com/SwiftShader/
+Microsoft C++ 运行时由 Visual Studio 的 VC143 CRT 可再发行目录提供。

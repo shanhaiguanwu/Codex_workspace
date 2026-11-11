@@ -222,6 +222,10 @@ class _PlayerControlsState extends State<PlayerControls> {
       () =>
           hint = '${adjustBrightness ? '亮度' : '音量'} ${(level * 100).round()}%',
     );
+    if (NativeBridge.isWindows) {
+      unawaited(widget.player.setVolume(level * 100));
+      return;
+    }
     unawaited(
       NativeBridge.invoke<void>(adjustBrightness ? 'brightness' : 'volume', {
         'value': level,
@@ -289,8 +293,13 @@ class _PlayerControlsState extends State<PlayerControls> {
                   hideTimer?.cancel();
                   dragY = 0;
                   adjustBrightness =
+                      !NativeBridge.isWindows &&
                       d.localPosition.dx < constraints.maxWidth / 2;
-                  initialLevel = adjustBrightness ? brightness : volume;
+                  initialLevel = NativeBridge.isWindows
+                      ? widget.player.state.volume / 100
+                      : adjustBrightness
+                      ? brightness
+                      : volume;
                 },
           onVerticalDragUpdate: locked
               ? null

@@ -47,7 +47,7 @@ class _HomeShellState extends State<HomeShell> {
           children: [
             BrowsePage(key: ValueKey(app.sourceId), app: app),
             LibraryPage(app: app),
-            DownloadPage(app: app),
+            if (!NativeBridge.isWindows) DownloadPage(app: app),
             SettingsPage(app: app),
           ],
         ),
@@ -55,23 +55,24 @@ class _HomeShellState extends State<HomeShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: (v) => setState(() => index = v),
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.explore_outlined),
             selectedIcon: Icon(Icons.explore),
             label: '发现',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.video_library_outlined),
             selectedIcon: Icon(Icons.video_library),
             label: '片库',
           ),
-          NavigationDestination(
-            icon: Icon(Icons.downloading_outlined),
-            selectedIcon: Icon(Icons.downloading),
-            label: '缓存',
-          ),
-          NavigationDestination(icon: Icon(Icons.tune), label: '我的'),
+          if (!NativeBridge.isWindows)
+            const NavigationDestination(
+              icon: Icon(Icons.downloading_outlined),
+              selectedIcon: Icon(Icons.downloading),
+              label: '缓存',
+            ),
+          const NavigationDestination(icon: Icon(Icons.tune), label: '我的'),
         ],
       ),
     );
@@ -1061,10 +1062,16 @@ class SettingsPage extends StatelessWidget {
           context: context,
           applicationName: '清影',
           applicationVersion: '1.0.0',
-          applicationLegalese: '本机收藏与历史保存在设备内。登录凭证由 Android Keystore 加密保存，密码不落盘。片源请求直接发往你选择的服务；登录、同步、评论和弹幕会向该服务发送相应数据。本应用不接入广告或行为统计 SDK。卸载会移除本地记录和应用内缓存。',
+          applicationLegalese: NativeBridge.isWindows
+              ? '收藏与观看历史保存在本机。片源请求直接发往你选择的服务。本应用不接入广告或行为统计 SDK。'
+              : '本机收藏与历史保存在设备内。登录凭证由 Android Keystore 加密保存，密码不落盘。片源请求直接发往你选择的服务；登录、同步、评论和弹幕会向该服务发送相应数据。本应用不接入广告或行为统计 SDK。卸载会移除本地记录和应用内缓存。',
           children: [
             const SizedBox(height: 12),
-            const Text('支持本地视频、影视目录、倍速续播、离线缓存、DLNA 投屏与画中画。内容可用性取决于所连接的片源服务。'),
+            Text(
+              NativeBridge.isWindows
+                  ? '支持本地视频、视频直链、影视目录、倍速续播和 DLNA 投屏。内容可用性取决于所连接的片源服务。'
+                  : '支持本地视频、影视目录、倍速续播、离线缓存、DLNA 投屏与画中画。内容可用性取决于所连接的片源服务。',
+            ),
           ],
         ),
       ),
@@ -1176,18 +1183,20 @@ class _SourceDialogState extends State<_SourceDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          OutlinedButton.icon(
-            onPressed: busy
-                ? null
-                : () async {
-                    await widget.app.setSource(originalSource);
-                    if (context.mounted) Navigator.pop(context);
-                  },
-            icon: const Icon(Icons.restore),
-            label: const Text('使用原 APK 片源'),
-          ),
-          const SizedBox(height: 12),
-          const Text('也可填写兼容 MacCMS 的 JSON 采集接口。保存前会检查真实影片响应。'),
+          if (enableOriginalSource) ...[
+            OutlinedButton.icon(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      await widget.app.setSource(originalSource);
+                      if (context.mounted) Navigator.pop(context);
+                    },
+              icon: const Icon(Icons.restore),
+              label: const Text('使用原 APK 片源'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          const Text('填写兼容 MacCMS 的 JSON 采集接口。保存前会检查真实影片响应。'),
           const SizedBox(height: 16),
           TextField(
             controller: name,
