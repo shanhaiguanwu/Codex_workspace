@@ -17,6 +17,13 @@ class ScreenshotTests {
  static IntPtr At(int x,int y){return (IntPtr)((y<<16)|(x&0xffff));}
  static void Post(IntPtr window,int message,int wparam,IntPtr lparam){SendMessage(window,message,(IntPtr)wparam,lparam);}
  static Color Pixel(int x,int y){return Color.FromArgb(255,x,(y*7)%256,(x*3+y)%256);}
+ // A page pattern that stays valid at any size: Pixel() spans one byte per channel.
+ static Color PageColor(int x,int y){return Color.FromArgb(255,(x*3)%256,(y*7)%256,((x+y)*5)%256);}
+ static Bitmap Page(int width,int height){
+  var bitmap=new Bitmap(width,height,PixelFormat.Format32bppArgb);
+  for(int y=0;y<height;y++)for(int x=0;x<width;x++)bitmap.SetPixel(x,y,PageColor(x,y));
+  return bitmap;
+ }
  static Bitmap Grid(int width,int height){
   var bitmap=new Bitmap(width,height,PixelFormat.Format32bppArgb);
   for(int y=0;y<height;y++)for(int x=0;x<width;x++)bitmap.SetPixel(x,y,Pixel(x,y));
@@ -267,6 +274,20 @@ class ScreenshotTests {
     var fwd=new uint[120];
     Array.Copy(canvas,127,fwd,0,fwd.Length);
     Check(LongCaptureStitcher.Locate(canvas,240,fwd,120,20)==127,"a frame scrolled down is located below its last position");
+    // A page that repeats its rows fits in several places; the motion of the last tick decides.
+    var repeat=new uint[300];
+    for(int i=0;i<repeat.Length;i++)repeat[i]=(uint)((i%8)*2654435761u+7);
+    var tie=new uint[120];
+    Array.Copy(repeat,104,tie,0,tie.Length);
+    Check(LongCaptureStitcher.Locate(repeat,240,tie,100,20)==96,"repeating rows pick the nearest shift up when nothing says which way the page went");
+    Check(LongCaptureStitcher.Locate(repeat,240,tie,100,20,4)==104,"rows that look alike are read along the motion of the last tick, not as a jump back");
+    Check(LongCaptureStitcher.Locate(repeat,240,tie,100,20,-4)==96,"a flick back the other way still finds its own shift");
+    // A frame that moved more than half its height in one tick is still stitched, not dropped.
+    var ladder=new uint[300];
+    for(int i=0;i<ladder.Length;i++)ladder[i]=(uint)(i*2654435761u)^0x85EBCA6Bu;
+    var far=new uint[120];
+    Array.Copy(ladder,170,far,0,far.Length);
+    Check(LongCaptureStitcher.Locate(ladder,240,far,100,80,30)==170,"a fast flick is stitched, not thrown away");
     // The mirror image of that frame: the page went back up by seven rows.
    }
    using(var flat=new Bitmap(40,120,PixelFormat.Format32bppArgb)){
@@ -281,8 +302,9 @@ class ScreenshotTests {
    overlay.Opacity=0.01; overlay.Show(); Application.DoEvents();
    int scroll=0;
    overlay.FrameSource=delegate{
+    // The live page is the page the drag froze: the selection starts at row 5 of a 120 tall page.
     var shot=new Bitmap(40,40,PixelFormat.Format32bppArgb);
-    for(int y=0;y<40;y++)for(int x=0;x<40;x++){int row=y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,Color.FromArgb(255,row*6%256,x*5%256,(x+row)%256));}
+    for(int y=0;y<40;y++)for(int x=0;x<40;x++){int row=5+y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,Pixel(5+x,row));}
     return shot;
    };
    Post(overlay.Handle,0x0201,1,At(5,5));
@@ -316,9 +338,9 @@ class ScreenshotTests {
    scroll=-10; overlay.TickLongCapture();
    Check(overlay.LongHeight==55,"scrolling above the start leaves the stitch alone");
    scroll=0; overlay.TickLongCapture();
-   Check(overlay.LongHeight==40,"coming back to the start trims the extra rows");
+   Check(overlay.LongHeight==40,"coming back to the start trims the extra rows, got "+overlay.LongHeight);
    scroll=5; overlay.TickLongCapture();
-   Check(overlay.LongHeight==45,"rows seen above the start are not stitched twice");
+   Check(overlay.LongHeight==45,"rows seen above the start are not stitched twice, got "+overlay.LongHeight);
    scroll=15; overlay.TickLongCapture();
    Check(overlay.LongHeight==55,"the stitch grows again after the detour");
    Check(overlay.IsLongMode,"stitching stays open while the page still moves");
@@ -341,9 +363,46 @@ class ScreenshotTests {
    {
     // The first 40 rows are the frozen crop; the appended rows continue the page underneath.
     Check(stitched.GetPixel(3,0).ToArgb()==Pixel(8,5).ToArgb(),"the frozen crop stays on top");
-    Check(stitched.GetPixel(3,44).ToArgb()==Color.FromArgb(255,44*6%256,3*5%256,(3+44)%256).ToArgb(),"the last appended row is page row 44");
+    Check(stitched.GetPixel(3,44).ToArgb()==Pixel(8,49).ToArgb(),"the last appended row is page row 49");
     Check(stitched.GetPixel(3,30).ToArgb()==Pixel(8,35).ToArgb(),"frozen rows keep their place");
    }
+   overlay.StopLongTimer();
+   Post(overlay.Handle,0x0100,0x1B,IntPtr.Zero);
+   Application.DoEvents();
+  }
+  // The page can move on between the freeze and the long button: the seam still continues the crop.
+  using(var frame=Grid(200,150))
+  using(var overlay=new ScreenCaptureOverlay(frame,new Rectangle(0,0,200,150))){
+   overlay.Opacity=0.01; overlay.Show(); Application.DoEvents();
+   int scroll=0;
+   overlay.FrameSource=delegate{
+    var shot=new Bitmap(40,40,PixelFormat.Format32bppArgb);
+    for(int y=0;y<40;y++)for(int x=0;x<40;x++){int row=5+y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,Pixel(5+x,row));}
+    return shot;
+   };
+   Post(overlay.Handle,0x0201,1,At(5,5));
+   Post(overlay.Handle,0x0200,1,At(44,44));
+   Post(overlay.Handle,0x0202,0,At(44,44));
+   Application.DoEvents();
+   Check(overlay.HasCapture,"the drag freezes before the page moves again");
+   scroll=5;   // the page kept scrolling while the toolbar was up
+   var longBounds=overlay.LongButtonBounds;
+   Post(overlay.Handle,0x0201,1,At(longBounds.Left+longBounds.Width/2,longBounds.Top+longBounds.Height/2));
+   Post(overlay.Handle,0x0202,0,At(longBounds.Left+longBounds.Width/2,longBounds.Top+longBounds.Height/2));
+   Application.DoEvents();
+   Check(overlay.IsLongMode,"stitching starts on a page that already moved");
+   overlay.TickLongCapture();
+   Check(overlay.LongHeight==45,"rows the page moved before the long button are appended once");
+   scroll=20; overlay.TickLongCapture();
+   Check(overlay.LongHeight==60,"a page that keeps moving appends the rows it moved");
+   Post(overlay.Handle,0x0100,0x20,IntPtr.Zero);   // Space ends it
+   Application.DoEvents();
+   Check(overlay.CaptureHeight==60,"the stitch is the crop plus the rows below it");
+   var movedStitch=overlay.CaptureImage;
+   Check(movedStitch.GetPixel(3,0).ToArgb()==Pixel(8,5).ToArgb(),"the frozen crop still starts the stitch");
+   Check(movedStitch.GetPixel(3,39).ToArgb()==Pixel(8,44).ToArgb(),"the frozen crop keeps its last row");
+   Check(movedStitch.GetPixel(3,44).ToArgb()==Pixel(8,49).ToArgb(),"the seam continues the page instead of repeating it");
+   Check(movedStitch.GetPixel(3,59).ToArgb()==Pixel(8,64).ToArgb(),"the stitch ends on the row the page shows");
    overlay.StopLongTimer();
    Post(overlay.Handle,0x0100,0x1B,IntPtr.Zero);
    Application.DoEvents();
@@ -386,13 +445,13 @@ class ScreenshotTests {
   }
 
    // On a full-size overlay the preview sits beside the frame and shows the stitched pixels.
-   using(var frame=new Bitmap(900,600,PixelFormat.Format32bppArgb))
+   using(var frame=Page(900,600))
    using(var overlay=new ScreenCaptureOverlay(frame,new Rectangle(0,0,900,600))){
     overlay.Opacity=0.01; overlay.Show(); Application.DoEvents();
     int scroll=0;
     overlay.FrameSource=delegate{
      var shot=new Bitmap(401,301,PixelFormat.Format32bppArgb);
-     for(int y=0;y<301;y++)for(int x=0;x<401;x++){int row=y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,Color.FromArgb(255,row*6%256,x*5%256,(x+row)%256));}
+     for(int y=0;y<301;y++)for(int x=0;x<401;x++){int row=100+y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,PageColor(100+x,row));}
      return shot;
     };
     Post(overlay.Handle,0x0201,1,At(100,100));

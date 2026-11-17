@@ -2233,15 +2233,42 @@ namespace FileLens {
             } finally { frame.UnlockBits(data); }
             return signature;
         }
-        // Where the current frame sits inside the stitched canvas. Searching outwards from the
-        // previous position keeps repeating page content from being read as a jump in the wrong
-        // direction: of the two shifts that fit a line of equal rows, the smallest one wins.
+        // Where the current frame sits inside the stitched canvas: the shift, in rows, from where
+        // the last frame sat.
         public static int Locate(uint[] canvas, int filled, uint[] frame, int top, int maxShift) {
+            return Locate(canvas, filled, frame, top, maxShift, 0);
+        }
+        // A page repeats itself: list items, table bands and the white gaps between paragraphs make
+        // a shifted frame fit in more than one place. Trying the shifts nearest to the motion of the
+        // last tick first keeps a look alike block from being read as a jump, which would otherwise
+        // stitch the same rows twice or in the wrong order.
+        public static int Locate(uint[] canvas, int filled, uint[] frame, int top, int maxShift, int prior) {
             if (canvas == null || frame == null || frame.Length < 12) return top;
-            for (int d = 0; d <= maxShift; d++) {
-                if (d == 0) { if (Fits(canvas, filled, frame, top)) return top; continue; }
-                if (top - d >= 0 && Fits(canvas, filled, frame, top - d)) return top - d;
-                if (Fits(canvas, filled, frame, top + d)) return top + d;
+            if (prior > maxShift) prior = maxShift;
+            if (prior < -top) prior = -top;
+            // The window has to reach the canvas top and the farthest shift the other way, not just
+            // maxShift rows around the guess: a page that turns around is several ticks away from it.
+            int limit = Math.Max(maxShift - prior, prior + top);
+            // Rows the page was already moving are tried first. With no motion measured yet neither
+            // direction is more likely, so the smaller shift wins, which keeps a still page still.
+            bool upFirst = prior <= 0;
+            for (int radius = 0; radius <= limit; radius++) {
+                int down = prior + radius;
+                int up = prior - radius;
+                bool downOk = down <= maxShift;
+                bool upOk = up >= -top;
+                if (radius == 0) {
+                    // The page moving exactly as far as it did on the last tick is the best guess.
+                    if (downOk && Fits(canvas, filled, frame, top + down)) return top + down;
+                    continue;
+                }
+                if (upFirst) {
+                    if (upOk && Fits(canvas, filled, frame, top + up)) return top + up;
+                    if (downOk && Fits(canvas, filled, frame, top + down)) return top + down;
+                } else {
+                    if (downOk && Fits(canvas, filled, frame, top + down)) return top + down;
+                    if (upOk && Fits(canvas, filled, frame, top + up)) return top + up;
+                }
             }
             return top;
         }
@@ -2251,7 +2278,10 @@ namespace FileLens {
             if (top < 0) return false;
             int height = frame.Length;
             int overlap = Math.Min(height, filled - top);
-            if (overlap < Math.Max(24, height / 2)) return false;
+            // A frame that flew past in one tick shows less of itself against the canvas, but a
+            // quarter of the rows is still plenty to place it: losing the frame instead would drop
+            // the page content it carried.
+            if (overlap < Math.Max(24, height / 4)) return false;
             int allowed = AllowedMismatch(overlap), mismatched = 0;
             for (int y = 0; y < overlap; y++) {
                 if (frame[y] == canvas[top + y]) continue;
@@ -2356,6 +2386,7 @@ namespace FileLens {
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
         bool longMode, longMoved, longResult;
+        int longMotion;   // rows the page moved on the last tick, the best guess for the next one.
         // The hint bar is also the finish button: the region passes the mouse through, the bar does not.
         Rectangle finishBar;
         int finishHover;
@@ -2363,7 +2394,7 @@ namespace FileLens {
         // A live card beside the frame shows the stitched image so far, top-anchored.
         const int PreviewMinWidth = 150, PreviewMaxWidth = 720, PreviewMinHeight = 120, PreviewMaxHeight = 960;
         Rectangle previewBox;
-        Bitmap longImage, longPrev;
+        Bitmap longImage;
         internal System.Func<Bitmap> FrameSource = null;   // tests feed frames instead of the screen.
         Rectangle longRegion;
         int longTicks, longFilled, longLimit;
@@ -2592,18 +2623,13 @@ namespace FileLens {
             longFilled = capture.Height;
             longMoved = false;
             longResult = false;
+            longMotion = 0;
             longTicks = 0;
-            longSignature = null;
-            if (longPrev != null) { longPrev.Dispose(); longPrev = null; }
-            longPrev = FrameSource != null ? FrameSource() : GrabRegion();
-            if (longPrev != null) {
-                longSignature = LongCaptureStitcher.RowSignature(longPrev);
-                // The canvas is seeded from the first live frame: it is the same page area the
-                // frozen crop shows, and it is what every later frame is measured against.
-                Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
-                longPrev.Dispose();
-                longPrev = null;
-            }
+            // The canvas rows are the frozen crop, so the hashes come from that same crop. Seeding
+            // from a live frame leaves the hashes a scroll behind the pixels: the page moves on
+            // between the freeze and the first tick, and the seam then repeats or skips those rows.
+            longSignature = LongCaptureStitcher.RowSignature(capture);
+            Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
             longMode = true;
             hoverButton = 0;
             pressedButton = 0;
@@ -2614,20 +2640,9 @@ namespace FileLens {
             previewBox = Rectangle.Empty;
             LayoutPreview();
             EnableLongPassThrough();
-            // The seed frame is taken once the overlay lets the page through: the frozen crop on
-            // screen before that is the overlay's own drawing, not the pixels being measured.
-            if (longPrev == null) {
-                longPrev = FrameSource != null ? FrameSource() : GrabRegion();
-                if (longPrev != null) {
-                    longSignature = LongCaptureStitcher.RowSignature(longPrev);
-                    Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
-                    longPrev.Dispose();
-                    longPrev = null;
-                }
-            }
             if (longTimer == null) {
                 longTimer = new System.Windows.Forms.Timer();
-                longTimer.Interval = 120;
+                longTimer.Interval = 60;   // sampled twice as often, so one flick is never a whole frame
                 longTimer.Tick += delegate { TickLongCapture(); };
             }
             longTimer.Start();
@@ -2645,7 +2660,8 @@ namespace FileLens {
             uint[] signature = LongCaptureStitcher.RowSignature(frame);
             if (longCanvas != null && longImage != null && longSignature != null) {
                 int top = longFilled - longRegion.Height;
-                int located = LongCaptureStitcher.Locate(longCanvas, longFilled, signature, top, longRegion.Height - 12);
+                int located = LongCaptureStitcher.Locate(longCanvas, longFilled, signature, top, longRegion.Height - 12, longMotion);
+                if (located != top) longMotion = located - top;
                 if (located > top) {
                     int fresh = Math.Min(located - top, longLimit - longFilled);
                     if (fresh > 0) {
@@ -2664,7 +2680,6 @@ namespace FileLens {
                 }
             }
             frame.Dispose();
-            if (longPrev != null) { longPrev.Dispose(); longPrev = null; }
             longSignature = signature;
             LayoutLongBar();
             Invalidate();
@@ -2767,10 +2782,10 @@ namespace FileLens {
         void CleanupLongState() {
             StopLongTimer();
             if (longImage != null) { longImage.Dispose(); longImage = null; }
-            if (longPrev != null) { longPrev.Dispose(); longPrev = null; }
             longSignature = null;
             longMode = false;
             longMoved = false;
+            longMotion = 0;
             finishBar = Rectangle.Empty;
             finishHover = 0;
             finishPressed = false;
