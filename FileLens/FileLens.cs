@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -711,6 +712,23 @@ namespace FileLens {
             public Task<Dictionary<string,object>> Work;
             public string RenderedUtc;
         }
+        sealed class ClipItem {
+            public Bitmap Image;
+            public string Source, Name;
+            public DateTime Time;
+        }
+        sealed class ImageTab {
+            public string Path;
+            public ClipItem Clip;
+            public Button Button, Close;
+            public string CachedVersion, CachedAt;
+        }
+        readonly List<ImageTab> openImages = new List<ImageTab>();
+        readonly FlowLayoutPanel imageTabs = new FlowLayoutPanel {
+            Name = "imageTabs", AccessibleName = "已打开的图片", Dock = DockStyle.Top,
+            Height = 50, WrapContents = false, AutoScroll = true, Visible = false
+        };
+        ImageTab activeImageTab;
         readonly Dictionary<int,PreviewJob> pageJobs=new Dictionary<int,PreviewJob>();
         readonly List<int> pageJobOrder=new List<int>();
         string pageJobsVersion;
@@ -719,6 +737,8 @@ namespace FileLens {
         double wheelPixels;
 
         bool fitPage = true, fitWidth, layingOutPage, closing, loadingPage;
+        NotifyIcon tray;
+        bool exiting, trayHintShown;
         readonly List<string> directoryFiles = new List<string>();
         Button previousFile, nextFile, openDefault, openWith, locateSource, jumpPage;
         Label filePosition = new Label { AutoEllipsis = true };
@@ -741,7 +761,27 @@ namespace FileLens {
         ReflowDocument currentFlow;
         int flowWidth = -1;
         Timer flowResize = new Timer { Interval = 150 };
-        Button copyContent, selectText, copyImage;
+        Button copyContent, selectText, copyImage, screenshot;
+        bool capturing;
+        // Clipboard images are pinned in memory under the recent files list.
+        Panel clipPanel;
+        Label clipHeading, clipEmpty;
+        Button clipPaste, clipClear;
+        FlowLayoutPanel clipStrip;
+        ContextMenuStrip clipMenu;
+        ClipItem clipMenuTarget, activeClip;
+        Panel clipSplitter;
+        bool draggingClipSplitter;
+        int clipSplitterStartY, clipSplitterStartHeight, clipPanelManual;
+        readonly List<ClipItem> clipItems = new List<ClipItem>();
+        const int MaxClipItems = 6;
+        const int FirstScreenshotHotkeyId = 0x5343, SecondScreenshotHotkeyId = 0x5344, ShowWindowMessage = 0x8001;
+        readonly string screenshotSettingsKey;
+        Keys screenshotShortcut;
+        int screenshotHotkeyId = FirstScreenshotHotkeyId;
+        bool hotkeyRegistered, editingScreenshotShortcut;
+        IntPtr hotkeyHandle;
+        ToolStripMenuItem trayScreenshot;
         int currentPage, pageCount, generation;
         readonly Color ink = Color.Black, muted = Color.Black, paper = Color.White, accent = Color.Black;
         Label documentTitle = new Label(), documentMeta = new Label(), fileStats = new Label();
@@ -760,11 +800,15 @@ namespace FileLens {
             return b;
         }
         public MainWindow(string file) : this(file, new PreviewCache()) {}
-        public MainWindow(string file, PreviewCache cache) {
+        public MainWindow(string file, PreviewCache cache) : this(file, cache, @"Software\FileLens") {}
+        internal MainWindow(string file, PreviewCache cache, string settingsKey) {
             previewCache = cache;
+            screenshotSettingsKey = settingsKey;
+            screenshotShortcut = GlobalHotkey.LoadScreenshotShortcut(settingsKey);
             retryTimer.Tick += delegate { retryTimer.Stop(); if (!closing && !IsDisposed && retryAttempts < MaxRetries) { retryAttempts++; LoadFileAttempt(currentPath,retryPage); } };
             Text = "FileLens · 文件阅读"; Size = new Size(1180, 800); MinimumSize = new Size(760, 560);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            CreateTray();
             StartPosition = FormStartPosition.CenterScreen; BackColor = paper;
             Font = new Font("Microsoft YaHei UI", 9); ForeColor = ink; AutoScaleMode = AutoScaleMode.Dpi;
             var sidebar = new Panel { Dock = DockStyle.Left, Width = 188, BackColor = Color.White, Padding = new Padding(16) };
@@ -772,13 +816,18 @@ namespace FileLens {
             var brand = Caption("FileLens", 19, accent); brand.SetBounds(16, 20, 156, 38); sidebar.Controls.Add(brand);
             var subtitle = Caption("文件阅读器", 9, muted); subtitle.SetBounds(18, 60, 150, 24); sidebar.Controls.Add(subtitle);
             var open = ActionButton("打开文件   Ctrl+O"); open.SetBounds(16, 104, 156, 40); open.BackColor = Color.Black; open.ForeColor = Color.White; sidebar.Controls.Add(open);
-            var section = Caption("同目录浏览", 9, muted); section.SetBounds(18, 170, 150, 22); sidebar.Controls.Add(section);
-            previousFile=ActionButton("上一文件");previousFile.SetBounds(12,198,80,32);previousFile.Enabled=false;sidebar.Controls.Add(previousFile);
-            nextFile=ActionButton("下一文件");nextFile.SetBounds(96,198,80,32);nextFile.Enabled=false;sidebar.Controls.Add(nextFile);
+            screenshot = ActionButton("桌面截图"); screenshot.Name = "desktopScreenshot"; screenshot.SetBounds(12, 148, 164, 32); sidebar.Controls.Add(screenshot);
+            screenshot.Click += delegate { StartScreenshot(); };
+            screenshot.ContextMenuStrip = new ContextMenuStrip();
+            screenshot.ContextMenuStrip.Items.Add("更改截图快捷键…", null, delegate { EditScreenshotShortcut(); });
+            UpdateScreenshotShortcutText();
+            var section = Caption("同目录浏览", 9, muted); section.SetBounds(18, 184, 150, 22); sidebar.Controls.Add(section);
+            previousFile=ActionButton("上一文件");previousFile.SetBounds(12,208,80,32);previousFile.Enabled=false;sidebar.Controls.Add(previousFile);
+            nextFile=ActionButton("下一文件");nextFile.SetBounds(96,208,80,32);nextFile.Enabled=false;sidebar.Controls.Add(nextFile);
             previousFile.Click+=delegate{NavigateFile(-1);};nextFile.Click+=delegate{NavigateFile(1);};
-            filePosition.SetBounds(18,238,150,22);sidebar.Controls.Add(filePosition);
-            openDefault=ActionButton("默认应用打开");openDefault.SetBounds(12,276,164,32);openDefault.Enabled=false;sidebar.Controls.Add(openDefault);
-            openWith=ActionButton("打开方式…");openWith.SetBounds(12,312,164,32);openWith.Enabled=false;sidebar.Controls.Add(openWith);
+            filePosition.SetBounds(18,244,150,22);sidebar.Controls.Add(filePosition);
+            openDefault=ActionButton("默认应用打开");openDefault.SetBounds(12,280,164,32);openDefault.Enabled=false;sidebar.Controls.Add(openDefault);
+            openWith=ActionButton("打开方式…");openWith.SetBounds(12,314,164,32);openWith.Enabled=false;sidebar.Controls.Add(openWith);
             locateSource=ActionButton("定位源文件");locateSource.SetBounds(12,348,164,32);locateSource.Enabled=false;sidebar.Controls.Add(locateSource);
             openDefault.Click+=delegate{OpenSource(false);};openWith.Click+=delegate{OpenSource(false,true);};locateSource.Click+=delegate{OpenSource(true);};
             copyDiagnostics = ActionButton("复制诊断信息"); copyDiagnostics.Dock = DockStyle.Top; copyDiagnostics.Height = 36; copyDiagnostics.Enabled = false;
@@ -786,7 +835,47 @@ namespace FileLens {
             details.TextChanged += delegate { copyDiagnostics.Enabled = !String.IsNullOrEmpty(currentPath) && !String.IsNullOrEmpty(details.Text); };
             var recent = Caption("最近打开", 9, muted); recent.SetBounds(18, 406, 150, 22); sidebar.Controls.Add(recent);
             recentFiles.SetBounds(12, 438, 164, 220);
-            sidebar.Resize+=delegate{recentFiles.Height=Math.Max(0,sidebar.ClientSize.Height-recentFiles.Top-54);};
+            // Pinned clipboard images sit between the recent files list and the footer line.
+            clipPanel = new Panel { BackColor = Color.White };
+            clipHeading = Caption("剪贴板图片", 9, muted); clipHeading.SetBounds(0, 0, 92, 20);
+            clipClear = ActionButton("清空"); clipClear.Name = "clipboardClear"; clipClear.Font = new Font("Microsoft YaHei UI", 8); clipClear.SetBounds(100, 0, 64, 20); clipClear.Visible = false;
+            clipPaste = ActionButton("粘贴图片   Ctrl+V"); clipPaste.Name = "clipboardPaste"; clipPaste.SetBounds(0, 22, 164, 30);
+            clipClear.Click += delegate { ClearClipImages(); };
+            clipPaste.Click += delegate { PasteClipboardImage(); };
+            clipStrip = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoScroll = true, BackColor = Color.White };
+            clipEmpty = Caption("按 Ctrl+V 粘贴图片\r\n点击缩略图可再次查看", 8, muted); clipEmpty.SetBounds(0, 58, 164, 40); clipEmpty.Visible = false;
+            clipPanel.Controls.Add(clipHeading); clipPanel.Controls.Add(clipClear); clipPanel.Controls.Add(clipPaste); clipPanel.Controls.Add(clipStrip); clipPanel.Controls.Add(clipEmpty);
+            clipEmpty.BringToFront();
+            sidebar.Controls.Add(clipPanel);
+            // Drag the gap above the panel to trade height with the recent files list.
+            clipSplitter = new Panel { BackColor = Color.White, Cursor = Cursors.SizeNS, Visible = false };
+            clipSplitter.Name = "clipboardSplitter";
+            clipSplitter.Paint += delegate(object sender, PaintEventArgs e) {
+                int gripTop = Math.Max(2, clipSplitter.Height / 2);
+                using (var line = new Pen(Color.FromArgb(45, 0, 0, 0))) e.Graphics.DrawLine(line, 0, 0, clipSplitter.Width, 0);
+                using (var grip = new SolidBrush(Color.FromArgb(135, 0, 0, 0))) e.Graphics.FillRectangle(grip, (clipSplitter.Width - 28) / 2, gripTop, 28, 2);
+            };
+            clipSplitter.MouseDown += delegate(object sender, MouseEventArgs e) {
+                if (e.Button != MouseButtons.Left) return;
+                draggingClipSplitter = true;
+                clipSplitterStartY = Cursor.Position.Y;
+                clipSplitterStartHeight = clipPanel.Height;
+                clipSplitter.Capture = true;
+            };
+            clipSplitter.MouseMove += delegate(object sender, MouseEventArgs e) {
+                if (!draggingClipSplitter) return;
+                int height = ClipTrayLayout.ClampPanel(clipSplitterStartHeight + clipSplitterStartY - Cursor.Position.Y, ClipAvailable(sidebar));
+                if (height != clipPanel.Height || clipPanelManual == 0) {
+                    clipPanelManual = height;
+                    LayoutSidebar(sidebar);
+                }
+            };
+            clipSplitter.MouseUp += delegate { draggingClipSplitter = false; clipSplitter.Capture = false; };
+            clipSplitter.MouseCaptureChanged += delegate { draggingClipSplitter = false; };
+            clipSplitter.DoubleClick += delegate { clipPanelManual = 0; LayoutSidebar(sidebar); };
+            imageTip.SetToolTip(clipSplitter, "上下拖动调整剪贴板图片区域高度，双击恢复默认");
+            sidebar.Controls.Add(clipSplitter);
+            sidebar.Resize+=delegate{LayoutSidebar(sidebar);};
             recentFiles.FlowDirection = FlowDirection.TopDown; recentFiles.WrapContents = false; recentFiles.AutoScroll = true; sidebar.Controls.Add(recentFiles);
             var local = Caption("本地处理 · 只读预览", 8, muted); local.Dock=DockStyle.Bottom;local.Height=28; sidebar.Controls.Add(local);
             var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 12) };
@@ -882,21 +971,30 @@ namespace FileLens {
             var findButton = ActionButton("查找 Ctrl+F"); findButton.Name = "findButton"; findButton.Size = new Size(106,32); findButton.Click += delegate { ShowFind(); };
             readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,findButton,hexToggle});
             sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(findBar); sheet.Controls.Add(cacheBanner);
-            workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading);
+            workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(imageTabs);
             Controls.Add(workspace); Controls.Add(sidebar);
+            LayoutSidebar(sidebar);
             KeyPreview=true;
-            KeyDown += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space && picture.Visible && !details.ContainsFocus && !findInput.ContainsFocus && !pageNumber.ContainsFocus) { picture.SetPanKey(true); e.SuppressKeyPress=true; } };
+            KeyDown += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space && picture.Visible && !imageTabs.ContainsFocus && !details.ContainsFocus && !findInput.ContainsFocus && !pageNumber.ContainsFocus) { picture.SetPanKey(true); e.SuppressKeyPress=true; } };
             KeyUp += delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Space) picture.SetPanKey(false); };
             Deactivate += delegate { picture.CancelPan(); };
             open.Click += delegate { ChooseFile(); };
-            Shown += delegate { preview.Select(0, 0); open.Focus(); };
+            Shown += delegate { LayoutSidebar(sidebar); preview.Select(0, 0); open.Focus(); };
             details.Text = "格式、内容识别与扩展名比较将在打开文件后显示。";
             if (!String.IsNullOrEmpty(file)) Shown += delegate { LoadFile(file); };
         }
         protected override void Dispose(bool disposing) {
             if (disposing && !IsDisposed) {
                 closing = true; generation++; retryTimer.Stop(); retryTimer.Dispose(); flowResize.Stop(); flowResize.Dispose(); imageTip.Dispose();
+                if (tray != null) { tray.Visible = false; tray.ContextMenuStrip.Dispose(); tray.Dispose(); tray = null; }
+                if (screenshot != null && screenshot.ContextMenuStrip != null) screenshot.ContextMenuStrip.Dispose();
                 pageJobs.Clear();pageJobOrder.Clear();
+                foreach (ImageTab tab in openImages)
+                    if (tab.Clip != null && !clipItems.Contains(tab.Clip)) tab.Clip.Image.Dispose();
+                openImages.Clear();
+                foreach (ClipItem item in clipItems) if (item.Image != null) item.Image.Dispose();
+                clipItems.Clear();
+                if (clipMenu != null) { clipMenu.Dispose(); clipMenu = null; }
                 Image image = picture.Image;
                 base.Dispose(true);
                 if (image != null) image.Dispose();
@@ -904,6 +1002,12 @@ namespace FileLens {
             } else base.Dispose(disposing);
         }
         protected override void OnFormClosing(FormClosingEventArgs e) {
+            // Closing the window only hides it, so an accidental close never loses the background shortcut.
+            if (!exiting && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
             closing = true; generation++; retryTimer.Stop(); flowResize.Stop();
             base.OnFormClosing(e);
             if (e.Cancel) closing = false;
@@ -1023,12 +1127,20 @@ namespace FileLens {
             base.OnMouseWheel(e);
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (keyData == (Keys.Control | Keys.W) && activeImageTab != null) { CloseImageTab(activeImageTab); return true; }
+            if (openImages.Count > 0 && (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))) {
+                int step = keyData == (Keys.Control | Keys.Tab) ? 1 : -1;
+                int index = activeImageTab == null ? (step == 1 ? -1 : 0) : openImages.IndexOf(activeImageTab);
+                ActivateImageTab(openImages[(index + step + openImages.Count) % openImages.Count]);
+                return true;
+            }
             if(keyData==(Keys.Alt|Keys.Left)){NavigateFile(-1);return true;}
             if(keyData==(Keys.Alt|Keys.Right)){NavigateFile(1);return true;}
             if(keyData==(Keys.Control|Keys.F)){ShowFind();return true;}
             if(keyData==Keys.F3 || keyData==(Keys.Shift|Keys.F3)){if(String.IsNullOrWhiteSpace(findInput.Text))ShowFind();else{findBar.Visible=true;FindMatch(keyData==Keys.F3?1:-1);}return true;}
             if(keyData==Keys.Escape && findBar.Visible){HideFind();return true;}
             if((findInput.ContainsFocus || pageNumber.ContainsFocus) && (keyData==(Keys.Control|Keys.C)||keyData==(Keys.Control|Keys.A)))return base.ProcessCmdKey(ref msg,keyData);
+            if (keyData == screenshotShortcut) { StartScreenshot(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.C)) { CopyDiagnostics(); return true; }
             if (details.ContainsFocus && (keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.A))) return base.ProcessCmdKey(ref msg,keyData);
             if (picture.Visible && picture.Image != null) {
@@ -1038,6 +1150,7 @@ namespace FileLens {
                 if (keyData == (Keys.Control | Keys.D0)) { fitWidth=false; fitPage=true; ResetViewPosition(); LayoutPageImage(); return true; }
             }
             if (keyData == (Keys.Control | Keys.O)) { ChooseFile(); return true; }
+            if (keyData == (Keys.Control | Keys.V) && !findInput.ContainsFocus && !pageNumber.ContainsFocus) { PasteClipboardImage(); return true; }
             if (keyData == (Keys.Control | Keys.C) && picture.Visible) { if (copyContent.Enabled) CopyContent(); else CopyImage(); return true; }
             if (keyData == (Keys.Control | Keys.A) && picture.Visible) { picture.SelectAllText(); return true; }
             if (keyData == Keys.Escape && picture.Visible && picture.HasSelection) { picture.ClearSelection(); return true; }
@@ -1185,6 +1298,305 @@ namespace FileLens {
                 if (!String.IsNullOrEmpty(text)) { Clipboard.SetText(text); documentMeta.Text = "已复制" + (pageCount > 0 ? "本页文字" : picture.Image!=null?"图片文字":"预览内容"); }
             } catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
         }
+        // Copying a screenshot retries briefly: the clipboard is a shared, sometimes busy resource.
+        static bool CopyImageToClipboard(Bitmap image) {
+            for (int attempt = 0; attempt < 5; attempt++) {
+                try { Clipboard.SetDataObject(new DataObject(DataFormats.Bitmap, image), true); return true; }
+                catch (System.Runtime.InteropServices.ExternalException) { if (attempt == 4) return false; System.Threading.Thread.Sleep(60); }
+            }
+            return false;
+        }
+        void StartScreenshot() {
+            if (capturing || closing || IsDisposed) return;
+            capturing = true;
+            // Remember who owned the foreground, so a screenshot started from another app hands focus back to it.
+            IntPtr focusBefore = GlobalHotkey.ForegroundWindow();
+            bool fromThisWindow = focusBefore == IntPtr.Zero || focusBefore == Handle;
+            string status = null;
+            try {
+                var outcome = ScreenCaptureOverlay.Run(fromThisWindow ? (IWin32Window)this : null);
+                if (outcome.LayoutChanged) status = "屏幕布局已变化，请重新截图";
+                else if (outcome.Failed) status = "截图失败，请重试";
+                else if (outcome.Image != null) {
+                    using (outcome.Image) {
+                        bool copied = CopyImageToClipboard(outcome.Image);
+                        string saved = outcome.SavedPath;
+                        if (saved != null)
+                            status = copied ? "已保存到 " + Path.GetFileName(saved) + "，并已复制" : "已保存到 " + Path.GetFileName(saved) + "（剪贴板暂不可用）";
+                        else
+                            status = copied ? "已复制截图" : "剪贴板暂不可用，请重试";
+                        AddClipImage(new Bitmap(outcome.Image), "截图");
+                    }
+                }
+                // Cancelled: keep whatever is already on the clipboard and leave the status line alone.
+            } catch (Exception) {
+                status = "截图失败，请重试";
+            } finally {
+                capturing = false;
+                if (status != null) { documentMeta.Text = status; ReportInBackground(status); }
+                if (!closing && !IsDisposed) {
+                    if (fromThisWindow && Visible) Activate();
+                    else GlobalHotkey.Focus(focusBefore);
+                }
+            }
+        }
+        // ---------- pinned clipboard images ----------
+        int ClipAvailable(Panel sidebar) {
+            // The footer label is docked at the bottom, so the last usable row starts 44px above it.
+            int bottom = sidebar.ClientSize.Height - 44 - 8;
+            return Math.Max(0, bottom - recentFiles.Top);
+        }
+        void LayoutSidebar(Panel sidebar) {
+            if (clipPanel == null) return;
+            int available = ClipAvailable(sidebar);
+            int panelHeight = clipPanelManual > 0 ? ClipTrayLayout.ClampPanel(clipPanelManual, available) : ClipTrayLayout.PanelHeight(available);
+            int recentHeight = ClipTrayLayout.RecentHeight(available, panelHeight);
+            if (recentFiles.Height != recentHeight) recentFiles.Height = recentHeight;
+            int panelTop = recentFiles.Top + recentHeight + (recentHeight > 0 ? ClipTrayLayout.Gap : 0);
+            clipPanel.SetBounds(12, panelTop, 164, panelHeight);
+            LayoutClipPanel(panelHeight);
+            if (clipSplitter != null) {
+                bool showSplitter = recentHeight > 0 && panelHeight > 0;
+                clipSplitter.Visible = showSplitter;
+                if (showSplitter) clipSplitter.SetBounds(12, panelTop - ClipTrayLayout.Gap, 164, ClipTrayLayout.Gap);
+            }
+        }
+        void LayoutClipPanel(int height) {
+            if (clipPanel == null) return;
+            bool heading = height >= 56;
+            clipHeading.Visible = heading;
+            clipClear.Visible = heading && clipItems.Count > 0;
+            int top = heading ? 22 : 0;
+            int buttonHeight = Math.Max(0, Math.Min(30, height - top));
+            clipPaste.SetBounds(0, top, 164, buttonHeight);
+            int stripTop = top + buttonHeight + 4;
+            int stripHeight = Math.Max(0, height - stripTop);
+            bool showStrip = stripHeight >= 28;
+            clipStrip.Visible = showStrip;
+            if (showStrip) clipStrip.SetBounds(0, stripTop, 164, stripHeight);
+            bool showEmpty = showStrip && clipItems.Count == 0;
+            clipEmpty.Visible = showEmpty;
+            if (showEmpty) clipEmpty.SetBounds(4, stripTop + 4, 156, 36);
+        }
+        void PasteClipboardImage() {
+            if (closing || IsDisposed) return;
+            Bitmap image = ReadClipboardImage();
+            if (image == null) { documentMeta.Text = "剪贴板里没有图片，可先截图或复制一张图片"; return; }
+            AddClipImage(image, "粘贴");
+        }
+        static Bitmap ReadClipboardImage() {
+            try {
+                if (!Clipboard.ContainsImage()) return null;
+                using (Image image = Clipboard.GetImage()) return image == null ? null : new Bitmap(image);
+            } catch (System.Runtime.InteropServices.ExternalException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+        void AddClipImage(Bitmap image, string source) {
+            if (image == null) return;
+            ClipItem item = new ClipItem { Image = image, Source = source, Time = DateTime.Now };
+            if (source == "截图") item.Name = "截图 " + item.Time.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture);
+            clipItems.Insert(0, item);
+            while (clipItems.Count > MaxClipItems) {
+                ClipItem dropped = clipItems[clipItems.Count - 1];
+                clipItems.RemoveAt(clipItems.Count - 1);
+                if (dropped == activeClip) activeClip = null;
+                ReleaseClipIfUnused(dropped);
+            }
+            ShowClipImage(item);
+        }
+        void RemoveClipImage(ClipItem item) {
+            if (item == null || !clipItems.Contains(item)) return;
+            clipItems.Remove(item);
+            if (item == activeClip) activeClip = null;
+            if (item == clipMenuTarget) clipMenuTarget = null;
+            ReleaseClipIfUnused(item);
+            RebuildClipStrip();
+            LayoutClipPanel(clipPanel.Height);
+            documentMeta.Text = "已从剪贴板图片中移除";
+        }
+        void ClearClipImages() {
+            ClipItem[] removed = clipItems.ToArray();
+            clipItems.Clear();
+            foreach (ClipItem item in removed) ReleaseClipIfUnused(item);
+            activeClip = null;
+            clipMenuTarget = null;
+            RebuildClipStrip();
+            LayoutClipPanel(clipPanel.Height);
+            documentMeta.Text = "已清空剪贴板图片";
+        }
+        void RebuildClipStrip() {
+            while (clipStrip.Controls.Count > 0) clipStrip.Controls[0].Dispose();
+            if (clipMenu == null) {
+                clipMenu = new ContextMenuStrip();
+                clipMenu.Items.Add("查看", null, delegate { ShowClipImage(clipMenuTarget); });
+                clipMenu.Items.Add("移除", null, delegate { RemoveClipImage(clipMenuTarget); });
+            }
+            foreach (ClipItem item in clipItems) {
+                ClipItem current = item;
+                var box = new PictureBox { Width = 76, Height = 76, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Cursor = Cursors.Hand, Image = item.Image, Margin = new Padding(2) };
+                box.AccessibleName = (item.Name ?? "剪贴板图片") + " · " + item.Image.Width + " × " + item.Image.Height;
+                imageTip.SetToolTip(box, (item.Name ?? item.Source) + " · " + item.Time.ToString("HH:mm:ss") + " · " + item.Image.Width + " × " + item.Image.Height + " 像素\r\n点击查看，右键移除");
+                box.Paint += delegate(object sender, PaintEventArgs e) {
+                    using (Pen pen = new Pen(Color.Black, current == activeClip ? 2 : 1)) e.Graphics.DrawRectangle(pen, 0, 0, box.Width - 1, box.Height - 1);
+                };
+                box.MouseDown += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Right) clipMenuTarget = current; };
+                box.Click += delegate { ShowClipImage(current); };
+                box.ContextMenuStrip = clipMenu;
+                clipStrip.Controls.Add(box);
+            }
+            clipEmpty.Visible = clipStrip.Visible && clipItems.Count == 0;
+        }
+        void ShowClipImage(ClipItem item) {
+            if (closing || IsDisposed || item == null || item.Image == null) return;
+            ImageTab tab = FindImageTab(null, item);
+            if (tab == activeImageTab && tab != null) return;
+            SelectImageTab(tab ?? AddImageTab(null, item));
+            SetPanMode(false);
+            ResetPageWheel();
+            pageJobs.Clear(); pageJobOrder.Clear(); pageJobsVersion = null;
+            retryTimer.Stop(); retryAttempts = 0; previewNotice = ""; showingCached = false;
+            generation++; documentEpoch++;
+            loadingPage = false;
+            flowResize.Stop(); currentFlow = null; flowWidth = -1;
+            currentPageResult = null; requestedPage = -1;
+            currentPath = "";
+            sourceIsText = false; fallbackText = ""; fallbackFixed = false; hexAvailable = hexExpanded = false;
+            hexToggle.Visible = false;
+            pageText = ""; showOriginalLayout = true;
+            Image old = picture.Image;
+            picture.Image = new Bitmap(item.Image);
+            if (old != null) old.Dispose();
+            picture.SetTextLayer(null);
+            pageCount = 1; currentPage = 0;
+            pageViewport.ResetDocument();
+            pageViewport.Configure(1, picture.Image.Size);
+            pageViewport.AutoScrollPosition = Point.Empty;
+            navigation.Visible = false; UpdatePageNavigation();
+            preview.Visible = false; picture.Visible = true; pageViewport.Visible = true; zoomTools.Visible = true;
+            fitPage = true; fitWidth = false; pageZoom = 1;
+            selectText.Text = "自适应预览";
+            selectText.Enabled = false;
+            copyContent.Enabled = false; copyImage.Enabled = true;
+            documentTitle.Text = item.Name ?? "剪贴板图片";
+            documentMeta.Text = item.Time.ToString("HH:mm:ss") + " · " + item.Image.Width + " × " + item.Image.Height + " 像素 · Ctrl+C 复制整张";
+            fileStats.Text = "剪贴板图片 · 仅保存在内存";
+            chart.SetData(new byte[0]);
+            details.Text = "来源：" + item.Source + "\r\n尺寸：" + item.Image.Width + " × " + item.Image.Height + " 像素\r\n时间：" + item.Time.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n说明：仅保存在内存中，退出程序后清除。";
+            cacheBanner.Visible = false;
+            UpdateFileNavigation();
+            activeClip = item;
+            ApplyPageView();
+            RebuildClipStrip();
+            LayoutClipPanel(clipPanel.Height);
+            if (picture.Visible) picture.Focus();
+        }
+        // The tray keeps the app — and its global shortcut — alive after the window is closed by accident.
+        void CreateTray() {
+            if (tray != null) return;
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("打开 FileLens", null, delegate { ShowFromTray(); });
+            trayScreenshot = (ToolStripMenuItem)menu.Items.Add("桌面截图", null, delegate { ShowFromTray(); StartScreenshot(); });
+            menu.Items.Add("更改截图快捷键…", null, delegate { ShowFromTray(); EditScreenshotShortcut(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("退出", null, delegate { ExitFromTray(); });
+            tray = new NotifyIcon();
+            tray.Icon = Icon != null ? Icon : SystemIcons.Application;
+            tray.Text = "FileLens 文件阅读";
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += delegate { ShowFromTray(); };
+            tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+            tray.Visible = true;
+        }
+        void HideToTray() {
+            Hide();
+            if (trayHintShown) return;
+            trayHintShown = true;
+            if (tray != null) tray.ShowBalloonTip(6000, "FileLens 正在后台运行",
+                (hotkeyRegistered ? "按 " + GlobalHotkey.ShortcutText(screenshotShortcut) + " 随时截图；" : "") + "双击托盘图标恢复窗口，右键可退出。", ToolTipIcon.Info);
+        }
+        void ShowFromTray() {
+            if (IsDisposed) return;
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (activeImageTab != null) imageTabs.ScrollControlIntoView(activeImageTab.Button.Parent);
+            LayoutPageImage();
+            Activate();
+            BringToFront();
+        }
+        void ExitFromTray() {
+            exiting = true;
+            Close();
+        }
+        // Hidden windows have no status line, so the outcome is reported through the tray instead.
+        void ReportInBackground(string message) {
+            if (tray == null || Visible || String.IsNullOrEmpty(message)) return;
+            tray.ShowBalloonTip(3000, "FileLens 截图", message, ToolTipIcon.None);
+        }
+        void UpdateScreenshotShortcutText() {
+            string chord = GlobalHotkey.ShortcutText(screenshotShortcut);
+            screenshot.Text = "桌面截图   " + chord;
+            screenshot.AccessibleName = "桌面截图 " + chord;
+            imageTip.SetToolTip(screenshot, chord + " · 右键更改截图快捷键");
+            trayScreenshot.ShortcutKeyDisplayString = chord;
+        }
+        void EditScreenshotShortcut() {
+            if (capturing || closing || editingScreenshotShortcut) return;
+            editingScreenshotShortcut = true;
+            try {
+                using (var dialog = new ScreenshotShortcutDialog(screenshotShortcut, ChangeScreenshotShortcut))
+                    dialog.ShowDialog(this);
+            } finally { editingScreenshotShortcut = false; }
+        }
+        internal string ChangeScreenshotShortcut(Keys candidate) {
+            if (!GlobalHotkey.IsScreenshotShortcut(candidate)) return "请选择可用的组合键，避开 FileLens 已有快捷键。";
+            if (candidate == screenshotShortcut && hotkeyRegistered) return null;
+            int newId = screenshotHotkeyId == FirstScreenshotHotkeyId ? SecondScreenshotHotkeyId : FirstScreenshotHotkeyId;
+            IntPtr handle = Handle;
+            if (!GlobalHotkey.TryRegisterScreenshot(handle, newId, candidate))
+                return GlobalHotkey.ShortcutText(candidate) + " 已被占用或由系统保留，请换一个。";
+            if (!GlobalHotkey.SaveScreenshotShortcut(screenshotSettingsKey, candidate)) {
+                GlobalHotkey.Unregister(handle, newId);
+                return "无法保存快捷键设置，请重试。";
+            }
+            UnregisterScreenshotHotkey();
+            screenshotShortcut = candidate;
+            screenshotHotkeyId = newId;
+            hotkeyHandle = handle;
+            hotkeyRegistered = true;
+            UpdateScreenshotShortcutText();
+            documentMeta.Text = "截图快捷键已设为 " + GlobalHotkey.ShortcutText(candidate);
+            return null;
+        }
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            RegisterScreenshotHotkey();
+        }
+        void RegisterScreenshotHotkey() {
+            if (hotkeyRegistered || !IsHandleCreated) return;
+            hotkeyHandle = Handle;
+            hotkeyRegistered = GlobalHotkey.TryRegisterScreenshot(hotkeyHandle, screenshotHotkeyId, screenshotShortcut);
+            if (!hotkeyRegistered && documentMeta != null && documentMeta.Text.Length > 0)
+                documentMeta.Text = "全局快捷键 " + GlobalHotkey.ShortcutText(screenshotShortcut) + " 不可用，可右键「桌面截图」更改";
+        }
+        void UnregisterScreenshotHotkey() {
+            if (!hotkeyRegistered) return;
+            hotkeyRegistered = false;
+            GlobalHotkey.Unregister(hotkeyHandle, screenshotHotkeyId);
+            hotkeyHandle = IntPtr.Zero;
+        }
+        protected override void OnHandleDestroyed(EventArgs e) {
+            UnregisterScreenshotHotkey();
+            base.OnHandleDestroyed(e);
+        }
+        protected override void WndProc(ref Message m) {
+            if (hotkeyRegistered && GlobalHotkey.IsHotkeyMessage(m.Msg, m.WParam, screenshotHotkeyId)) {
+                if (!editingScreenshotShortcut && Enabled) StartScreenshot();
+                return;
+            }
+            // WM_APP + 1 brings the hidden window back; the tray icon uses the same path.
+            if (m.Msg == ShowWindowMessage) { ShowFromTray(); return; }
+            base.WndProc(ref m);
+        }
         void UpdateDocument(string path, long length, byte[] data) {
             documentTitle.Text = Path.GetFileName(path);
             documentMeta.Text = "文件阅读  ·  " + File.GetLastWriteTime(path).ToString("yyyy.MM.dd HH:mm") + "  ·  只读";
@@ -1205,12 +1617,91 @@ namespace FileLens {
             panToggle.BackColor=enabled?Color.Black:Color.White;panToggle.ForeColor=enabled?Color.White:Color.Black;
             panToggle.FlatAppearance.MouseOverBackColor=panToggle.BackColor;panToggle.FlatAppearance.MouseDownBackColor=panToggle.BackColor;
         }
+        ImageTab FindImageTab(string path, ClipItem clip) {
+            return openImages.Find(delegate(ImageTab tab) {
+                return clip != null ? tab.Clip == clip : tab.Clip == null && String.Equals(tab.Path, path, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+        ImageTab AddImageTab(string path, ClipItem clip) {
+            string title = clip == null ? Path.GetFileName(path) : clip.Name ?? (clip.Source + " · " + clip.Time.ToString("HH:mm:ss"));
+            var button = ActionButton(title);
+            button.TextAlign = ContentAlignment.MiddleLeft;
+            button.SetBounds(0, 0, 144, 29);
+            var close = ActionButton("×");
+            close.SetBounds(button.Right, 0, 40, button.Height);
+            close.AccessibleName = "关闭图片标签 " + title;
+            var header = new Panel { Size = new Size(close.Right, close.Height), Margin = new Padding(0, 2, 5, 2) };
+            header.Controls.Add(button);
+            header.Controls.Add(close);
+            var tab = new ImageTab { Path = path, Clip = clip, Button = button, Close = close };
+            button.Click += delegate { ActivateImageTab(tab); };
+            close.Click += delegate { CloseImageTab(tab); };
+            imageTip.SetToolTip(button, path ?? title);
+            openImages.Add(tab);
+            imageTabs.Controls.Add(header);
+            imageTabs.Visible = true;
+            return tab;
+        }
+        void SelectImageTab(ImageTab tab) {
+            if (activeImageTab != null) {
+                activeImageTab.Button.BackColor = activeImageTab.Close.BackColor = paper;
+                activeImageTab.Button.AccessibleDescription = "切换到此图片";
+            }
+            activeImageTab = tab;
+            if (tab == null) return;
+            tab.Button.BackColor = tab.Close.BackColor = ink;
+            tab.Button.AccessibleDescription = "当前图片";
+            imageTabs.ScrollControlIntoView(tab.Button.Parent);
+        }
+        void ActivateImageTab(ImageTab tab) {
+            bool keepTabFocus = imageTabs.ContainsFocus;
+            if (tab != activeImageTab) {
+                if (tab.Clip != null) ShowClipImage(tab.Clip);
+                else LoadFile(tab.Path);
+            }
+            if (keepTabFocus) tab.Button.Focus();
+        }
+        void CloseImageTab(ImageTab tab) {
+            bool wasActive = tab == activeImageTab;
+            bool moveFocus = tab.Button.Parent.ContainsFocus;
+            int index = openImages.IndexOf(tab);
+            if (wasActive) SelectImageTab(null);
+            openImages.RemoveAt(index);
+            tab.Button.Parent.Dispose();
+            ReleaseClipIfUnused(tab.Clip);
+            imageTabs.Visible = openImages.Count > 0;
+            if (wasActive && openImages.Count > 0) ActivateImageTab(openImages[Math.Min(index, openImages.Count - 1)]);
+            else if (wasActive) {
+                activeClip = null;
+                clipStrip.Invalidate(true);
+                ResetFileLoading();
+                ResetFileView(null, 0);
+                documentTitle.Text = "打开文件，开始阅读";
+                documentMeta.Text = "文本、图片、PDF 与 Office 文件";
+                details.Text = "格式、内容识别与扩展名比较将在打开文件后显示。";
+                fileStats.Text = "尚未选择文件";
+                chart.SetData(new byte[0]);
+                SetPreviewText("", false);
+                UpdateFileNavigation();
+            }
+            if (moveFocus && openImages.Count > 0) (activeImageTab ?? openImages[Math.Min(index, openImages.Count - 1)]).Button.Focus();
+        }
+        void ReleaseClipIfUnused(ClipItem clip) {
+            if (clip != null && !clipItems.Contains(clip) && FindImageTab(null, clip) == null) clip.Image.Dispose();
+        }
         void LoadFile(string path) {
+            try { path = Path.GetFullPath(path); } catch (ArgumentException e) { whenAllowed(e); return; }
+            activeClip = null;
+            clipStrip.Invalidate(true);
+            SelectImageTab(FindImageTab(path, null));
+            ResetFileLoading();
+            LoadFileAttempt(path,0);
+            UpdateFileNavigation();
+        }
+        void ResetFileLoading() {
             SetPanMode(false);
             pageJobs.Clear();pageJobOrder.Clear();pageJobsVersion=null;
             retryTimer.Stop(); retryAttempts = 0;
-            LoadFileAttempt(path,0);
-            UpdateFileNavigation();
         }
         void RequestPage(int page) {
             if(page<0 || page>=pageCount)return;
@@ -1220,10 +1711,9 @@ namespace FileLens {
             retryTimer.Stop(); retryAttempts = 0; showingCached = false; cacheBanner.Visible = false;
             StartWorker(page);
         }
-        void LoadFileAttempt(string path, int page) {
+        void ResetFileView(string path, int page) {
             ResetPageWheel();documentEpoch++;pageViewport.ResetDocument();currentPageResult=null;requestedPage=-1;
             retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
-            try { path = Path.GetFullPath(path); } catch (ArgumentException e) { whenAllowed(e); return; }
             sourceIsText = false; fallbackText = "";fallbackFixed=false;hexAvailable=hexExpanded=false;hexToggle.Visible=false; loadingPage=false;
             flowResize.Stop(); currentFlow=null; flowWidth=-1;
             fitWidth=false; fitPage=true; pageZoom=1; pageViewport.AutoScrollPosition=Point.Empty; pageViewport.Visible=false; zoomTools.Visible=false;
@@ -1231,7 +1721,12 @@ namespace FileLens {
             pageText = ""; showOriginalLayout = true; selectText.Text = "自适应预览"; selectText.Enabled = false; copyContent.Enabled = false; copyImage.Enabled = false;
             generation++; currentPath = path; currentPage = page; pageCount = 0; navigation.Visible = false;ResetFind();UpdatePageNavigation();
             picture.Visible = false; if (picture.Image != null) { picture.Image.Dispose(); picture.Image = null; }
-            preview.Visible = true; SetPreviewText("正在读取文件，请稍候…",false); chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
+            preview.Visible = true;
+        }
+        void LoadFileAttempt(string path, int page) {
+            ResetFileView(path, page);
+            documentTitle.Text = Path.GetFileName(path);
+            SetPreviewText("正在读取文件，请稍候…",false); chart.SetData(new byte[0]); fileStats.Text = "正在读取…"; details.Text = "正在读取…"; documentMeta.Text = "正在生成预览并识别文字，首次转换可能需要一些时间…"; Refresh();
             try {
                 FileAttributes attrs = File.GetAttributes(path);
                 if ((attrs & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) != 0) throw new IOException("仅支持普通文件，不支持目录或链接。");
@@ -1247,6 +1742,10 @@ namespace FileLens {
                 UpdateDocument(path, length, data);
                 bool complete = length <= Limit;
                 Detection result = Detector.Identify(data, complete);
+                if (result.Mime.StartsWith("image/", StringComparison.Ordinal)) {
+                    SelectImageTab(FindImageTab(path, null) ?? AddImageTab(path, null));
+                    if (RestoreImageTabPreview(path, page)) return;
+                } else if (activeImageTab != null) SelectImageTab(null);
                 details.Text = "扩展名：" + (Path.GetExtension(path) == "" ? "（无）" : Path.GetExtension(path)) +
                     "\r\n内容识别：" + result.Name + "\r\nMIME：" + result.Mime + "\r\n比较：" + Detector.Match(result, Path.GetExtension(path)) + "";
                 if (result.Text) {
@@ -1278,6 +1777,13 @@ namespace FileLens {
                 if (e is IOException && (code == 32 || code == 33)) HandleLocked(page);
                 else whenAllowed(e);
             }
+        }
+        bool RestoreImageTabPreview(string path, int page) {
+            if (activeImageTab.CachedVersion == null || activeImageTab.CachedVersion != PreviewVersion(path)) return false;
+            CachedPreview cached = previewCache.Get(path, page);
+            if (cached == null || cached.Result == null || cached.SavedUtc != activeImageTab.CachedAt) return false;
+            ApplyWorkerResult(cached.Result);
+            return true;
         }
         static string PreviewVersion(string file) {
             try {
@@ -1343,6 +1849,7 @@ namespace FileLens {
             picture.ClearSelection();
             previous.Enabled = false; next.Enabled = false; copyContent.Enabled = false; selectText.Enabled = false; copyImage.Enabled = false;
             var job=GetPageJob(python,script,file,page);
+            string version = pageJobsVersion;
             job.Work.ContinueWith(task => {
                 if (IsDisposed || Disposing || closing) return;
                 try { BeginInvoke(new MethodInvoker(delegate {
@@ -1375,6 +1882,10 @@ namespace FileLens {
                 retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
                 bool visual = r.ContainsKey("preview") && !String.IsNullOrEmpty(Convert.ToString(r["preview"]));
                 if (visual || r.ContainsKey("text_preview") || sourceIsText) SavePreviewAt(r,page,job.RenderedUtc);
+                if (visual && activeImageTab != null && activeImageTab.Path == file && pageCount == 0) {
+                    activeImageTab.CachedVersion = version;
+                    activeImageTab.CachedAt = job.RenderedUtc;
+                }
                 if(visual)PrefetchPage(python,script,file,page,direction);
                 })); } catch (InvalidOperationException) {
                     if (!IsDisposed && !Disposing && !closing) throw;
@@ -1492,6 +2003,1031 @@ namespace FileLens {
             int code = e.HResult & 0xffff;
             details.Text = code == 32 || code == 33 ? "文件被其它应用独占，暂时无法读取。请在原应用中保存并关闭文件后重试。" : "无法读取文件：" + e.Message;
             ShowPreviewNotice(details.Text);
+        }
+    }
+
+    // Screenshot selection maths: screen pixels in, bitmap pixels out.
+    // Deliberately free of window state so the geometry can be tested headless.
+    sealed class ScreenshotShortcutDialog : Form {
+        readonly TextBox input = new TextBox { ReadOnly = true, AccessibleName = "截图快捷键" };
+        readonly Label error = new Label { AutoSize = true, MaximumSize = new Size(356, 0), AccessibleRole = AccessibleRole.Alert };
+        readonly Button save = new Button { Text = "保存" };
+        Keys shortcut;
+
+        public ScreenshotShortcutDialog(Keys current, Func<Keys, string> apply) {
+            Text = "更改截图快捷键";
+            Font = new Font("Microsoft YaHei UI", 9);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = MaximizeBox = MinimizeBox = false;
+            BackColor = Color.White;
+            ClientSize = new Size(392, 170);
+            var hint = new Label { Text = "字母或数字需搭配至少两个修饰键。\r\nF1–F11 可搭配一个修饰键（Ctrl、Alt 或 Shift）。", AutoSize = true, Location = new Point(16, 12) };
+            input.SetBounds(16, 52, 360, 24);
+            input.ShortcutsEnabled = false;
+            error.Location = new Point(16, 84);
+            var reset = new Button { Text = "恢复默认" };
+            var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel };
+            reset.SetBounds(16, 122, 88, 30);
+            cancel.SetBounds(208, 122, 80, 30);
+            save.SetBounds(296, 122, 80, 30);
+            reset.Click += delegate { SetShortcut(GlobalHotkey.DefaultScreenshotShortcut); input.Focus(); };
+            save.Click += delegate {
+                string message = apply(shortcut);
+                if (message == null) DialogResult = DialogResult.OK;
+                else { error.Text = message; input.Focus(); }
+            };
+            Controls.AddRange(new Control[] { hint, input, error, reset, cancel, save });
+            AcceptButton = save;
+            CancelButton = cancel;
+            SetShortcut(current);
+            ActiveControl = input;
+        }
+
+        void SetShortcut(Keys value) {
+            shortcut = value;
+            input.Text = GlobalHotkey.ShortcutText(value);
+            error.Text = "";
+            save.Enabled = true;
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (!input.Focused || (keyData & Keys.Modifiers) == Keys.None) return base.ProcessCmdKey(ref msg, keyData);
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Tab) return base.ProcessCmdKey(ref msg, keyData);
+            if (key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu) return true;
+            if (GlobalHotkey.IsScreenshotShortcut(keyData)) SetShortcut(keyData);
+            else {
+                save.Enabled = false;
+                error.Text = "这个组合键不可用，请换一个。";
+            }
+            return true;
+        }
+    }
+
+    // System-wide screenshot shortcut registration and foreground-window helpers.
+    static class GlobalHotkey {
+        public const int WmHotkey = 0x0312;
+        public const Keys DefaultScreenshotShortcut = Keys.Control | Keys.Shift | Keys.S;
+        const string ScreenshotShortcutValue = "ScreenshotShortcut";
+        const int ModAlt = 0x0001, ModControl = 0x0002, ModShift = 0x0004, ModNoRepeat = 0x4000;
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        static extern bool RegisterHotKey(IntPtr window, int id, int modifiers, int virtualKey);
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        static extern bool UnregisterHotKey(IntPtr window, int id);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr window);
+        public static bool IsScreenshotShortcut(Keys keys) {
+            Keys mods = keys & Keys.Modifiers;
+            if (mods == Keys.None || (mods & ~(Keys.Control | Keys.Alt | Keys.Shift)) != Keys.None) return false;
+            Keys key = keys & Keys.KeyCode;
+            if (key == Keys.F4 && (mods & Keys.Alt) != 0) return false;
+            if (keys == (Keys.Control | Keys.Shift | Keys.C) || keys == (Keys.Shift | Keys.F3)) return false;
+            if (key >= Keys.F1 && key <= Keys.F11) return true;
+            return mods != Keys.Control && mods != Keys.Alt && mods != Keys.Shift &&
+                ((key >= Keys.A && key <= Keys.Z) || (key >= Keys.D0 && key <= Keys.D9));
+        }
+        public static string ShortcutText(Keys keys) {
+            Keys key = keys & Keys.KeyCode;
+            return ((keys & Keys.Control) != 0 ? "Ctrl+" : "") + ((keys & Keys.Alt) != 0 ? "Alt+" : "") +
+                ((keys & Keys.Shift) != 0 ? "Shift+" : "") + (key >= Keys.D0 && key <= Keys.D9 ? ((int)key - (int)Keys.D0).ToString() : key.ToString());
+        }
+        public static Keys LoadScreenshotShortcut(string settingsKey) {
+            try {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(settingsKey)) {
+                    object value = key == null ? null : key.GetValue(ScreenshotShortcutValue);
+                    if (value is int && IsScreenshotShortcut((Keys)(int)value)) return (Keys)(int)value;
+                }
+            } catch (System.Security.SecurityException) {} catch (UnauthorizedAccessException) {} catch (IOException) {}
+            return DefaultScreenshotShortcut;
+        }
+        public static bool SaveScreenshotShortcut(string settingsKey, Keys keys) {
+            try {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(settingsKey))
+                    key.SetValue(ScreenshotShortcutValue, (int)keys, Microsoft.Win32.RegistryValueKind.DWord);
+                return true;
+            } catch (System.Security.SecurityException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (IOException) { return false; }
+        }
+        public static bool TryRegisterScreenshot(IntPtr window, int id, Keys keys) {
+            int modifiers = ((keys & Keys.Alt) != 0 ? ModAlt : 0) | ((keys & Keys.Control) != 0 ? ModControl : 0) | ((keys & Keys.Shift) != 0 ? ModShift : 0);
+            return TryRegister(window, id, modifiers | ModNoRepeat, (int)(keys & Keys.KeyCode));
+        }
+        public static bool TryRegister(IntPtr window, int id, int modifiers, int virtualKey) {
+            if (window == IntPtr.Zero) return false;
+            try { return RegisterHotKey(window, id, modifiers, virtualKey); }
+            catch (EntryPointNotFoundException) { return false; }
+            catch (DllNotFoundException) { return false; }
+        }
+        public static void Unregister(IntPtr window, int id) {
+            if (window == IntPtr.Zero) return;
+            try { UnregisterHotKey(window, id); }
+            catch (EntryPointNotFoundException) { }
+            catch (DllNotFoundException) { }
+        }
+        public static IntPtr ForegroundWindow() {
+            try { return GetForegroundWindow(); }
+            catch (EntryPointNotFoundException) { return IntPtr.Zero; }
+            catch (DllNotFoundException) { return IntPtr.Zero; }
+        }
+        public static bool Focus(IntPtr window) {
+            if (window == IntPtr.Zero) return false;
+            try { return SetForegroundWindow(window); }
+            catch (EntryPointNotFoundException) { return false; }
+            catch (DllNotFoundException) { return false; }
+        }
+        public static bool IsHotkeyMessage(int message, IntPtr wParam, int id) {
+            return message == WmHotkey && wParam.ToInt64() == id;
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern uint GetCurrentThreadId();
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool AttachThreadInput(uint attachThread, uint toThread, bool attach);
+        // A screenshot started from another app has no foreground rights; sharing input state for the call makes the overlay take focus.
+        public static bool ForceForeground(IntPtr window) {
+            if (window == IntPtr.Zero) return false;
+            uint processId;
+            uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out processId);
+            uint currentThread = GetCurrentThreadId();
+            bool attached = false;
+            try {
+                if (foregroundThread != 0 && foregroundThread != currentThread)
+                    attached = AttachThreadInput(currentThread, foregroundThread, true);
+                return SetForegroundWindow(window);
+            } finally {
+                if (attached) AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+    }
+    public static class CaptureGeometry {
+        // Both endpoints are pixels: dragging inside one pixel selects exactly that pixel.
+        public static Rectangle Normalize(Point first, Point last) {
+            return new Rectangle(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y),
+                Math.Abs(first.X - last.X) + 1, Math.Abs(first.Y - last.Y) + 1);
+        }
+        // Selection clipped to the snapshot; Rectangle.Empty when nothing overlaps.
+        public static Rectangle Clamp(Rectangle selection, Rectangle bounds) {
+            Rectangle hit = Rectangle.Intersect(selection, bounds);
+            return hit.Width <= 0 || hit.Height <= 0 ? Rectangle.Empty : hit;
+        }
+        // Screen coordinates to snapshot coordinates; bounds may start at a negative origin.
+        public static Rectangle ToBitmap(Rectangle selection, Rectangle bounds) {
+            return new Rectangle(selection.X - bounds.X, selection.Y - bounds.Y, selection.Width, selection.Height);
+        }
+        public static Rectangle Union(Rectangle[] monitors) {
+            if (monitors == null || monitors.Length == 0) return Rectangle.Empty;
+            Rectangle total = monitors[0];
+            for (int i = 1; i < monitors.Length; i++) total = Rectangle.Union(total, monitors[i]);
+            return total;
+        }
+        // Crops one frame; null when the selection misses the snapshot entirely.
+        public static Bitmap Crop(Bitmap snapshot, Rectangle selection, Rectangle bounds) {
+            if (snapshot == null) throw new ArgumentNullException("snapshot");
+            // Clip to the desktop first, translate, then clip to the frame: bounds may start at a negative origin.
+            Rectangle area = Rectangle.Intersect(ToBitmap(Clamp(selection, bounds), bounds), new Rectangle(Point.Empty, snapshot.Size));
+            if (area.Width <= 0 || area.Height <= 0) return null;
+            return snapshot.Clone(area, snapshot.PixelFormat);
+        }
+    }
+
+    // Long capture stitches a page that scrolls inside one fixed region: the rows that moved up
+    // are exactly the new rows at the bottom, so the offset between two frames is all that is needed.
+    public static class LongCaptureStitcher {
+        const int MinDistinctRows = 6;
+        // One hash per row, sampled every few pixels: enough to tell rows apart, cheap enough per tick.
+        public static uint[] RowSignature(Bitmap frame) {
+            if (frame == null) return new uint[0];
+            int width = frame.Width, height = frame.Height;
+            if (width <= 0 || height <= 0) return new uint[0];
+            if (frame.PixelFormat != PixelFormat.Format32bppArgb) {
+                using (var converted = new Bitmap(width, height, PixelFormat.Format32bppArgb))
+                using (var graphics = Graphics.FromImage(converted)) {
+                    graphics.DrawImage(frame, new Rectangle(0, 0, width, height));
+                    return RowSignature(converted);
+                }
+            }
+            int step = Math.Max(1, width / 96);
+            var signature = new uint[height];
+            BitmapData data = frame.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try {
+                int stride = data.Stride;
+                var buffer = new byte[stride * height];
+                System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buffer, 0, buffer.Length);
+                for (int y = 0; y < height; y++) {
+                    int row = y * stride;
+                    uint hash = 2166136261;
+                    for (int x = 0; x < width; x += step) {
+                        int offset = row + x * 4;
+                        hash = (hash ^ buffer[offset]) * 16777619;
+                        hash = (hash ^ buffer[offset + 1]) * 16777619;
+                        hash = (hash ^ buffer[offset + 2]) * 16777619;
+                    }
+                    signature[y] = hash;
+                }
+            } finally { frame.UnlockBits(data); }
+            return signature;
+        }
+        // Where the current frame sits inside the stitched canvas. Searching outwards from the
+        // previous position keeps repeating page content from being read as a jump in the wrong
+        // direction: of the two shifts that fit a line of equal rows, the smallest one wins.
+        public static int Locate(uint[] canvas, int filled, uint[] frame, int top, int maxShift) {
+            if (canvas == null || frame == null || frame.Length < 12) return top;
+            for (int d = 0; d <= maxShift; d++) {
+                if (d == 0) { if (Fits(canvas, filled, frame, top)) return top; continue; }
+                if (top - d >= 0 && Fits(canvas, filled, frame, top - d)) return top - d;
+                if (Fits(canvas, filled, frame, top + d)) return top + d;
+            }
+            return top;
+        }
+        // A frame fits when every row it can be checked against matches; rows past the end of the
+        // stitch are the ones that would be appended, so they are simply not verified yet.
+        static bool Fits(uint[] canvas, int filled, uint[] frame, int top) {
+            if (top < 0) return false;
+            int height = frame.Length;
+            int overlap = Math.Min(height, filled - top);
+            if (overlap < Math.Max(24, height / 2)) return false;
+            int allowed = AllowedMismatch(overlap), mismatched = 0;
+            for (int y = 0; y < overlap; y++) {
+                if (frame[y] == canvas[top + y]) continue;
+                if (++mismatched > allowed) return false;
+            }
+            return HasDistinctRows(canvas, top, overlap);
+        }
+        // Compressed images and antialiasing move a few pixels around; a stitch tolerates a handful.
+        static int AllowedMismatch(int rows) { return Math.Max(1, rows / 200); }
+        // A flat or repeating stretch of rows cannot prove a direction, so it is never stitched.
+        static bool HasDistinctRows(uint[] signature, int start, int count) {
+            int distinct = 1;
+            for (int i = start + 1; i < start + count && distinct < MinDistinctRows; i++)
+                if (signature[i] != signature[i - 1]) distinct++;
+            return distinct >= MinDistinctRows;
+        }
+    }
+
+    // Splits the sidebar's free space between the recent files list and the pinned image tray.
+    public static class ClipTrayLayout {
+        public const int MinPanel = 30, MaxPanel = 200, PreferredMinPanel = 96, RecentMinimum = 44, Gap = 8;
+        public static int PanelHeight(int available) {
+            if (available <= 0) return 0;
+            int ideal = Math.Max(PreferredMinPanel, Math.Min(MaxPanel, (int)Math.Round(available * 0.42)));
+            int keepRecent = available - RecentMinimum - Gap;
+            int panel = keepRecent >= MinPanel ? Math.Min(ideal, keepRecent) : Math.Max(MinPanel, available - Gap);
+            return Math.Min(available, Math.Max(MinPanel, panel));
+        }
+        public static int ClampPanel(int requested, int available) {
+            if (available <= 0) return 0;
+            int minimum = Math.Min(MinPanel, available);
+            int maximum = Math.Max(minimum, available - RecentMinimum - Gap);
+            return Math.Max(minimum, Math.Min(requested, maximum));
+        }
+        public static int RecentHeight(int available, int panel) {
+            return Math.Max(0, available - panel - Gap);
+        }
+    }
+
+    // The screenshot window is the only place that switches DPI awareness: capture coordinates,
+    // mouse coordinates and the frozen frame must all be physical pixels.
+    sealed class DpiAwarenessScope : IDisposable {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr GetThreadDpiAwarenessContext();
+        const int PerMonitorAwareV2 = -4;
+        IntPtr previous;
+        bool switched;
+        public DpiAwarenessScope() {
+            try {
+                previous = GetThreadDpiAwarenessContext();
+                switched = SetThreadDpiAwarenessContext(new IntPtr(PerMonitorAwareV2)) != IntPtr.Zero;
+            } catch (EntryPointNotFoundException) { switched = false; }
+            catch (DllNotFoundException) { switched = false; }
+        }
+        public void Dispose() {
+            if (!switched) return;
+            switched = false;
+            try { SetThreadDpiAwarenessContext(previous); } catch (EntryPointNotFoundException) {}
+        }
+    }
+
+    static class ScreenGeometry {
+        public static Rectangle VirtualDesktop() {
+            return CaptureGeometry.Union(MonitorBounds());
+        }
+        public static Rectangle[] MonitorBounds() {
+            return Array.ConvertAll(Screen.AllScreens, delegate(Screen screen) { return screen.Bounds; });
+        }
+    }
+
+    // Freezes one desktop frame, then lets the user drag a rectangle on it.
+    sealed class ScreenCaptureOverlay : Form {
+        public sealed class Outcome {
+            public Bitmap Image;
+            public string SavedPath;
+            public bool Long;
+            public bool Failed;
+            public bool LayoutChanged;
+        }
+        readonly Bitmap snapshot;
+        readonly Rectangle desktop;
+        readonly Rectangle[] monitors;
+        readonly Font labelFont = new Font("Microsoft YaHei UI", 9);
+        Point? anchor;
+        Point pointer;
+        bool dragging;
+        Bitmap capture;
+        Rectangle captureRect, saveButton, longButton, doneButton;
+        int hoverButton, pressedButton;
+        static string lastSaveDirectory;
+        // Long capture: the selection is keyed out so the page underneath keeps scrolling, and every
+        // frame that moved by a known number of rows is stitched onto a taller canvas.
+        // The user ends stretching explicitly; only the canvas limit stops it on its own.
+        const int LongMaxTicks = 3000;
+        static readonly Color LongKeyColor = Color.Fuchsia;
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int SetWindowLong(IntPtr window, int index, int value);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, int flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
+        bool longMode, longMoved, longResult;
+        // The hint bar is also the finish button: the region passes the mouse through, the bar does not.
+        Rectangle finishBar;
+        int finishHover;
+        bool finishPressed;
+        // A live card beside the frame shows the stitched image so far, top-anchored.
+        const int PreviewMinWidth = 150, PreviewMaxWidth = 720, PreviewMinHeight = 120, PreviewMaxHeight = 960;
+        Rectangle previewBox;
+        Bitmap longImage, longPrev;
+        internal System.Func<Bitmap> FrameSource = null;   // tests feed frames instead of the screen.
+        Rectangle longRegion;
+        int longTicks, longFilled, longLimit;
+        // One hash per stitched row, so a new frame can be placed against the whole stitch.
+        uint[] longCanvas;
+        uint[] longSignature;
+        System.Windows.Forms.Timer longTimer;
+        public Bitmap Result { get; private set; }
+        public string SavedPath { get; private set; }
+        public bool LayoutChanged { get; private set; }
+        internal bool HasCapture { get { return capture != null; } }
+        internal Rectangle SaveButtonBounds { get { return saveButton; } }
+        internal Rectangle DoneButtonBounds { get { return doneButton; } }
+        internal Rectangle LongButtonBounds { get { return longButton; } }
+        internal bool IsLongMode { get { return longMode; } }
+        internal Rectangle LongRegion { get { return longRegion; } }
+        internal int LongHeight { get { return longFilled; } }
+        internal bool LongResult { get { return longResult; } }
+        internal Rectangle FinishBarBounds { get { if (finishBar.IsEmpty && longMode) LayoutLongBar(); return finishBar; } }
+        internal Rectangle PreviewBounds { get { if (previewBox.IsEmpty && longMode) LayoutPreview(); return previewBox; } }
+        internal Bitmap PreviewSource { get { return longImage; } }
+        internal int CaptureHeight { get { return capture != null ? capture.Height : 0; } }
+        internal Rectangle CaptureRect { get { return captureRect; } }
+        internal Bitmap CaptureImage { get { return capture; } }
+
+        public ScreenCaptureOverlay(Bitmap snapshot, Rectangle desktop) : this(snapshot, desktop, new[] { desktop }) { }
+
+        internal ScreenCaptureOverlay(Bitmap snapshot, Rectangle desktop, Rectangle[] monitors) {
+            this.snapshot = snapshot;
+            this.desktop = desktop;
+            this.monitors = Array.ConvertAll(monitors, delegate(Rectangle monitor) { return CaptureGeometry.ToBitmap(monitor, desktop); });
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = desktop;
+            TopMost = true;
+            KeyPreview = true;
+            Cursor = Cursors.Cross;
+            BackColor = Color.Black;
+            Text = "FileLens 截图";
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        // Grabs the desktop before the overlay exists, so the frame never contains the overlay itself.
+        public static Outcome Run(IWin32Window owner) {
+            Outcome outcome = new Outcome();
+            using (new DpiAwarenessScope()) {
+                Rectangle[] monitors = ScreenGeometry.MonitorBounds();
+                Rectangle area = CaptureGeometry.Union(monitors);
+                if (area.Width <= 0 || area.Height <= 0) { outcome.Failed = true; return outcome; }
+                Bitmap frame;
+                try { frame = Grab(area); }
+                catch (Exception) { outcome.Failed = true; return outcome; }
+                try {
+                    using (var overlay = new ScreenCaptureOverlay(frame, area, monitors)) {
+                        frame = null;
+                        if (owner != null) overlay.ShowDialog(owner); else overlay.ShowDialog();
+                        outcome.Image = overlay.Result;
+                        outcome.SavedPath = overlay.SavedPath;
+                        outcome.Long = overlay.LongResult;
+                        outcome.LayoutChanged = overlay.LayoutChanged;
+                    }
+                } finally { if (frame != null) frame.Dispose(); }
+            }
+            return outcome;
+        }
+
+        internal static Bitmap Grab(Rectangle area) {
+            var frame = new Bitmap(area.Width, area.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try {
+                using (var graphics = Graphics.FromImage(frame))
+                    graphics.CopyFromScreen(area.Left, area.Top, 0, 0, area.Size, CopyPixelOperation.SourceCopy);
+                return frame;
+            } catch { frame.Dispose(); throw; }
+        }
+
+        Rectangle Selection() {
+            if (!anchor.HasValue) return Rectangle.Empty;
+            return CaptureGeometry.Clamp(CaptureGeometry.Normalize(anchor.Value, pointer), ClientRectangle);
+        }
+
+        // Started from another app, a plain Activate() is refused by the foreground rules, so the thread input is attached for the call.
+        protected override void OnShown(EventArgs e) {
+            base.OnShown(e);
+            GlobalHotkey.ForceForeground(Handle);
+            Activate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e) {
+            Graphics g = e.Graphics;
+            if (longMode) { PaintLongCapture(g); return; }
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.DrawImage(snapshot, new Rectangle(0, 0, snapshot.Width, snapshot.Height));
+            Rectangle selection = capture != null ? captureRect : Selection();
+            using (var dim = new SolidBrush(Color.FromArgb(112, 0, 0, 0))) {
+                if (selection.Width <= 0 || selection.Height <= 0) {
+                    g.FillRectangle(dim, ClientRectangle);
+                    DrawHint(g, "拖动鼠标选择区域 · 单击后可重新选择 · Esc 或右键取消");
+                } else {
+                    g.FillRectangle(dim, new Rectangle(0, 0, ClientSize.Width, selection.Top));
+                    g.FillRectangle(dim, new Rectangle(0, selection.Bottom, ClientSize.Width, Math.Max(0, ClientSize.Height - selection.Bottom)));
+                    g.FillRectangle(dim, new Rectangle(0, selection.Top, selection.Left, selection.Height));
+                    g.FillRectangle(dim, new Rectangle(selection.Right, selection.Top, Math.Max(0, ClientSize.Width - selection.Right), selection.Height));
+                    if (capture != null) g.DrawImage(capture, selection);
+                    else g.DrawImage(snapshot, selection, selection, GraphicsUnit.Pixel);
+                    using (var edge = new Pen(Color.White)) g.DrawRectangle(edge, selection.X, selection.Y, selection.Width - 1, selection.Height - 1);
+                    if (capture == null) DrawSize(g, selection);
+                    else if (longResult) DrawCaption(g, selection, capture.Width.ToString("N0") + " × " + capture.Height.ToString("N0") + " 像素 · 长图");
+                }
+            }
+            if (capture != null) {
+                DrawToolbar(g);
+            }
+        }
+
+        void DrawHint(Graphics g, string text) {
+            Size size = TextRenderer.MeasureText(text, labelFont);
+            int width = Math.Min(size.Width + 24, ClientSize.Width);
+            var box = new Rectangle(Math.Max(0, (ClientSize.Width - width) / 2), 24, width, size.Height + 12);
+            using (var back = new SolidBrush(Color.FromArgb(200, 0, 0, 0))) g.FillRectangle(back, box);
+            TextRenderer.DrawText(g, text, labelFont, box, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        void DrawSize(Graphics g, Rectangle selection) {
+            string text = selection.Width.ToString("N0") + " × " + selection.Height.ToString("N0");
+            Size size = TextRenderer.MeasureText(text, labelFont);
+            int left = Math.Max(0, Math.Min(selection.Left, ClientSize.Width - size.Width - 20));
+            int top = selection.Top - size.Height - 16;
+            if (top < 0) top = Math.Min(selection.Top + 8, Math.Max(0, ClientSize.Height - size.Height - 20));
+            var box = new Rectangle(left, top, size.Width + 16, size.Height + 8);
+            using (var back = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(back, box);
+            TextRenderer.DrawText(g, text, labelFont, box, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        void DrawCaption(Graphics g, Rectangle selection, string text) {
+            Size size = TextRenderer.MeasureText(text, labelFont);
+            int left = Math.Max(0, Math.Min(selection.Left, ClientSize.Width - size.Width - 20));
+            int top = selection.Top - size.Height - 16;
+            if (top < 0) top = Math.Min(selection.Top + 8, Math.Max(0, ClientSize.Height - size.Height - 20));
+            var box = new Rectangle(left, top, size.Width + 16, size.Height + 8);
+            using (var back = new SolidBrush(Color.FromArgb(210, 0, 0, 0))) g.FillRectangle(back, box);
+            TextRenderer.DrawText(g, text, labelFont, box, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        void LayoutToolbar(Rectangle selection, Point releasedAt) {
+            const int buttonHeight = 24, padding = 4, gap = 6, margin = 6;
+            // The virtual desktop can include gaps where the toolbar cannot be seen or clicked.
+            Rectangle display = ClientRectangle;
+            foreach (Rectangle monitor in monitors) {
+                if (monitor.Contains(releasedAt)) { display = Rectangle.Intersect(monitor, ClientRectangle); break; }
+            }
+            // A narrow monitor gets narrower buttons instead of a bar that runs off its edge.
+            int buttonWidth = Math.Min(48, Math.Max(20, (display.Width - padding * 2 - gap * 2) / 3 - padding));
+            int width = padding * 2 + buttonWidth * 3 + gap * 2;
+            int height = padding * 2 + buttonHeight;
+            int left = Math.Max(display.Left + padding, Math.Min(selection.Right - width, display.Right - width - padding));
+            int top = Math.Min(selection.Bottom, display.Bottom) + margin;
+            if (top + height > display.Bottom - padding) {
+                top = selection.Top - margin - height;
+                if (top < display.Top + padding) top = Math.Min(selection.Bottom - height - margin, display.Bottom - height - padding);
+            }
+            top = Math.Max(display.Top + padding, top);
+            saveButton = new Rectangle(left + padding, top + padding, buttonWidth, buttonHeight);
+            longButton = new Rectangle(saveButton.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
+            doneButton = new Rectangle(longButton.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
+        }
+
+        void DrawToolbar(Graphics g) {
+            Rectangle bar = Rectangle.Union(saveButton, doneButton);
+            bar.Inflate(4, 4);
+            using (var back = new SolidBrush(Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, Rectangle.Intersect(bar, ClientRectangle));
+            using (var edge = new Pen(Color.FromArgb(90, 255, 255, 255))) g.DrawRectangle(edge, bar.X, bar.Y, bar.Width - 1, bar.Height - 1);
+            DrawToolButton(g, saveButton, "保存", hoverButton == 1);
+            DrawToolButton(g, longButton, "长图", hoverButton == 2);
+            DrawToolButton(g, doneButton, "完成", hoverButton == 3);
+        }
+
+        void DrawToolButton(Graphics g, Rectangle bounds, string text, bool hot) {
+            if (!bounds.IntersectsWith(ClientRectangle)) return;
+            if (hot) using (var back = new SolidBrush(Color.White)) g.FillRectangle(back, bounds);
+            TextRenderer.DrawText(g, text, labelFont, bounds, hot ? Color.Black : Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        // ---------- long capture ----------
+        // While stitching, the window is keyed out so the page underneath stays live. The mouse is passed
+        // through by WM_NCHITTEST, not by WS_EX_TRANSPARENT, because the hint bar must stay clickable.
+        void ForwardLongWheel(Message m) {
+            long value = m.LParam.ToInt64();
+            Point screen = new Point((short)(value & 0xFFFF), (short)((value >> 16) & 0xFFFF));
+            IntPtr target = WindowFromPoint(screen);
+            if (target == IntPtr.Zero || target == Handle) {
+                // The pointer sat on the frame, the hint bar or the preview card: scroll the page
+                // in the middle of the captured region instead of dropping the wheel.
+                screen = new Point(desktop.X + longRegion.Left + longRegion.Width / 2,
+                    desktop.Y + longRegion.Top + longRegion.Height / 2);
+                target = WindowFromPoint(screen);
+                if (target == IntPtr.Zero || target == Handle) return;
+            }
+            SendMessage(target, m.Msg, m.WParam, m.LParam);
+        }
+        void EnableLongPassThrough() {
+            if (!IsHandleCreated) return;
+            int style = GetWindowLong(Handle, -20);
+            SetWindowLong(Handle, -20, (style | 0x00080000) & ~0x00000020);   // WS_EX_LAYERED, not WS_EX_TRANSPARENT
+            SetLayeredWindowAttributes(Handle, (uint)(LongKeyColor.ToArgb() & 0x00FFFFFF), 255, 0x00000001);   // LWA_COLORKEY
+        }
+        void DisableLongPassThrough() {
+            if (!IsHandleCreated) return;
+            int style = GetWindowLong(Handle, -20);
+            SetWindowLong(Handle, -20, style & ~0x00000020);
+            // LWA_ALPHA restores the window's own opacity, which tests lower to stay invisible.
+            byte alpha = (byte)Math.Max(1, Math.Min(255, Math.Round(Opacity * 255)));
+            SetLayeredWindowAttributes(Handle, 0, alpha, 0x00000002);
+        }
+        void StartLongCapture() {
+            if (capture == null || longMode) return;
+            longRegion = captureRect;
+            // Rows are capped by count and by total pixels: 40M pixels is about 160 MB of canvas.
+            int rows = Math.Min(32000, Math.Min(capture.Height * 60, Math.Max(capture.Height, 40000000 / Math.Max(1, capture.Width))));
+            longLimit = Math.Max(capture.Height, rows);
+            longImage = new Bitmap(capture.Width, longLimit, PixelFormat.Format32bppPArgb);
+            using (var canvas = Graphics.FromImage(longImage)) canvas.DrawImage(capture, new Rectangle(0, 0, capture.Width, capture.Height));
+            longCanvas = new uint[longLimit];
+            longFilled = capture.Height;
+            longMoved = false;
+            longResult = false;
+            longTicks = 0;
+            longSignature = null;
+            if (longPrev != null) { longPrev.Dispose(); longPrev = null; }
+            longPrev = FrameSource != null ? FrameSource() : GrabRegion();
+            if (longPrev != null) {
+                longSignature = LongCaptureStitcher.RowSignature(longPrev);
+                // The canvas is seeded from the first live frame: it is the same page area the
+                // frozen crop shows, and it is what every later frame is measured against.
+                Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
+                longPrev.Dispose();
+                longPrev = null;
+            }
+            longMode = true;
+            hoverButton = 0;
+            pressedButton = 0;
+            finishHover = 0;
+            finishPressed = false;
+            Cursor = Cursors.Default;
+            LayoutLongBar();
+            previewBox = Rectangle.Empty;
+            LayoutPreview();
+            EnableLongPassThrough();
+            // The seed frame is taken once the overlay lets the page through: the frozen crop on
+            // screen before that is the overlay's own drawing, not the pixels being measured.
+            if (longPrev == null) {
+                longPrev = FrameSource != null ? FrameSource() : GrabRegion();
+                if (longPrev != null) {
+                    longSignature = LongCaptureStitcher.RowSignature(longPrev);
+                    Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
+                    longPrev.Dispose();
+                    longPrev = null;
+                }
+            }
+            if (longTimer == null) {
+                longTimer = new System.Windows.Forms.Timer();
+                longTimer.Interval = 120;
+                longTimer.Tick += delegate { TickLongCapture(); };
+            }
+            longTimer.Start();
+            Invalidate();
+        }
+        Bitmap GrabRegion() {
+            try { return Grab(new Rectangle(longRegion.X + desktop.X, longRegion.Y + desktop.Y, longRegion.Width, longRegion.Height)); }
+            catch (Exception) { return null; }
+        }
+        internal void TickLongCapture() {
+            if (!longMode) return;
+            longTicks++;
+            Bitmap frame = FrameSource != null ? FrameSource() : GrabRegion();
+            if (frame == null) { FinishLongCapture(); return; }
+            uint[] signature = LongCaptureStitcher.RowSignature(frame);
+            if (longCanvas != null && longImage != null && longSignature != null) {
+                int top = longFilled - longRegion.Height;
+                int located = LongCaptureStitcher.Locate(longCanvas, longFilled, signature, top, longRegion.Height - 12);
+                if (located > top) {
+                    int fresh = Math.Min(located - top, longLimit - longFilled);
+                    if (fresh > 0) {
+                        int source = longFilled - located;
+                        using (var canvas = Graphics.FromImage(longImage))
+                            canvas.DrawImage(frame, new Rectangle(0, longFilled, longRegion.Width, fresh),
+                                new Rectangle(0, source, longRegion.Width, fresh), GraphicsUnit.Pixel);
+                        Array.Copy(signature, source, longCanvas, longFilled, fresh);
+                        longFilled += fresh;
+                    }
+                    longMoved = true;
+                } else if (located < top) {
+                    // Scrolling back takes rows away again, so the stitch gets shorter instead of padded.
+                    longFilled = located + longRegion.Height;
+                    longMoved = true;
+                }
+            }
+            frame.Dispose();
+            if (longPrev != null) { longPrev.Dispose(); longPrev = null; }
+            longSignature = signature;
+            LayoutLongBar();
+            Invalidate();
+            // A pause is not an ending: stitching stops when the user says so.
+            if (longFilled >= longLimit || longTicks >= LongMaxTicks) FinishLongCapture();
+        }
+        void PaintLongCapture(Graphics g) {
+            // Everything but the frame is keyed out, so the page stays live and keeps scrolling.
+            g.Clear(LongKeyColor);
+            // The frame sits strictly outside the captured region, otherwise it would be stitched in.
+            // Two tones, because the page under the frame may be white or dark.
+            Rectangle outer = longRegion; outer.Inflate(6, 6);
+            using (var dark = new Pen(Color.Black, 6)) g.DrawRectangle(dark, outer.X, outer.Y, outer.Width - 1, outer.Height - 1);
+            using (var light = new Pen(Color.White, 2)) g.DrawRectangle(light, outer.X, outer.Y, outer.Width - 1, outer.Height - 1);
+            // Corner brackets read clearly on a white page and on a dark editor.
+            const int tick = 26, gap = 10;
+            using (var dark = new Pen(Color.Black, 6))
+            using (var light = new Pen(Color.White, 2)) {
+                DrawCorner(g, dark, longRegion.Left - gap, longRegion.Top - gap, -1, -1, tick);
+                DrawCorner(g, dark, longRegion.Right + gap, longRegion.Top - gap, 1, -1, tick);
+                DrawCorner(g, dark, longRegion.Left - gap, longRegion.Bottom + gap, -1, 1, tick);
+                DrawCorner(g, dark, longRegion.Right + gap, longRegion.Bottom + gap, 1, 1, tick);
+                DrawCorner(g, light, longRegion.Left - gap, longRegion.Top - gap, -1, -1, tick);
+                DrawCorner(g, light, longRegion.Right + gap, longRegion.Top - gap, 1, -1, tick);
+                DrawCorner(g, light, longRegion.Left - gap, longRegion.Bottom + gap, -1, 1, tick);
+                DrawCorner(g, light, longRegion.Right + gap, longRegion.Bottom + gap, 1, 1, tick);
+            }
+            LayoutLongBar();
+            bool hot = finishHover != 0;
+            using (var back = new SolidBrush(hot ? Color.White : Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, finishBar);
+            using (var edge = new Pen(Color.FromArgb(120, 255, 255, 255))) g.DrawRectangle(edge, finishBar.X, finishBar.Y, finishBar.Width - 1, finishBar.Height - 1);
+            TextRenderer.DrawText(g, LongBarText(), labelFont, finishBar, hot ? Color.Black : Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            LayoutPreview();
+            DrawPreview(g);
+        }
+        // Beside the frame when there is room, folded onto its corner when the region fills the screen.
+        // The card keeps the region's aspect ratio so the stitch reads like the page it came from.
+        void LayoutPreview() {
+            previewBox = Rectangle.Empty;
+            if (longImage == null) return;
+            // The card takes the free band beside the frame, so the stitch is judged at the largest
+            // size the display allows instead of a fixed thumbnail.
+            const int margin = 12, side = 14;
+            int rightRoom = ClientSize.Width - margin - (longRegion.Right + side);
+            int leftRoom = longRegion.Left - side - margin;
+            int room = Math.Max(rightRoom, leftRoom);
+            if (room < PreviewMinWidth) return;   // the frame fills the width
+            int maxHeight = Math.Min(PreviewMaxHeight, ClientSize.Height - margin * 2);
+            if (maxHeight < PreviewMinHeight) return;
+            int width = Math.Min(PreviewMaxWidth, room);
+            // The card is as tall as the stitch it shows, so it never leaves a large empty box
+            // under the pixels; once the stitch outgrows the display the card stops and scales down.
+            int rows = Math.Min(longFilled, longImage.Height);
+            Size caption = TextRenderer.MeasureText("预览 · 0 像素", labelFont);
+            int contentWidth = Math.Max(1, width - 6);
+            int drawn = rows > 0 ? (int)Math.Ceiling(rows * (double)contentWidth / longImage.Width) : 0;
+            int height = Math.Min(maxHeight, Math.Max(PreviewMinHeight, caption.Height + 2 + 3 + drawn));
+            int left = rightRoom >= leftRoom ? longRegion.Right + side : longRegion.Left - side - width;
+            int top = margin;
+            previewBox = new Rectangle(left, top, width, height);
+            if (!finishBar.IsEmpty && previewBox.IntersectsWith(finishBar)) {
+                int above = finishBar.Top - 8 - height;
+                if (above >= margin) previewBox.Y = above;
+                else previewBox.Height = Math.Max(PreviewMinHeight, finishBar.Top - 8 - previewBox.Top);
+            }
+        }
+        // The whole stitch so far, however tall it has grown, shrunk to fit and anchored at the top
+        // so new rows always appear at the bottom edge of the card.
+        void DrawPreview(Graphics g) {
+            if (previewBox.IsEmpty || longImage == null) return;
+            Rectangle area = previewBox;
+            using (var back = new SolidBrush(Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, area);
+            using (var edge = new Pen(Color.FromArgb(140, 255, 255, 255))) g.DrawRectangle(edge, area.X, area.Y, area.Width - 1, area.Height - 1);
+            int rows = Math.Min(longFilled, longImage.Height);
+            if (rows <= 0) return;
+            // The caption owns its own band, so it never sits on top of the pixels being judged.
+            string caption = "预览 · " + rows.ToString("N0") + " 像素";
+            Size size = TextRenderer.MeasureText(caption, labelFont);
+            var head = new Rectangle(area.X + 3, area.Y + 3, area.Width - 6, size.Height + 2);
+            TextRenderer.DrawText(g, caption, labelFont, head, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            Rectangle inner = new Rectangle(area.X + 3, head.Bottom, area.Width - 6, area.Bottom - 3 - head.Bottom);
+            if (inner.Width < 8 || inner.Height < 8) return;
+            double scale = Math.Min((double)inner.Width / longImage.Width, (double)inner.Height / rows);
+            int width = Math.Max(1, (int)Math.Round(longImage.Width * scale));
+            int target = Math.Max(1, (int)Math.Round(rows * scale));
+            var smooth = g.InterpolationMode;
+            var offset = g.PixelOffsetMode;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.DrawImage(longImage, new Rectangle(inner.X + (inner.Width - width) / 2, inner.Y, width, target), new Rectangle(0, 0, longImage.Width, rows), GraphicsUnit.Pixel);
+            g.InterpolationMode = smooth;
+            g.PixelOffsetMode = offset;
+        }
+        string LongBarText() {
+            return longMoved
+                ? "长图 · 已拼接 " + longFilled.ToString("N0") + " 像素 · 上下滚动，点这里或按空格结束"
+                : "长图 · 现在滚动页面，点这里或按空格结束";
+        }
+        // Clear of the six-pixel band, so the bar and the frame never read as one shape.
+        void LayoutLongBar() {
+            Size size = TextRenderer.MeasureText(LongBarText(), labelFont);
+            int width = Math.Min(size.Width + 24, Math.Max(120, Math.Min(ClientSize.Width, longRegion.Width + 160)));
+            var box = new Rectangle(longRegion.Left, longRegion.Bottom + 14, width, size.Height + 10);
+            if (box.Bottom > ClientSize.Height - 4) box.Y = longRegion.Top - box.Height - 14;
+            box.X = Math.Max(0, Math.Min(box.X, Math.Max(0, ClientSize.Width - box.Width)));
+            finishBar = box;
+        }
+        // One L-shaped bracket, drawn outwards from (x, y) in the direction of (dx, dy).
+        static void DrawCorner(Graphics g, Pen pen, int x, int y, int dx, int dy, int length) {
+            g.DrawLine(pen, x, y, x + dx * length, y);
+            g.DrawLine(pen, x, y, x, y + dy * length);
+        }
+
+        internal void StopLongTimer() {
+            if (longTimer != null) { longTimer.Stop(); longTimer.Dispose(); longTimer = null; }
+        }
+        void CleanupLongState() {
+            StopLongTimer();
+            if (longImage != null) { longImage.Dispose(); longImage = null; }
+            if (longPrev != null) { longPrev.Dispose(); longPrev = null; }
+            longSignature = null;
+            longMode = false;
+            longMoved = false;
+            finishBar = Rectangle.Empty;
+            finishHover = 0;
+            finishPressed = false;
+            previewBox = Rectangle.Empty;
+            longFilled = 0;
+            longCanvas = null;
+            longTicks = 0;
+        }
+        void FinishLongCapture() {
+            if (!longMode) return;
+            StopLongTimer();
+            Bitmap tall = null;
+            try {
+                int height = Math.Min(longFilled, longImage.Height);
+                if (height > 0) tall = longImage.Clone(new Rectangle(0, 0, longImage.Width, height), PixelFormat.Format32bppPArgb);
+            } catch (Exception) { tall = null; }
+            CleanupLongState();
+            DisableLongPassThrough();
+            Cursor = Cursors.Cross;
+            Activate();
+            if (tall == null) { if (capture != null) { capture.Dispose(); capture = null; } Invalidate(); return; }
+            if (capture != null) { capture.Dispose(); capture = null; }
+            capture = tall;
+            longResult = true;
+            hoverButton = 0;
+            pressedButton = 0;
+            captureRect = FitPreview(tall.Size);
+            LayoutToolbar(captureRect, new Point(captureRect.X + captureRect.Width / 2, captureRect.Y + captureRect.Height / 2));
+            Invalidate();
+        }
+        // A tall image is shown scaled to the display, but saving and copying always use its real pixels.
+        Rectangle FitPreview(Size size) {
+            Rectangle display = ClientRectangle;
+            var center = new Point(longRegion.X + longRegion.Width / 2, longRegion.Y + longRegion.Height / 2);
+            foreach (Rectangle monitor in monitors) if (monitor.Contains(center)) { display = Rectangle.Intersect(monitor, ClientRectangle); break; }
+            int maxWidth = Math.Max(64, display.Width - 80), maxHeight = Math.Max(64, display.Height - 160);
+            double scale = Math.Min(1.0, Math.Min((double)maxWidth / Math.Max(1, size.Width), (double)maxHeight / Math.Max(1, size.Height)));
+            int width = Math.Max(1, (int)Math.Round(size.Width * scale)), height = Math.Max(1, (int)Math.Round(size.Height * scale));
+            return new Rectangle(display.Left + (display.Width - width) / 2, display.Top + (display.Height - height) / 2, width, height);
+        }
+
+        // Saves by extension; the dialog is the only part that needs a desktop.
+        internal static bool SaveImage(Bitmap image, string path, out string error) {
+            error = null;
+            if (image == null) { error = "没有可保存的图像"; return false; }
+            if (String.IsNullOrEmpty(path)) { error = "没有选择文件"; return false; }
+            try {
+                System.Drawing.Imaging.ImageFormat format = System.Drawing.Imaging.ImageFormat.Png;
+                string extension = Path.GetExtension(path).ToLowerInvariant();
+                if (extension == ".jpg" || extension == ".jpeg") format = System.Drawing.Imaging.ImageFormat.Jpeg;
+                else if (extension == ".bmp") format = System.Drawing.Imaging.ImageFormat.Bmp;
+                image.Save(path, format);
+                return true;
+            } catch (Exception e) { error = e.Message; return false; }
+        }
+
+        void SaveCapture() {
+            if (capture == null) return;
+            string folder = String.IsNullOrEmpty(lastSaveDirectory) ? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) : lastSaveDirectory;
+            using (var dialog = new SaveFileDialog()) {
+                dialog.Title = "保存截图";
+                dialog.Filter = "PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg|BMP 图片 (*.bmp)|*.bmp";
+                dialog.FilterIndex = 1;
+                dialog.DefaultExt = "png";
+                dialog.AddExtension = true;
+                dialog.OverwritePrompt = true;
+                dialog.FileName = "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                if (!String.IsNullOrEmpty(folder)) dialog.InitialDirectory = folder;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                string error;
+                if (!SaveImage(capture, dialog.FileName, out error)) {
+                    MessageBox.Show(this, "保存失败：" + error, "FileLens 截图", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                lastSaveDirectory = Path.GetDirectoryName(dialog.FileName);
+                SavedPath = dialog.FileName;
+            }
+            FinishCapture();
+        }
+
+        void FinishCapture() {
+            if (capture == null) return;
+            Result = capture;
+            capture = null;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        void DiscardCapture() {
+            if (capture == null) return;
+            capture.Dispose();
+            capture = null;
+            longResult = false;
+            captureRect = Rectangle.Empty;
+            hoverButton = 0;
+            pressedButton = 0;
+            Cursor = Cursors.Cross;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e) {
+            if (longMode) {
+                if (e.Button == MouseButtons.Left && FinishBarBounds.Contains(e.Location)) { finishPressed = true; Invalidate(); }
+                return;
+            }
+            if (e.Button == MouseButtons.Right) { Cancel(); return; }
+            if (e.Button != MouseButtons.Left) { base.OnMouseDown(e); return; }
+            if (capture != null) {
+                if (saveButton.Contains(e.Location)) { pressedButton = 1; Invalidate(); return; }
+                if (longButton.Contains(e.Location)) { pressedButton = 2; Invalidate(); return; }
+                if (doneButton.Contains(e.Location)) { pressedButton = 3; Invalidate(); return; }
+                // Anywhere else starts a fresh selection over the frozen frame.
+                DiscardCapture();
+            }
+            anchor = e.Location;
+            pointer = e.Location;
+            dragging = true;
+            Capture = true;
+            Invalidate();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) {
+            base.OnMouseMove(e);
+            if (longMode) {
+                int hot = FinishBarBounds.Contains(e.Location) ? 1 : 0;
+                Cursor = hot != 0 ? Cursors.Hand : Cursors.Default;
+                if (hot != finishHover) { finishHover = hot; Invalidate(); }
+                return;
+            }
+            if (capture != null) {
+                int hot = saveButton.Contains(e.Location) ? 1 : longButton.Contains(e.Location) ? 2 : doneButton.Contains(e.Location) ? 3 : 0;
+                Cursor = hot != 0 ? Cursors.Hand : Cursors.Cross;
+                if (hot != hoverButton) { hoverButton = hot; Invalidate(); }
+                return;
+            }
+            if (!dragging) return;
+            pointer = e.Location;
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) {
+            base.OnMouseUp(e);
+            if (longMode) {
+                bool pressed = finishPressed;
+                finishPressed = false;
+                if (pressed && e.Button == MouseButtons.Left && FinishBarBounds.Contains(e.Location)) FinishLongCapture();
+                return;
+            }
+            if (capture != null) {
+                int pressed = pressedButton;
+                pressedButton = 0;
+                if (pressed != 0 && e.Button == MouseButtons.Left) {
+                    Rectangle bounds = pressed == 1 ? saveButton : pressed == 2 ? longButton : doneButton;
+                    if (bounds.Contains(e.Location)) {
+                        if (pressed == 1) SaveCapture();
+                        else if (pressed == 2) StartLongCapture();
+                        else FinishCapture();
+                    } else Invalidate();
+                }
+                return;
+            }
+            if (!dragging || e.Button != MouseButtons.Left) return;
+            dragging = false;
+            if (Capture) Capture = false;
+            if (!anchor.HasValue) return;
+            Rectangle selection = CaptureGeometry.Clamp(CaptureGeometry.Normalize(anchor.Value, e.Location), ClientRectangle);
+            anchor = null;
+            if (selection.Width <= 0 || selection.Height <= 0) { Invalidate(); return; }
+            if (selection.Width == 1 && selection.Height == 1) { Invalidate(); return; }   // a click keeps the frame open
+            Bitmap crop = CaptureGeometry.Crop(snapshot, new Rectangle(selection.X + desktop.X, selection.Y + desktop.Y, selection.Width, selection.Height), desktop);
+            if (crop == null) { Invalidate(); return; }
+            // Freeze the pixels and offer save/done instead of closing right away.
+            capture = crop;
+            captureRect = selection;
+            hoverButton = 0;
+            LayoutToolbar(selection, e.Location);
+            Invalidate();
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e) {
+            base.OnMouseCaptureChanged(e);
+            if (dragging && !Capture) Cancel();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e) {
+            if (longMode && (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)) { e.Handled = true; e.SuppressKeyPress = true; FinishLongCapture(); return; }
+            if (e.KeyCode == Keys.Escape) { e.Handled = true; e.SuppressKeyPress = true; Cancel(); return; }
+            if (capture != null && e.KeyCode == Keys.Enter) { e.Handled = true; e.SuppressKeyPress = true; FinishCapture(); return; }
+            base.OnKeyDown(e);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+            if (longMode && (keyData == Keys.Escape || keyData == Keys.Space || keyData == Keys.Enter)) { FinishLongCapture(); return true; }
+            if (keyData == Keys.Escape) { Cancel(); return true; }
+            if (capture != null) {
+                if (keyData == Keys.Enter) { FinishCapture(); return true; }
+                if (keyData == (Keys.Control | Keys.S)) { SaveCapture(); return true; }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void WndProc(ref Message m) {
+            // The wheel goes to the window with focus, and the frame keeps focus so Esc works:
+            // hand the wheel to whatever sits under the pointer instead of swallowing it.
+            if (longMode && (m.Msg == 0x020A || m.Msg == 0x020E)) {
+                ForwardLongWheel(m);
+                return;
+            }
+            if (m.Msg == 0x0084 && longMode) {   // WM_NCHITTEST: the region clicks through, the bar does not
+                long value = m.LParam.ToInt64();
+                Point screen = new Point((short)(value & 0xFFFF), (short)((value >> 16) & 0xFFFF));
+                m.Result = FinishBarBounds.Contains(PointToClient(screen)) ? (IntPtr)1 : (IntPtr)(-1);   // HTCLIENT : HTTRANSPARENT
+                return;
+            }
+            if (m.Msg == 0x007E) { LayoutChanged = true; Cancel(); return; }   // WM_DISPLAYCHANGE
+            if (m.Msg == 0x02E0 || m.Msg == 0x02E3) { m.Result = IntPtr.Zero; return; }   // keep the frozen frame in physical pixels
+            base.WndProc(ref m);
+        }
+
+        void Cancel() {
+            dragging = false;
+            if (Capture) Capture = false;
+            anchor = null;
+            if (capture != null) { capture.Dispose(); capture = null; }
+            if (longMode) { CleanupLongState(); DisableLongPassThrough(); }
+            pressedButton = 0;
+            if (IsDisposed) return;
+            DialogResult = DialogResult.Cancel;
+            Close();
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                labelFont.Dispose();
+                if (snapshot != null) snapshot.Dispose();
+                if (capture != null) { capture.Dispose(); capture = null; }
+                CleanupLongState();
+            }
+            base.Dispose(disposing);
         }
     }
 }
