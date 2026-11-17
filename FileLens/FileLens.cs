@@ -2677,8 +2677,10 @@ namespace FileLens {
             // The same one pixel rim an ordinary selection draws, moved a pixel outside the region so it
             // is never stitched into the long image. Nothing dims the page here, so the rim carries a dark
             // backing hairline: white on a dark page, black on a white one, a clean edge on either.
-            using (var edge = new Pen(Color.White)) g.DrawRectangle(edge, longRegion.X - 1, longRegion.Y - 1, longRegion.Width + 2, longRegion.Height + 2);
-            using (var shade = new Pen(Color.Black)) g.DrawRectangle(shade, longRegion.X - 2, longRegion.Y - 2, longRegion.Width + 4, longRegion.Height + 4);
+            // DrawRectangle spans width + 1 pixels, so + 1 puts the right and bottom edges one
+            // pixel outside the region too: the rim hugs the region on all four sides.
+            using (var edge = new Pen(Color.White)) g.DrawRectangle(edge, longRegion.X - 1, longRegion.Y - 1, longRegion.Width + 1, longRegion.Height + 1);
+            using (var shade = new Pen(Color.Black)) g.DrawRectangle(shade, longRegion.X - 2, longRegion.Y - 2, longRegion.Width + 3, longRegion.Height + 3);
             LayoutLongBar();
             bool hot = finishHover != 0;
             using (var back = new SolidBrush(hot ? Color.White : Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, finishBar);
