@@ -419,6 +419,12 @@ class ScreenshotTests {
      overlay.DrawToBitmap(shot,new Rectangle(0,0,900,600));
      Check(shot.GetPixel(card.Left+card.Width/2,card.Top+card.Height-6).ToArgb()!=Color.Fuchsia.ToArgb(),"the live preview paints the stitch, not the key colour");
      Check(shot.GetPixel(card.Left-6,card.Top+8).ToArgb()==Color.Fuchsia.ToArgb(),"the area between frame and preview stays transparent");
+     // The long frame is the ordinary thin outline, not a wide band with corner brackets.
+     var region=overlay.LongRegion;
+     Check(shot.GetPixel(region.Left-1,region.Top+region.Height/2).ToArgb()==Color.White.ToArgb(),"the long frame is a thin white outline on the region edge");
+     Check(shot.GetPixel(region.Left-2,region.Top+region.Height/2).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame is one pixel wide, just like an ordinary selection");
+     Check(shot.GetPixel(region.Left-4,region.Top+region.Height/2).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame stays thin, so the page keeps showing around it");
+     Check(shot.GetPixel(region.Left-7,region.Top).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame draws no bracket outside the corner");
     }
     Post(overlay.Handle,0x0100,0x20,IntPtr.Zero);
     Application.DoEvents();

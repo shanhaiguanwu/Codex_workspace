@@ -2674,24 +2674,10 @@ namespace FileLens {
         void PaintLongCapture(Graphics g) {
             // Everything but the frame is keyed out, so the page stays live and keeps scrolling.
             g.Clear(LongKeyColor);
-            // The frame sits strictly outside the captured region, otherwise it would be stitched in.
-            // Two tones, because the page under the frame may be white or dark.
-            Rectangle outer = longRegion; outer.Inflate(6, 6);
-            using (var dark = new Pen(Color.Black, 6)) g.DrawRectangle(dark, outer.X, outer.Y, outer.Width - 1, outer.Height - 1);
-            using (var light = new Pen(Color.White, 2)) g.DrawRectangle(light, outer.X, outer.Y, outer.Width - 1, outer.Height - 1);
-            // Corner brackets read clearly on a white page and on a dark editor.
-            const int tick = 26, gap = 10;
-            using (var dark = new Pen(Color.Black, 6))
-            using (var light = new Pen(Color.White, 2)) {
-                DrawCorner(g, dark, longRegion.Left - gap, longRegion.Top - gap, -1, -1, tick);
-                DrawCorner(g, dark, longRegion.Right + gap, longRegion.Top - gap, 1, -1, tick);
-                DrawCorner(g, dark, longRegion.Left - gap, longRegion.Bottom + gap, -1, 1, tick);
-                DrawCorner(g, dark, longRegion.Right + gap, longRegion.Bottom + gap, 1, 1, tick);
-                DrawCorner(g, light, longRegion.Left - gap, longRegion.Top - gap, -1, -1, tick);
-                DrawCorner(g, light, longRegion.Right + gap, longRegion.Top - gap, 1, -1, tick);
-                DrawCorner(g, light, longRegion.Left - gap, longRegion.Bottom + gap, -1, 1, tick);
-                DrawCorner(g, light, longRegion.Right + gap, longRegion.Bottom + gap, 1, 1, tick);
-            }
+            // Exactly the outline an ordinary selection draws: a single one pixel white edge. It sits
+            // just outside the region so the frame is never stitched into the long image, and the keyed
+            // colour behind it gives the page the same clean border a normal capture has.
+            using (var edge = new Pen(Color.White)) g.DrawRectangle(edge, longRegion.X - 1, longRegion.Y - 1, longRegion.Width + 1, longRegion.Height + 1);
             LayoutLongBar();
             bool hot = finishHover != 0;
             using (var back = new SolidBrush(hot ? Color.White : Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, finishBar);
@@ -2763,21 +2749,15 @@ namespace FileLens {
                 ? "长图 · 已拼接 " + longFilled.ToString("N0") + " 像素 · 上下滚动，点这里或按空格结束"
                 : "长图 · 现在滚动页面，点这里或按空格结束";
         }
-        // Clear of the six-pixel band, so the bar and the frame never read as one shape.
+        // Clear of the thin frame, so the bar and the outline never read as one shape.
         void LayoutLongBar() {
             Size size = TextRenderer.MeasureText(LongBarText(), labelFont);
             int width = Math.Min(size.Width + 24, Math.Max(120, Math.Min(ClientSize.Width, longRegion.Width + 160)));
-            var box = new Rectangle(longRegion.Left, longRegion.Bottom + 14, width, size.Height + 10);
-            if (box.Bottom > ClientSize.Height - 4) box.Y = longRegion.Top - box.Height - 14;
+            var box = new Rectangle(longRegion.Left, longRegion.Bottom + 8, width, size.Height + 10);
+            if (box.Bottom > ClientSize.Height - 4) box.Y = longRegion.Top - box.Height - 8;
             box.X = Math.Max(0, Math.Min(box.X, Math.Max(0, ClientSize.Width - box.Width)));
             finishBar = box;
         }
-        // One L-shaped bracket, drawn outwards from (x, y) in the direction of (dx, dy).
-        static void DrawCorner(Graphics g, Pen pen, int x, int y, int dx, int dy, int length) {
-            g.DrawLine(pen, x, y, x + dx * length, y);
-            g.DrawLine(pen, x, y, x, y + dy * length);
-        }
-
         internal void StopLongTimer() {
             if (longTimer != null) { longTimer.Stop(); longTimer.Dispose(); longTimer = null; }
         }
