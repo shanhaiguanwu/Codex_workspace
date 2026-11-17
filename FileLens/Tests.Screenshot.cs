@@ -422,7 +422,12 @@ class ScreenshotTests {
      // The long frame is the ordinary thin outline, not a wide band with corner brackets.
      var region=overlay.LongRegion;
      Check(shot.GetPixel(region.Left-1,region.Top+region.Height/2).ToArgb()==Color.White.ToArgb(),"the long frame is a thin white outline on the region edge");
-     Check(shot.GetPixel(region.Left-2,region.Top+region.Height/2).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame is one pixel wide, just like an ordinary selection");
+     Check(shot.GetPixel(region.Left-2,region.Top+region.Height/2).ToArgb()==Color.Black.ToArgb(),"the long frame carries a dark hairline so a white page still shows it");
+     Check(shot.GetPixel(region.Right,region.Top+region.Height/2).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame never touches the stitched region");
+     Check(shot.GetPixel(region.Right+1,region.Top+region.Height/2).ToArgb()==Color.White.ToArgb(),"the long frame stays outside the region on its right edge");
+     Check(shot.GetPixel(region.Left+region.Width/2,region.Bottom+1).ToArgb()==Color.White.ToArgb(),"the long frame stays outside the region on its bottom edge");
+     Check(shot.GetPixel(region.Right+2,region.Top+region.Height/2).ToArgb()==Color.Black.ToArgb(),"the dark hairline follows the frame on the right edge");
+     Check(shot.GetPixel(region.Left+region.Width/2,region.Bottom+2).ToArgb()==Color.Black.ToArgb(),"the dark hairline follows the frame on the bottom edge");
      Check(shot.GetPixel(region.Left-4,region.Top+region.Height/2).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame stays thin, so the page keeps showing around it");
      Check(shot.GetPixel(region.Left-7,region.Top).ToArgb()==Color.Fuchsia.ToArgb(),"the long frame draws no bracket outside the corner");
     }

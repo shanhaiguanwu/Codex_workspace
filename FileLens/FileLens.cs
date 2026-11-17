@@ -2674,10 +2674,11 @@ namespace FileLens {
         void PaintLongCapture(Graphics g) {
             // Everything but the frame is keyed out, so the page stays live and keeps scrolling.
             g.Clear(LongKeyColor);
-            // Exactly the outline an ordinary selection draws: a single one pixel white edge. It sits
-            // just outside the region so the frame is never stitched into the long image, and the keyed
-            // colour behind it gives the page the same clean border a normal capture has.
-            using (var edge = new Pen(Color.White)) g.DrawRectangle(edge, longRegion.X - 1, longRegion.Y - 1, longRegion.Width + 1, longRegion.Height + 1);
+            // The same one pixel rim an ordinary selection draws, moved a pixel outside the region so it
+            // is never stitched into the long image. Nothing dims the page here, so the rim carries a dark
+            // backing hairline: white on a dark page, black on a white one, a clean edge on either.
+            using (var edge = new Pen(Color.White)) g.DrawRectangle(edge, longRegion.X - 1, longRegion.Y - 1, longRegion.Width + 2, longRegion.Height + 2);
+            using (var shade = new Pen(Color.Black)) g.DrawRectangle(shade, longRegion.X - 2, longRegion.Y - 2, longRegion.Width + 4, longRegion.Height + 4);
             LayoutLongBar();
             bool hot = finishHover != 0;
             using (var back = new SolidBrush(hot ? Color.White : Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, finishBar);
