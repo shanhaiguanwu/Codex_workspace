@@ -12,6 +12,7 @@
 | [清影](qingying/) | Android 与 Windows 播放和片库客户端，支持自配 MacCMS、视频直链、本地文件、收藏和历史。Android 端支持离线缓存。 | [Android 1.0.0 public.10](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-v1.0.0-public.10) · [Windows 10/11 x64 1.0.0](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-windows-v1.0.0) | [安装、构建与限制](qingying/README.md) · [验证入口](qingying/verification/README.md) |
 | [FetchDock](FetchDock/) | Windows 多线程下载器与 Edge/Chrome 网盘助手，支持断点续传、任务队列、网页资源抓取和批量推送。 | [Windows x64 2.0.2](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FetchDock-v2.0.2) | [使用与源码运行](FetchDock/README.md) · [安装与便携版](FetchDock/release/INSTALL.md) · [构建](FetchDock/release/BUILD.md) · [验证](FetchDock/VERIFICATION.md) |
 | [GameFixKit](GameFixKit/) | Windows 游戏环境只读体检、需确认的修复与备份回滚。开发版还可连接本机服务进行闲鱼选品。 | [Windows 10/11 x64 0.1.1](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/GameFixKit-v0.1.1) | [安装与源码运行](GameFixKit/README.md) · [安全边界](GameFixKit/docs/SECURITY.md) · [验收](GameFixKit/docs/VERIFICATION.md) |
+| [vpstoClaude](vpstoClaude/) | 个人 VPS 与 Windows 的 Claude 出口诊断，支持电脑常态、代理后与 VPS 对照。 | 源码构建 | [使用、构建与验证](vpstoClaude/README.md) · [客户端设计](vpstoClaude/Windows个人VPS代理客户端设计.md) · [M0 验收清单](vpstoClaude/M0防泄漏测试清单.md) |
 
 ### 选择下载包
 

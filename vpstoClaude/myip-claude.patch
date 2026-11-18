@@ -1,0 +1,824 @@
+diff --git a/frontend/data/tools.js b/frontend/data/tools.js
+index 22b408f..004c5ac 100644
+--- a/frontend/data/tools.js
++++ b/frontend/data/tools.js
+@@ -17,6 +17,7 @@
+ // opens the tool regardless.
+ 
+ export const ADVANCED_TOOLS = [
++  { slug: 'claude', emoji: '🌐', titleKey: 'claudeCheck.title', noteKey: 'claudeCheck.note', category: 'network', component: () => import('@/components/advanced-tools/ClaudeCheck.vue') },
+   { slug: 'pingtest', emoji: '⏱️', titleKey: 'pingtest.Title', noteKey: 'advancedtools.PingTestNote', category: 'network', component: () => import('@/components/advanced-tools/GlobalLatencyTest.vue') },
+   { slug: 'mtrtest', emoji: '🚉', titleKey: 'mtrtest.Title', noteKey: 'advancedtools.MTRTestNote', category: 'network', component: () => import('@/components/advanced-tools/MtrTest.vue') },
+   { slug: 'ruletest', emoji: '🚏', titleKey: 'ruletest.Title', noteKey: 'advancedtools.RuleTestNote', category: 'network', component: () => import('@/components/advanced-tools/RuleTest.vue') },
+diff --git a/frontend/locales/en.json b/frontend/locales/en.json
+index d611b27..27f15d4 100644
+--- a/frontend/locales/en.json
++++ b/frontend/locales/en.json
+@@ -1,4 +1,62 @@
+ {
++  "cd": {
++    "normal": "Normal computer",
++    "proxied": "Proxy enabled",
++    "environment": "Sampling environment",
++    "terminal": "Computer terminal",
++    "beforeAfter": "Egress before and after enabling the proxy",
++    "switchHelp": "Switch the computer network first, select its environment, then test. Browser and terminal samples are independent. You select the scenario. The terminal uses curl proxy settings; set HTTPS_PROXY in that shell for an explicit proxy.",
++    "importComputer": "Import computer or VPS reports",
++    "legacyHelp": "Legacy Windows reports are assigned to the selected environment.",
++    "compare": "Compare egress by source",
++    "domain": "Domain",
++    "browser": "Browser",
++    "windows": "Windows terminal",
++    "vps": "VPS",
++    "comparison": "Egress comparison",
++    "same": "Same",
++    "different": "Different",
++    "unknown": "Unknown",
++    "instructions": "Run the probe with Node.js 22+ and curl on each machine, then import its JSON. Reports stay in page memory until refresh.",
++    "download": "Download terminal probe",
++    "streamHelp": "Optional: append --stream to send one short, potentially billable request to the configured HTTPS API. Set ANTHROPIC_MODEL and the matching credential.",
++    "import": "Import Windows or VPS reports",
++    "invalid": "Invalid report or file over 32 KB.",
++    "proxy": "Environment variables set",
++    "none": "None detected",
++    "login": "Local Claude CLI login status",
++    "signed_in": "CLI reports signed in",
++    "signed_out": "CLI reports signed out",
++    "cli_missing": "CLI not found",
++    "verified": "Certificate verified",
++    "failed": "TLS handshake or certificate failure",
++    "stream": "API streaming",
++    "not_run": "Not run",
++    "missing_config": "Model or credential missing",
++    "invalid_url": "Invalid gateway or credential configuration",
++    "complete": "Received complete stream",
++    "incomplete": "Incomplete stream",
++    "content": "Content event",
++    "limits": "DNS comes from the terminal resolver. curl uses its own proxy and trust settings. CLI login status does not verify browser callbacks or organization permissions. HTTP 401: authentication, 403: permission, 429: rate limit, 529: overload.",
++    "service": "Claude service status",
++    "regions": "Supported regions",
++    "hostDns": "Target DNS failed",
++    "proxyDns": "Proxy DNS failed",
++    "connect": "Connection failed",
++    "timeout": "Request timed out",
++    "curlProxy": "Explicit curl proxy",
++    "yes": "Used",
++    "no": "Unused"
++  },
++  "claudeCheck": {
++    "title": "Claude connection check",
++    "note": "Check the public IP and region seen by Claude web and API endpoints from this browser.",
++    "run": "Run checks",
++    "unreadable": "Could not read the endpoint’s diagnostic response.",
++    "open": "Open endpoint diagnostics ↗",
++    "paste": "Paste the diagnostic text for this domain",
++    "invalid": "Check that the text contains the matching host and a valid IP."
++  },
+   "user": {
+     "SignIn": "Sign In",
+     "SignInWithGoogle": "Sign In with Google",
+diff --git a/frontend/locales/fr.json b/frontend/locales/fr.json
+index 47cd9d5..b11c3df 100644
+--- a/frontend/locales/fr.json
++++ b/frontend/locales/fr.json
+@@ -1,4 +1,62 @@
+ {
++  "cd": {
++    "normal": "Connexion habituelle",
++    "proxied": "Proxy activé",
++    "environment": "Environnement",
++    "terminal": "Terminal local",
++    "beforeAfter": "Sortie avant et après activation du proxy",
++    "switchHelp": "Changez le réseau, sélectionnez son environnement puis testez le navigateur et le terminal séparément. Le terminal utilise le proxy de curl ; définissez HTTPS_PROXY pour un proxy explicite.",
++    "importComputer": "Importer les rapports ordinateur ou VPS",
++    "legacyHelp": "Les anciens rapports Windows sont associés à l’environnement sélectionné.",
++    "compare": "Comparer les sorties réseau",
++    "domain": "Domaine",
++    "browser": "Navigateur",
++    "windows": "Terminal Windows",
++    "vps": "VPS",
++    "comparison": "Comparaison",
++    "same": "Identiques",
++    "different": "Différentes",
++    "unknown": "Indéterminé",
++    "instructions": "Exécutez la sonde avec Node.js 22+ et curl sur chaque machine puis importez le JSON. Les rapports restent en mémoire jusqu’au rechargement.",
++    "download": "Télécharger la sonde",
++    "streamHelp": "Option : --stream envoie une requête courte potentiellement facturée à l’API HTTPS configurée. Définissez ANTHROPIC_MODEL et les identifiants correspondants.",
++    "import": "Importer les rapports Windows ou VPS",
++    "invalid": "Rapport invalide ou supérieur à 32 Ko.",
++    "proxy": "Variables définies",
++    "none": "Aucune détectée",
++    "login": "Connexion locale du CLI Claude",
++    "signed_in": "Session active selon le CLI",
++    "signed_out": "Session inactive selon le CLI",
++    "cli_missing": "CLI introuvable",
++    "verified": "Certificat vérifié",
++    "failed": "Échec TLS ou du certificat",
++    "stream": "Réponse en flux",
++    "not_run": "Non exécuté",
++    "missing_config": "Modèle ou identifiants absents",
++    "invalid_url": "Configuration de passerelle ou identifiants invalides",
++    "complete": "Flux complet reçu",
++    "incomplete": "Flux incomplet",
++    "content": "Événement de contenu",
++    "limits": "DNS provient du terminal. curl utilise son proxy et ses certificats. L’état du CLI ne vérifie ni le retour du navigateur ni les droits de l’organisation. HTTP 401 : authentification, 403 : droits, 429 : limite, 529 : surcharge.",
++    "service": "État de Claude",
++    "regions": "Régions prises en charge",
++    "hostDns": "Échec DNS du domaine",
++    "proxyDns": "Échec DNS du proxy",
++    "connect": "Connexion impossible",
++    "timeout": "Délai dépassé",
++    "curlProxy": "Proxy explicite de curl",
++    "yes": "Utilisé",
++    "no": "Inutilisé"
++  },
++  "claudeCheck": {
++    "title": "Diagnostic Claude",
++    "note": "Vérifiez l’IP publique et la région vues par le site et l’API Claude depuis ce navigateur.",
++    "run": "Lancer les tests",
++    "unreadable": "Impossible de lire le diagnostic de ce domaine.",
++    "open": "Ouvrir le diagnostic ↗",
++    "paste": "Collez le diagnostic de ce domaine",
++    "invalid": "Vérifiez le nom de domaine et l’adresse IP du diagnostic."
++  },
+   "user": {
+     "SignIn": "Connexion",
+     "SignInWithGoogle": "Connexion avec Google",
+diff --git a/frontend/locales/pt-BR.json b/frontend/locales/pt-BR.json
+index b9ce852..566a1dc 100644
+--- a/frontend/locales/pt-BR.json
++++ b/frontend/locales/pt-BR.json
+@@ -1,4 +1,62 @@
+ {
++  "cd": {
++    "normal": "Conexão habitual",
++    "proxied": "Proxy ativado",
++    "environment": "Ambiente da coleta",
++    "terminal": "Terminal do computador",
++    "beforeAfter": "Saída antes e depois de ativar o proxy",
++    "switchHelp": "Altere a rede, selecione o ambiente e teste navegador e terminal separadamente. O terminal usa a configuração do curl; defina HTTPS_PROXY para usar um proxy explícito.",
++    "importComputer": "Importar relatórios do computador ou VPS",
++    "legacyHelp": "Relatórios antigos do Windows são associados ao ambiente selecionado.",
++    "compare": "Comparar saídas de rede",
++    "domain": "Domínio",
++    "browser": "Navegador",
++    "windows": "Terminal Windows",
++    "vps": "VPS",
++    "comparison": "Comparação",
++    "same": "Iguais",
++    "different": "Diferentes",
++    "unknown": "Indeterminado",
++    "instructions": "Execute a sonda com Node.js 22+ e curl em cada máquina e importe o JSON. Os relatórios ficam na memória até recarregar a página.",
++    "download": "Baixar sonda de terminal",
++    "streamHelp": "Opcional: --stream envia uma solicitação curta à API HTTPS configurada e pode gerar cobrança. Defina ANTHROPIC_MODEL e a credencial correspondente.",
++    "import": "Importar relatórios Windows ou VPS",
++    "invalid": "Relatório inválido ou maior que 32 KB.",
++    "proxy": "Variáveis definidas",
++    "none": "Nenhuma detectada",
++    "login": "Login local do Claude CLI",
++    "signed_in": "CLI indica sessão ativa",
++    "signed_out": "CLI indica sessão inativa",
++    "cli_missing": "CLI não encontrado",
++    "verified": "Certificado verificado",
++    "failed": "Falha de TLS ou certificado",
++    "stream": "Resposta da API em fluxo",
++    "not_run": "Não executado",
++    "missing_config": "Falta modelo ou credencial",
++    "invalid_url": "Gateway ou credencial inválida",
++    "complete": "Fluxo completo recebido",
++    "incomplete": "Fluxo incompleto",
++    "content": "Evento de conteúdo",
++    "limits": "O DNS é o do terminal. O curl usa suas configurações de proxy e certificados. O estado do CLI não verifica o retorno do navegador nem as permissões da organização. HTTP 401: autenticação, 403: permissão, 429: limite, 529: sobrecarga.",
++    "service": "Estado do Claude",
++    "regions": "Regiões disponíveis",
++    "hostDns": "Falha no DNS do domínio",
++    "proxyDns": "Falha no DNS do proxy",
++    "connect": "Falha na conexão",
++    "timeout": "Tempo esgotado",
++    "curlProxy": "Proxy explícito do curl",
++    "yes": "Usado",
++    "no": "Não usado"
++  },
++  "claudeCheck": {
++    "title": "Diagnóstico do Claude",
++    "note": "Confira o IP público e a região vistos pelo site e pela API do Claude neste navegador.",
++    "run": "Executar testes",
++    "unreadable": "Não foi possível ler a resposta de diagnóstico.",
++    "open": "Abrir diagnóstico do domínio ↗",
++    "paste": "Cole o texto do diagnóstico deste domínio",
++    "invalid": "Verifique o domínio e o endereço IP no texto."
++  },
+   "user": {
+     "SignIn": "Entrar",
+     "SignInWithGoogle": "Entrar com Google",
+diff --git a/frontend/locales/ru.json b/frontend/locales/ru.json
+index 7bb5267..8a62897 100644
+--- a/frontend/locales/ru.json
++++ b/frontend/locales/ru.json
+@@ -1,4 +1,62 @@
+ {
++  "cd": {
++    "normal": "Обычная сеть",
++    "proxied": "Прокси включён",
++    "environment": "Условия проверки",
++    "terminal": "Терминал ПК",
++    "beforeAfter": "Адрес до и после включения прокси",
++    "switchHelp": "Сначала переключите сеть, затем выберите режим и выполните проверку. Браузер и терминал проверяются отдельно. Терминал использует настройки curl; для явного прокси задайте HTTPS_PROXY.",
++    "importComputer": "Импорт отчётов ПК или VPS",
++    "legacyHelp": "Старые отчёты Windows относятся к выбранному режиму.",
++    "compare": "Сравнение исходящих адресов",
++    "domain": "Домен",
++    "browser": "Браузер",
++    "windows": "Терминал Windows",
++    "vps": "VPS",
++    "comparison": "Сравнение адресов",
++    "same": "Совпадают",
++    "different": "Различаются",
++    "unknown": "Не определено",
++    "instructions": "Запустите проверку с Node.js 22+ и curl на каждой машине и импортируйте JSON. Отчёты хранятся в памяти до обновления страницы.",
++    "download": "Скачать скрипт проверки",
++    "streamHelp": "Параметр --stream отправляет короткий запрос к настроенному HTTPS API и может повлечь расходы. Задайте ANTHROPIC_MODEL и учётные данные.",
++    "import": "Импорт отчётов Windows или VPS",
++    "invalid": "Неверный формат или размер больше 32 КБ.",
++    "proxy": "Заданные переменные среды",
++    "none": "Не обнаружены",
++    "login": "Локальный статус входа Claude CLI",
++    "signed_in": "CLI сообщает об активном входе",
++    "signed_out": "CLI сообщает об отсутствии входа",
++    "cli_missing": "CLI не найден",
++    "verified": "Сертификат проверен",
++    "failed": "Ошибка TLS или сертификата",
++    "stream": "Потоковый ответ API",
++    "not_run": "Не запускалось",
++    "missing_config": "Нет модели или учётных данных",
++    "invalid_url": "Ошибка настроек шлюза или авторизации",
++    "complete": "Поток завершён",
++    "incomplete": "Неполный поток",
++    "content": "Событие содержимого",
++    "limits": "DNS проверяется в терминале. curl использует свои настройки прокси и сертификатов. Статус CLI не проверяет обратный вызов и права организации. HTTP 401 — авторизация, 403 — права, 429 — лимит, 529 — перегрузка.",
++    "service": "Статус Claude",
++    "regions": "Поддерживаемые регионы",
++    "hostDns": "Ошибка DNS домена",
++    "proxyDns": "Ошибка DNS прокси",
++    "connect": "Ошибка соединения",
++    "timeout": "Истекло время ожидания",
++    "curlProxy": "Явный прокси curl",
++    "yes": "Используется",
++    "no": "Не используется"
++  },
++  "claudeCheck": {
++    "title": "Проверка Claude",
++    "note": "Проверьте IP-адрес и регион, видимые сайту и API Claude при запросе из этого браузера.",
++    "run": "Запустить проверку",
++    "unreadable": "Не удалось прочитать ответ диагностики.",
++    "open": "Открыть диагностику домена ↗",
++    "paste": "Вставьте текст диагностики этого домена",
++    "invalid": "Проверьте домен и IP-адрес в тексте."
++  },
+   "user": {
+     "SignIn": "Войти",
+     "SignInWithGoogle": "Войти через Google",
+diff --git a/frontend/locales/zh-TW.json b/frontend/locales/zh-TW.json
+index b737b5a..84424e9 100644
+--- a/frontend/locales/zh-TW.json
++++ b/frontend/locales/zh-TW.json
+@@ -1,4 +1,62 @@
+ {
++  "cd": {
++    "normal": "電腦一般狀態",
++    "proxied": "已開啟代理",
++    "environment": "採樣環境",
++    "terminal": "電腦終端機",
++    "beforeAfter": "代理前後出口比較",
++    "switchHelp": "先切換電腦網路，再選擇環境並測試。瀏覽器與終端機分別採樣；環境由你指定。終端機沿用 curl 的代理設定，需要明確指定時請設定 HTTPS_PROXY。",
++    "importComputer": "匯入電腦或 VPS 報告",
++    "legacyHelp": "舊 Windows 報告歸入目前選取的環境。",
++    "compare": "三端出口比對",
++    "domain": "目標網域",
++    "browser": "瀏覽器",
++    "windows": "Windows 終端機",
++    "vps": "VPS",
++    "comparison": "出口比對",
++    "same": "相同",
++    "different": "不同",
++    "unknown": "未確定",
++    "instructions": "在各機器使用 Node.js 22+ 和 curl 執行探針，再匯入 JSON。報告只保留在頁面記憶體中，重新整理後可再次匯入。",
++    "download": "下載終端探針",
++    "streamHelp": "選用：加上 --stream 會向已設定的 HTTPS API 傳送一則短訊息，可能產生費用。請設定 ANTHROPIC_MODEL 和相應憑證。",
++    "import": "匯入 Windows 或 VPS 報告",
++    "invalid": "報告格式無效或檔案超過 32 KB。",
++    "proxy": "已設定的環境變數",
++    "none": "未偵測到所列變數",
++    "login": "Claude CLI 本機登入狀態",
++    "signed_in": "CLI 回報已登入",
++    "signed_out": "CLI 回報未登入",
++    "cli_missing": "找不到 CLI",
++    "verified": "憑證驗證成功",
++    "failed": "TLS 交握或憑證錯誤",
++    "stream": "API 串流回應",
++    "not_run": "尚未執行",
++    "missing_config": "缺少模型或憑證",
++    "invalid_url": "閘道或憑證設定無效",
++    "complete": "已收到完整串流",
++    "incomplete": "串流未完整結束",
++    "content": "內容事件",
++    "limits": "DNS 來自終端解析器；curl 使用自身代理和憑證設定。CLI 登入狀態無法驗證瀏覽器回呼或組織權限。HTTP 401 為認證失敗，403 為權限問題，429 為限流，529 為過載。",
++    "service": "Claude 服務狀態",
++    "regions": "官方支援地區",
++    "hostDns": "網域解析失敗",
++    "proxyDns": "代理解析失敗",
++    "connect": "無法連線",
++    "timeout": "請求逾時",
++    "curlProxy": "curl 明確指定的代理",
++    "yes": "已使用",
++    "no": "未使用"
++  },
++  "claudeCheck": {
++    "title": "Claude 專項檢測",
++    "note": "分別查看目前瀏覽器連線至 Claude 網頁和 API 網域時的出口 IP 與地區。",
++    "run": "開始檢測",
++    "unreadable": "瀏覽器無法讀取此網域的診斷結果。",
++    "open": "開啟此網域的診斷頁 ↗",
++    "paste": "貼上此網域診斷頁的文字",
++    "invalid": "請確認文字含有對應網域及有效 IP。"
++  },
+   "user": {
+     "SignIn": "登入",
+     "SignInWithGoogle": "使用 Google 登入",
+diff --git a/frontend/locales/zh.json b/frontend/locales/zh.json
+index ea262c3..b9e6fcf 100644
+--- a/frontend/locales/zh.json
++++ b/frontend/locales/zh.json
+@@ -1,4 +1,62 @@
+ {
++  "cd": {
++    "normal": "电脑常态",
++    "proxied": "已开启代理",
++    "environment": "采样环境",
++    "terminal": "电脑终端",
++    "beforeAfter": "代理前后出口对比",
++    "switchHelp": "先将电脑切换到相应网络状态，再选择环境并检测。浏览器与终端分别采样；场景标签由你选择。终端沿用 curl 的代理设置，使用显式 HTTPS 代理时请在同一终端设置 HTTPS_PROXY。",
++    "importComputer": "导入电脑或 VPS 报告",
++    "legacyHelp": "旧 Windows 报告将归入当前选中的电脑环境。",
++    "compare": "三端出口对照",
++    "domain": "目标域名",
++    "browser": "浏览器",
++    "windows": "Windows 终端",
++    "vps": "VPS",
++    "comparison": "出口比较",
++    "same": "一致",
++    "different": "不同",
++    "unknown": "未确定",
++    "instructions": "在对应机器用 Node.js 22+ 和 curl 运行探针，再导入 JSON。报告仅在本页内存中解析，刷新后可重新导入。",
++    "download": "下载终端探针",
++    "streamHelp": "可选：追加 --stream 将向本机配置的 HTTPS API 发送一次短消息，可能计费。需设置 ANTHROPIC_MODEL 和对应凭据。",
++    "import": "导入 Windows 或 VPS 报告",
++    "invalid": "报告格式无效或文件超过 32 KB。",
++    "proxy": "已设置的环境变量",
++    "none": "未发现所列变量",
++    "login": "Claude CLI 本地登录状态",
++    "signed_in": "CLI 报告已登录",
++    "signed_out": "CLI 报告未登录",
++    "cli_missing": "未找到 CLI",
++    "verified": "证书验证通过",
++    "failed": "TLS 握手或证书验证失败",
++    "stream": "API 流式响应",
++    "not_run": "未运行",
++    "missing_config": "缺少模型或凭据",
++    "invalid_url": "网关地址或凭据配置无效",
++    "complete": "已收到完整响应",
++    "incomplete": "未完整结束",
++    "content": "内容事件",
++    "limits": "DNS 为终端解析结果；curl 使用自身代理和证书设置。CLI 登录状态未验证浏览器回调或组织权限。HTTP 401 表示认证失败，403 表示权限受限，429 表示限流，529 表示过载。",
++    "service": "Claude 服务状态",
++    "regions": "官方支持地区",
++    "hostDns": "目标域名解析失败",
++    "proxyDns": "代理地址解析失败",
++    "connect": "连接建立失败",
++    "timeout": "请求超时",
++    "curlProxy": "curl 显式代理",
++    "yes": "已使用",
++    "no": "未使用"
++  },
++  "claudeCheck": {
++    "title": "Claude 专项检测",
++    "note": "分别查看当前浏览器访问 Claude 网页和 API 域名时的出口 IP 与地区。",
++    "run": "开始检测",
++    "unreadable": "浏览器未能读取该域名的诊断结果。",
++    "open": "打开该域名的诊断页 ↗",
++    "paste": "粘贴该域名诊断页的文本",
++    "invalid": "请确认文本含有对应域名和有效 IP。"
++  },
+   "user": {
+     "SignIn": "登录",
+     "SignInWithGoogle": "使用 Google 登录",
+diff --git a/frontend/components/advanced-tools/ClaudeCheck.vue b/frontend/components/advanced-tools/ClaudeCheck.vue
+new file mode 100644
+index 0000000..1e15b86
+--- /dev/null
++++ b/frontend/components/advanced-tools/ClaudeCheck.vue
+@@ -0,0 +1,81 @@
++<!-- Browser-side egress checks for Claude web and API traffic. -->
++<template>
++    <section class="space-y-4">
++        <p class="text-muted-foreground">{{ t('claudeCheck.note') }}</p>
++        <label class="block text-sm font-medium">{{ t('cd.environment') }}
++            <select v-model="environment" :disabled="busy" class="ml-2 rounded border bg-background p-2">
++                <option v-for="mode in modes" :key="mode" :value="mode">{{ t('cd.' + mode) }}</option>
++            </select>
++        </label>
++        <p class="text-sm text-muted-foreground">{{ t('cd.switchHelp') }}</p>
++        <Button :disabled="busy" @click="run">{{ t(busy ? 'ruletest.StatusTesting' : 'claudeCheck.run') }}</Button>
++        <div class="grid gap-4 md:grid-cols-2" aria-live="polite">
++            <Card v-for="row in rows" :key="row.host">
++                <CardContent class="space-y-3 p-5">
++                    <h2 class="font-semibold">{{ row.host }}</h2>
++                    <template v-if="row.result">
++                        <p class="break-all font-mono">{{ row.result.ip }}</p>
++                        <p v-if="row.result.region">{{ getCountryName(row.result.region, locale) || row.result.region }}</p>
++                    </template>
++                    <p v-else>{{ t(row.failed ? 'claudeCheck.unreadable' : busy ? 'ruletest.StatusTesting' : 'ruletest.StatusWait') }}</p>
++                    <a class="text-primary underline" :href="traceUrl(row.host)" target="_blank" rel="noopener noreferrer">{{ t('claudeCheck.open') }}</a>
++                    <label v-if="row.failed" class="block text-sm">
++                        {{ t('claudeCheck.paste') }}
++                        <textarea class="mt-1 block w-full rounded border bg-background p-2" rows="2" @input="importTrace(row, $event)" />
++                    </label>
++                    <p v-if="row.invalid" role="alert">{{ t('claudeCheck.invalid') }}</p>
++                </CardContent>
++            </Card>
++        </div>
++        <ClaudeTerminalReports :browser-rows="rows" :samples="samples" :environment="environment" />
++    </section>
++</template>
++
++<script setup>
++import { ref, computed } from 'vue';
++import { useI18n } from 'vue-i18n';
++import { Button } from '@/components/ui/button';
++import { Card, CardContent } from '@/components/ui/card';
++import getCountryName from '@/data/country-name.js';
++import { fetchWithTimeout } from '@/utils/fetch-with-timeout.js';
++import { readClaudeTrace } from '@/utils/features/claude-trace.js';
++import ClaudeTerminalReports from './ClaudeTerminalReports.vue';
++import { claudeHosts } from '@/utils/features/claude-report.js';
++
++const { t, locale } = useI18n();
++const modes = ['normal', 'proxied'];
++const environment = ref('normal');
++const samples = ref(Object.fromEntries(modes.map(mode => [mode, claudeHosts.map(host =>
++    ({ host, result: null, failed: false, invalid: false }))])));
++const rows = computed(() => samples.value[environment.value]);
++const busy = ref(false);
++const traceUrl = host => `https://${host}/cdn-cgi/trace`;
++
++async function run() {
++    if (busy.value) return;
++    busy.value = true;
++    try {
++        await Promise.all(rows.value.map(async row => {
++            Object.assign(row, { result: null, failed: false, invalid: false });
++            try {
++                const response = await fetchWithTimeout(traceUrl(row.host), {
++                    credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
++                });
++                if (response.ok) row.result = readClaudeTrace(await response.text(), row.host);
++            } catch {
++                // A browser may allow top-level navigation but block a cross-origin read.
++            }
++            row.failed = !row.result;
++        }));
++    } finally {
++        busy.value = false;
++    }
++}
++
++function importTrace(row, event) {
++    const value = event.target.value;
++    row.result = readClaudeTrace(value, row.host);
++    row.invalid = Boolean(value.trim()) && !row.result;
++    row.failed = !row.result;
++}
++</script>
+diff --git a/frontend/components/advanced-tools/ClaudeTerminalReports.vue b/frontend/components/advanced-tools/ClaudeTerminalReports.vue
+new file mode 100644
+index 0000000..c27d31e
+--- /dev/null
++++ b/frontend/components/advanced-tools/ClaudeTerminalReports.vue
+@@ -0,0 +1,92 @@
++<!-- Compare per-domain browser and terminal observations without uploading reports. -->
++<template>
++  <section class="space-y-4">
++    <h2 class="text-xl font-semibold">{{ t('cd.compare') }}</h2>
++    <div class="overflow-x-auto">
++      <table class="w-full text-left text-sm">
++        <thead><tr><th v-for="label in ['domain','browser','terminal','vps','comparison']" :key="label" class="p-2" scope="col">{{ t('cd.' + label) }}</th></tr></thead>
++        <tbody><tr v-for="row in browserRows" :key="row.host" class="border-t">
++          <th class="p-2" scope="row">{{ row.host }}</th><td class="p-2">{{ row.result?.ip || '—' }}</td>
++          <td v-for="source in sources" :key="source" class="p-2">{{ hostRow(source,row.host)?.ip || '—' }}</td>
++          <td class="p-2"><div v-for="[a,b] in pairs" :key="a+b">{{ t('cd.'+a) }} / {{ t('cd.'+b) }} · {{ t('cd.'+compareExit(ip(a,row),ip(b,row))) }}</div></td>
++        </tr></tbody>
++      </table>
++    </div>
++    <div class="overflow-x-auto"><table class="w-full text-left text-sm">
++      <caption class="text-left font-semibold">{{ t('cd.beforeAfter') }}</caption>
++      <thead><tr><th v-for="k in ['domain','environment','normal','proxied','comparison']" :key="k" scope="col" class="p-2">{{ t('cd.'+k) }}</th></tr></thead>
++      <tbody v-for="(row,index) in browserRows" :key="row.host">
++        <tr v-for="client in ['browser','terminal']" :key="client" class="border-t">
++          <th class="p-2" scope="row">{{ row.host }}</th><td>{{ t('cd.'+client) }}</td>
++          <td v-for="mode in ['normal','proxied']" :key="mode" class="break-all">{{ sampleIp(client,mode,index) || '—' }}</td>
++          <td>{{ t('cd.'+compareExit(sampleIp(client,'normal',index),sampleIp(client,'proxied',index))) }}</td>
++        </tr>
++      </tbody>
++    </table></div>
++    <p class="text-sm text-muted-foreground">{{ t('cd.instructions') }}</p>
++    <a href="/claude-probe.mjs" download class="text-primary underline">{{ t('cd.download') }}</a>
++    <pre class="overflow-auto rounded border p-3 text-sm">node claude-probe.mjs normal --out normal.json
++node claude-probe.mjs proxied --out proxied.json
++node claude-probe.mjs vps --out vps.json</pre>
++    <p class="text-sm text-muted-foreground">{{ t('cd.streamHelp') }}</p>
++    <p class="text-sm text-muted-foreground">{{ t('cd.legacyHelp') }}</p>
++    <label class="block">{{ t('cd.importComputer') }}
++      <input type="file" accept=".json,application/json" multiple class="block my-2" @change="loadFiles">
++    </label>
++    <p v-if="invalid" role="alert">{{ t('cd.invalid') }}</p>
++    <Card v-for="(r, mode) in reports" :key="mode">
++      <CardContent class="space-y-3 p-5">
++        <h3 class="font-semibold">{{ t('cd.'+mode) }} · {{ new Date(r.at).toLocaleString(locale) }}</h3>
++        <p>{{ t('cd.proxy') }} · {{ r.proxy.join(', ') || t('cd.none') }}</p>
++        <p>{{ t('cd.login') }} · {{ t('cd.'+r.login) }}</p>
++        <div v-for="h in r.hosts" :key="h.host" class="border-t pt-2 text-sm break-words">
++          <strong>{{ h.host }}</strong>
++          <p>DNS A · {{ h.a }}　 AAAA · {{ h.aaaa }}</p>
++          <p>{{ t('cd.curlProxy') }} · {{ t('cd.'+h.proxyUsed) }}</p>
++          <p>TLS · {{ t('cd.'+h.tls) }}　 HTTP · {{ h.http || '—' }}　 curl · {{ h.curlExit ?? '—' }}</p>
++          <p v-if="h.curlExit">{{ t('cd.' + curlFailure(h.curlExit)) }}</p>
++          <p>IP · {{ h.ip || '—' }} {{ h.region }}</p>
++          <p v-for="(f,i) in h.families" :key="i" class="font-mono">curl -{{ i ? 6 : 4 }} · {{ f.ip || '—' }} · HTTP {{ f.http || '—' }} · curl {{ f.curlExit ?? '—' }}</p>
++        </div>
++        <div class="border-t pt-2">
++          <strong>{{ t('cd.stream') }}</strong> · {{ t('cd.'+r.stream.status) }}
++          <p v-if="r.stream.target">{{ r.stream.target }} · HTTP {{ r.stream.http || '—' }} · {{ t('cd.content') }} {{ mark(r.stream.content) }} · message_stop {{ mark(r.stream.ended) }} · curl {{ r.stream.curlExit ?? '—' }} {{ r.stream.error }}</p>
++        </div>
++      </CardContent>
++    </Card>
++    <p class="text-sm text-muted-foreground">{{ t('cd.limits') }}</p>
++    <div class="flex flex-wrap gap-4 text-sm text-primary underline">
++      <a href="https://status.claude.com" target="_blank" rel="noreferrer">{{ t('cd.service') }}</a>
++      <a href="https://www.anthropic.com/legal/supported-regions" target="_blank" rel="noreferrer">{{ t('cd.regions') }}</a>
++    </div>
++  </section>
++</template>
++<script setup>
++import { ref } from 'vue';
++import { useI18n } from 'vue-i18n';
++import { Card, CardContent } from '@/components/ui/card';
++import { readReport, compareExit } from '@/utils/features/claude-report.js';
++const props = defineProps({ browserRows: { type: Array, required: true }, samples: { type: Object, required: true }, environment: { type: String, required: true } });
++const { t, locale } = useI18n();
++const sources = ['terminal','vps'];
++const pairs = [['browser','terminal'],['browser','vps'],['terminal','vps']];
++const reports = ref({});
++const invalid = ref(false);
++const hostRow = (source, host) => reports.value[source === 'terminal' ? props.environment : source]?.hosts.find(h => h.host === host);
++const sampleIp = (client, mode, index) => client === 'browser' ? props.samples[mode][index].result?.ip : hostRow(mode, props.browserRows[index].host)?.ip;
++const ip = (source, row) => source === 'browser' ? row.result?.ip : hostRow(source,row.host)?.ip;
++const mark = value => value ? '✓' : '—';
++const curlFailure = code => ({5:'proxyDns',6:'hostDns',7:'connect',28:'timeout',35:'failed',60:'failed'}[code] || 'unknown');
++const loadFiles = async event => {
++    invalid.value = false;
++    const selectedMode = props.environment;
++    for (const file of event.target.files) {
++        try {
++            if (file.size > 32768) throw Error('size');
++            const r = readReport(await file.text());
++            reports.value[r.source === 'windows' ? selectedMode : r.source] = r;
++        } catch { invalid.value = true; }
++    }
++    event.target.value = '';
++};
++</script>
+diff --git a/frontend/utils/features/claude-report.js b/frontend/utils/features/claude-report.js
+new file mode 100644
+index 0000000..bb9172d
+--- /dev/null
++++ b/frontend/utils/features/claude-report.js
+@@ -0,0 +1,37 @@
++// Imported terminal observations are untrusted and stay in the browser.
++import { isValidIP } from '../ip/valid-ip.js';
++
++export const claudeHosts = ['claude.ai', 'api.anthropic.com'];
++const enumOf = (value, choices) => choices.includes(value);
++const bounded = (value, limit) => typeof value === 'string' && value.length <= limit;
++const exitCode = value => value === null || Number.isInteger(value) && value >= 0 && value <= 255;
++const httpCode = value => value === 0 || Number.isInteger(value) && value >= 100 && value <= 599;
++export const readReport = text => {
++    if (!bounded(text, 32768)) throw Error('size');
++    const r = JSON.parse(text);
++    if (r?.schema !== 'myip.claude.v1' || !enumOf(r.source, ['windows', 'normal', 'proxied', 'vps']) ||
++        !bounded(r.at, 40) || !Number.isFinite(Date.parse(r.at)) ||
++        !Array.isArray(r.proxy) || r.proxy.length > 16 || !r.proxy.every(v => /^[A-Z_]{1,40}$/.test(v)) ||
++        !enumOf(r.login, ['signed_in', 'signed_out', 'unknown', 'cli_missing']) ||
++        !Array.isArray(r.hosts) || r.hosts.length !== claudeHosts.length) throw Error('format');
++    for (const host of claudeHosts) {
++        const h = r.hosts.find(item => item?.host === host);
++        if (!h || !(h.ip === '' || isValidIP(h.ip)) || !bounded(h.region, 3) ||
++            !bounded(h.a, 2048) || !bounded(h.aaaa, 2048) || !httpCode(h.http) || !exitCode(h.curlExit) ||
++            !enumOf(h.proxyUsed, ['yes', 'no', 'unknown']) ||
++            !enumOf(h.tls, ['verified', 'failed', 'unknown'])) throw Error('host');
++        if (h.families !== undefined && (!Array.isArray(h.families) || h.families.length !== 2 ||
++            !h.families.every(f => f && (f.ip === '' || isValidIP(f.ip)) && httpCode(f.http) && exitCode(f.curlExit)))) throw Error('families');
++    }
++    const s = r.stream;
++    if (!s || !enumOf(s.status, ['not_run', 'missing_config', 'invalid_url', 'complete', 'incomplete'])) throw Error('stream');
++    if (['complete', 'incomplete'].includes(s.status) && (!httpCode(s.http) || !exitCode(s.curlExit) ||
++        typeof s.content !== 'boolean' || typeof s.ended !== 'boolean' || !bounded(s.target, 253) ||
++        !bounded(s.error, 64))) throw Error('evidence');
++    return r;
++};
++export const compareExit = (left, right) => {
++    if (!isValidIP(left) || !isValidIP(right)) return 'unknown';
++    const canonical = ip => ip.includes(':') ? new URL('http://[' + ip + ']').hostname : ip;
++    return canonical(left) === canonical(right) ? 'same' : 'different';
++};
+diff --git a/frontend/utils/features/claude-trace.js b/frontend/utils/features/claude-trace.js
+new file mode 100644
+index 0000000..6d2a36f
+--- /dev/null
++++ b/frontend/utils/features/claude-trace.js
+@@ -0,0 +1,9 @@
++// Reject challenges, redirects and trace records copied from another host.
++import { parseTrace } from '../ip/parse-trace.js';
++import { isValidIP } from '../ip/valid-ip.js';
++
++export function readClaudeTrace(text, host) {
++    const { h, ip, loc } = parseTrace(text);
++    if (h !== host || !isValidIP(ip)) return null;
++    return { ip, region: /^[A-Z]{2}$/.test(loc) ? loc : '' };
++}
+diff --git a/public/claude-probe.mjs b/public/claude-probe.mjs
+new file mode 100644
+index 0000000..d0f8698
+--- /dev/null
++++ b/public/claude-probe.mjs
+@@ -0,0 +1,100 @@
++// Portable terminal probe. Only the optional --stream request uses credentials.
++import { spawnSync } from 'node:child_process';
++import { Resolver } from 'node:dns/promises';
++import { writeFileSync } from 'node:fs';
++import { isIP } from 'node:net';
++import { pathToFileURL } from 'node:url';
++
++const hosts = ['claude.ai', 'api.anthropic.com'];
++const resolver = new Resolver({ timeout: 2500, tries: 1 });
++const execute = (name, args, input, timeout = 15000) =>
++    spawnSync(name, args, { input, encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 1024 * 1024 });
++const curl = (url, args = [], input, seconds = 10) => {
++    const call = execute(process.platform === 'win32' ? 'curl.exe' : 'curl', [
++        '-q', '-sS', '--proto', '=https', '--max-time', String(seconds), ...args,
++        '-w', '\n%{http_code} %{proxy_used}', '--url', url,
++    ], input, (seconds + 2) * 1000);
++    const output = call.stdout || '';
++    const split = output.lastIndexOf('\n');
++    const [status, proxy] = output.slice(split + 1).split(' ');
++    return { exit: call.status, body: output.slice(0, split), http: Number(status) || 0,
++        proxyUsed: proxy === '1' ? 'yes' : proxy === '0' ? 'no' : 'unknown' };
++};
++const dnsRecord = async (host, family) => {
++    try { return (await resolver[family](host)).join(', '); }
++    catch (error) { return error.code || 'unknown'; }
++};
++const trace = (host, args = []) => {
++    const { exit, http, body, proxyUsed } = curl(`https://${host}/cdn-cgi/trace`, args);
++    const field = key => body.split(/\r?\n/).find(line => line.startsWith(key + '='))?.slice(key.length + 1);
++    const valid = exit === 0 && http === 200 && field('h') === host && isIP(field('ip') || '');
++    return { http, proxyUsed, curlExit: exit, ip: valid ? field('ip') : '', region: valid ? field('loc') || '' : '',
++        tls: http > 0 ? 'verified' : [35, 51, 58, 60, 77, 90, 91].includes(exit) ? 'failed' : 'unknown' };
++};
++const checkHost = async host => {
++    const [a, aaaa] = await Promise.all([dnsRecord(host, 'resolve4'), dnsRecord(host, 'resolve6')]);
++    return { host, a, aaaa, ...trace(host), families: [trace(host, ['-4']), trace(host, ['-6'])] };
++};
++
++// Read only protocol milestones. Generated text, credentials and raw errors never enter the report.
++export const streamEvidence = ({ body, http, exit }) => {
++    let content = false, ended = false, error = '';
++    for (const line of body.split(/\r?\n/)) {
++        if (!line.startsWith('data:')) continue;
++        try {
++            const data = JSON.parse(line.slice(5));
++            if (data.type === 'content_block_delta') content = true;
++            if (data.type === 'message_stop' && content) ended = true;
++            if (data.type === 'error') error = data.error?.type || 'stream_error';
++        } catch { /* Ignore non-JSON keepalives. */ }
++    }
++    if (http >= 400) {
++        try { error = JSON.parse(body).error?.type || 'http_error'; } catch { error = 'http_error'; }
++    }
++    return { status: http === 200 && content && ended && !error && exit === 0 ? 'complete' : 'incomplete',
++        http, content, ended, curlExit: exit, error: /^[a-z_]{1,64}$/.test(error) ? error : '' };
++};
++const checkStream = () => {
++    const env = process.env;
++    const credential = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
++    if (!credential || !env.ANTHROPIC_MODEL) return { status: 'missing_config' };
++    let url;
++    try { url = new URL(env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'); }
++    catch { return { status: 'invalid_url' }; }
++    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || /[\r\n\x00]/.test(credential))
++        return { status: 'invalid_url' };
++    url.pathname = url.pathname.replace(/\/$/, '') + '/v1/messages';
++    const auth = env.ANTHROPIC_AUTH_TOKEN ? 'Authorization: Bearer ' : 'x-api-key: ';
++    const payload = JSON.stringify({ model: env.ANTHROPIC_MODEL, max_tokens: 8, stream: true,
++        messages: [{ role: 'user', content: 'Reply OK.' }] });
++    const config = 'header = ' + JSON.stringify(auth + credential) + '\ndata = ' + JSON.stringify(payload);
++    return { target: url.hostname, ...streamEvidence(curl(url.href, ['--config', '-', '-H', 'content-type: application/json',
++        '-H', 'anthropic-version: 2023-06-01'], config, 45)) };
++};
++const main = async () => {
++    const args = process.argv.slice(2);
++    const source = args[0];
++    if (!['windows', 'normal', 'proxied', 'vps'].includes(source) || (source === 'windows' && process.platform !== 'win32'))
++        throw Error('Usage: node claude-probe.mjs normal|proxied|windows|vps [--stream] [--out NEW-FILE.json]');
++    const cli = execute(process.platform === 'win32' ? 'claude.exe' : 'claude', ['auth', 'status']);
++    let login = 'unknown';
++    try {
++        const state = JSON.parse(cli.stdout);
++        if (typeof state.loggedIn === 'boolean') login = state.loggedIn ? 'signed_in' : 'signed_out';
++    } catch { if (cli.error?.code === 'ENOENT') login = 'cli_missing'; }
++    const proxy = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'CURL_CA_BUNDLE',
++        'SSL_CERT_FILE', 'CLAUDE_CODE_CLIENT_CERT', 'ANTHROPIC_BASE_URL'].filter(key => process.env[key] || process.env[key.toLowerCase()]);
++    if (process.platform === 'win32') {
++        const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
++        if (/REG_DWORD\s+0x1\b/i.test(execute('reg.exe', ['query', key, '/v', 'ProxyEnable']).stdout || '')) proxy.push('WININET_PROXY');
++        if (/REG_SZ\s+\S/i.test(execute('reg.exe', ['query', key, '/v', 'AutoConfigURL']).stdout || '')) proxy.push('WININET_PAC');
++    }
++    const report = { schema: 'myip.claude.v1', source, at: new Date().toISOString(), proxy, login,
++        hosts: await Promise.all(hosts.map(checkHost)), stream: args.includes('--stream') ? checkStream() : { status: 'not_run' } };
++    const output = JSON.stringify(report, null, 2) + '\n';
++    if (args.includes('--out')) writeFileSync(args[args.indexOf('--out') + 1], output, { flag: 'wx', mode: 0o600 });
++    else process.stdout.write(output);
++};
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
++    main().catch(error => { console.error(error.message); process.exitCode = 1; });
++}
+diff --git a/tests/claude-terminal.test.js b/tests/claude-terminal.test.js
+new file mode 100644
+index 0000000..418153e
+--- /dev/null
++++ b/tests/claude-terminal.test.js
+@@ -0,0 +1,34 @@
++// Exercise the report boundary and stream protocol independently of real credentials.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { streamEvidence } from '../public/claude-probe.mjs';
++import { claudeHosts, compareExit, readReport } from '../frontend/utils/features/claude-report.js';
++
++test('compare only known IPs, including equivalent IPv6 forms', () => {
++    assert.equal(compareExit(undefined, '192.0.2.1'), 'unknown');
++    assert.equal(compareExit('2001:db8:0::1', '2001:db8::1'), 'same');
++    assert.equal(compareExit('192.0.2.1', '192.0.2.2'), 'different');
++});
++
++test('accept both report sources and reject incomplete or duplicate target rows', () => {
++    const r = { schema: 'myip.claude.v1', at: new Date().toISOString(), proxy: [], login: 'unknown',
++        hosts: claudeHosts.map(host => ({ host, a: 'ENODATA', aaaa: 'ETIMEOUT', http: 0, curlExit: 28,
++            proxyUsed: 'unknown', tls: 'unknown', ip: '', region: '' })), stream: { status: 'not_run' } };
++    for (const source of ['normal', 'proxied', 'windows', 'vps']) {
++        assert.equal(readReport(JSON.stringify({ ...r, source })).source, source);
++    }
++    assert.throws(() => readReport(JSON.stringify({ ...r, source: 'vps', hosts: [r.hosts[0], r.hosts[0]] })));
++    assert.throws(() => readReport('x'.repeat(32769)));
++});
++
++test('separate HTTP errors, midstream errors, timeouts and complete streams', () => {
++    const content = 'data: {"type":"content_block_delta"}\n';
++    const stop = 'data: {"type":"message_stop"}\n';
++    const run = (body, exit = 0, http = 200) => streamEvidence({ body, http, exit });
++    assert.equal(run(content + stop).status, 'complete');
++    assert.equal(run(stop).status, 'incomplete');
++    assert.equal(run(content, 28).ended, false);
++    assert.equal(run(content + 'data: {"type":"error","error":{"type":"overloaded_error"}}').error, 'overloaded_error');
++    assert.equal(run('{"error":{"type":"authentication_error"}}', 0, 401).error, 'authentication_error');
++    assert.equal(run(content + stop, 28).status, 'incomplete');
++});
+diff --git a/tests/claude-trace.test.js b/tests/claude-trace.test.js
+new file mode 100644
+index 0000000..5fb37db
+--- /dev/null
++++ b/tests/claude-trace.test.js
+@@ -0,0 +1,15 @@
++// The browser and manual fallback share the same host and address checks.
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { readClaudeTrace } from '../frontend/utils/features/claude-trace.js';
++
++test('accepts IPv4 and IPv6 trace records only for the selected host', () => {
++    const host = 'claude.ai';
++    for (const ip of ['192.0.2.10', '2001:db8::1']) {
++        const text = `h=claude.ai\r\nip=${ip}\r\nloc=SG\r\n`;
++        assert.deepEqual(readClaudeTrace(text, host), { ip, region: 'SG' });
++        assert.equal(readClaudeTrace(text, 'api.anthropic.com'), null);
++    }
++    assert.equal(readClaudeTrace('<html>Challenge</html>', host), null);
++    assert.equal(readClaudeTrace('h=claude.ai\nip=999.1.1.1', host), null);
++});
