@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -1495,7 +1496,8 @@ namespace FileLens {
             if (tray != null) return;
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("打开 FileLens", null, delegate { ShowFromTray(); });
-            trayScreenshot = (ToolStripMenuItem)menu.Items.Add("桌面截图", null, delegate { ShowFromTray(); StartScreenshot(); });
+            // Let the tray menu close before freezing the desktop.
+            trayScreenshot = (ToolStripMenuItem)menu.Items.Add("桌面截图", null, delegate { BeginInvoke(new Action(StartScreenshot)); });
             menu.Items.Add("更改截图快捷键…", null, delegate { ShowFromTray(); EditScreenshotShortcut(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { ExitFromTray(); });
@@ -2270,24 +2272,27 @@ namespace FileLens {
                     if (upOk && Fits(canvas, filled, frame, top + up)) return top + up;
                 }
             }
+            // A wheel tick can skip past the starting crop. Match the visible suffix and keep the crop.
+            for (int above = 1; above <= maxShift; above++)
+                if (Fits(canvas, filled, frame, -above)) return 0;
             return top;
         }
         // A frame fits when every row it can be checked against matches; rows past the end of the
         // stitch are the ones that would be appended, so they are simply not verified yet.
         static bool Fits(uint[] canvas, int filled, uint[] frame, int top) {
-            if (top < 0) return false;
             int height = frame.Length;
-            int overlap = Math.Min(height, filled - top);
+            int first = Math.Max(0, -top);
+            int overlap = Math.Min(height, filled - top) - first;
             // A frame that flew past in one tick shows less of itself against the canvas, but a
             // quarter of the rows is still plenty to place it: losing the frame instead would drop
             // the page content it carried.
             if (overlap < Math.Max(24, height / 4)) return false;
             int allowed = AllowedMismatch(overlap), mismatched = 0;
-            for (int y = 0; y < overlap; y++) {
+            for (int y = first; y < first + overlap; y++) {
                 if (frame[y] == canvas[top + y]) continue;
                 if (++mismatched > allowed) return false;
             }
-            return HasDistinctRows(canvas, top, overlap);
+            return HasDistinctRows(canvas, top + first, overlap);
         }
         // Compressed images and antialiasing move a few pixels around; a stitch tolerates a handful.
         static int AllowedMismatch(int rows) { return Math.Max(1, rows / 200); }
@@ -2385,7 +2390,7 @@ namespace FileLens {
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, int flags);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
-        bool longMode, longMoved, longResult;
+        bool longMode, longMoved, longResult, longFrameUnavailable;
         int longMotion;   // rows the page moved on the last tick, the best guess for the next one.
         // The hint bar is also the finish button: the region passes the mouse through, the bar does not.
         Rectangle finishBar;
@@ -2396,7 +2401,7 @@ namespace FileLens {
         Rectangle previewBox;
         Bitmap longImage;
         internal System.Func<Bitmap> FrameSource = null;   // tests feed frames instead of the screen.
-        Rectangle longRegion;
+        Rectangle longRegion, captureDisplay;
         int longTicks, longFilled, longLimit;
         // One hash per stitched row, so a new frame can be placed against the whole stitch.
         uint[] longCanvas;
@@ -2413,7 +2418,7 @@ namespace FileLens {
         internal Rectangle LongRegion { get { return longRegion; } }
         internal int LongHeight { get { return longFilled; } }
         internal bool LongResult { get { return longResult; } }
-        internal Rectangle FinishBarBounds { get { if (finishBar.IsEmpty && longMode) LayoutLongBar(); return finishBar; } }
+        internal Rectangle FinishBarBounds { get { return finishBar; } }
         internal Rectangle PreviewBounds { get { if (previewBox.IsEmpty && longMode) LayoutPreview(); return previewBox; } }
         internal Bitmap PreviewSource { get { return longImage; } }
         internal int CaptureHeight { get { return capture != null ? capture.Height : 0; } }
@@ -2545,9 +2550,15 @@ namespace FileLens {
             const int buttonHeight = 24, padding = 4, gap = 6, margin = 6;
             // The virtual desktop can include gaps where the toolbar cannot be seen or clicked.
             Rectangle display = ClientRectangle;
+            long mostCovered = 0;
             foreach (Rectangle monitor in monitors) {
-                if (monitor.Contains(releasedAt)) { display = Rectangle.Intersect(monitor, ClientRectangle); break; }
+                Rectangle visible = Rectangle.Intersect(monitor, ClientRectangle);
+                if (visible.Contains(releasedAt)) { display = visible; break; }
+                Rectangle overlap = Rectangle.Intersect(visible, selection);
+                long covered = (long)overlap.Width * overlap.Height;
+                if (covered > mostCovered) { mostCovered = covered; display = visible; }
             }
+            captureDisplay = display;
             // A narrow monitor gets narrower buttons instead of a bar that runs off its edge.
             int buttonWidth = Math.Min(48, Math.Max(20, (display.Width - padding * 2 - gap * 2) / 3 - padding));
             int width = padding * 2 + buttonWidth * 3 + gap * 2;
@@ -2594,6 +2605,10 @@ namespace FileLens {
                     desktop.Y + longRegion.Top + longRegion.Height / 2);
                 target = WindowFromPoint(screen);
                 if (target == IntPtr.Zero || target == Handle) return;
+            }
+            if (m.Msg == 0x020A) {
+                int delta = (short)(m.WParam.ToInt64() >> 16);
+                if (delta != 0) longMotion = -Math.Sign(delta) * Math.Abs(longMotion);
             }
             SendMessage(target, m.Msg, m.WParam, m.LParam);
         }
@@ -2654,11 +2669,19 @@ namespace FileLens {
         }
         internal void TickLongCapture() {
             if (!longMode) return;
-            longTicks++;
             Bitmap frame = FrameSource != null ? FrameSource() : GrabRegion();
-            if (frame == null) { FinishLongCapture(); return; }
+            if (frame == null) {
+                if (!longFrameUnavailable) {
+                    longFrameUnavailable = true;
+                    LayoutLongBar();
+                    Invalidate();
+                }
+                return;
+            }
+            longFrameUnavailable = false;
+            longTicks++;
             uint[] signature = LongCaptureStitcher.RowSignature(frame);
-            if (longCanvas != null && longImage != null && longSignature != null) {
+            if (longCanvas != null && longImage != null && longSignature != null && !longSignature.SequenceEqual(signature)) {
                 int top = longFilled - longRegion.Height;
                 int located = LongCaptureStitcher.Locate(longCanvas, longFilled, signature, top, longRegion.Height - 12, longMotion);
                 if (located != top) longMotion = located - top;
@@ -2698,13 +2721,14 @@ namespace FileLens {
             using (var shade = new Pen(Color.Black)) g.DrawRectangle(shade, longRegion.X - 2, longRegion.Y - 2, longRegion.Width + 3, longRegion.Height + 3);
             LayoutLongBar();
             bool hot = finishHover != 0;
-            using (var back = new SolidBrush(hot ? Color.White : Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, finishBar);
-            using (var edge = new Pen(Color.FromArgb(120, 255, 255, 255))) g.DrawRectangle(edge, finishBar.X, finishBar.Y, finishBar.Width - 1, finishBar.Height - 1);
-            TextRenderer.DrawText(g, LongBarText(), labelFont, finishBar, hot ? Color.Black : Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            if (!finishBar.IsEmpty) {
+                using (var back = new SolidBrush(hot ? Color.White : Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, finishBar);
+                using (var edge = new Pen(Color.FromArgb(120, 255, 255, 255))) g.DrawRectangle(edge, finishBar.X, finishBar.Y, finishBar.Width - 1, finishBar.Height - 1);
+                TextRenderer.DrawText(g, LongBarText(), labelFont, finishBar, hot ? Color.Black : Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
             LayoutPreview();
             DrawPreview(g);
         }
-        // Beside the frame when there is room, folded onto its corner when the region fills the screen.
         // The card keeps the region's aspect ratio so the stitch reads like the page it came from.
         void LayoutPreview() {
             previewBox = Rectangle.Empty;
@@ -2712,11 +2736,11 @@ namespace FileLens {
             // The card takes the free band beside the frame, so the stitch is judged at the largest
             // size the display allows instead of a fixed thumbnail.
             const int margin = 12, side = 14;
-            int rightRoom = ClientSize.Width - margin - (longRegion.Right + side);
-            int leftRoom = longRegion.Left - side - margin;
+            int rightRoom = captureDisplay.Right - margin - (longRegion.Right + side);
+            int leftRoom = longRegion.Left - side - (captureDisplay.Left + margin);
             int room = Math.Max(rightRoom, leftRoom);
             if (room < PreviewMinWidth) return;   // the frame fills the width
-            int maxHeight = Math.Min(PreviewMaxHeight, ClientSize.Height - margin * 2);
+            int maxHeight = Math.Min(PreviewMaxHeight, captureDisplay.Height - margin * 2);
             if (maxHeight < PreviewMinHeight) return;
             int width = Math.Min(PreviewMaxWidth, room);
             // The card is as tall as the stitch it shows, so it never leaves a large empty box
@@ -2727,12 +2751,15 @@ namespace FileLens {
             int drawn = rows > 0 ? (int)Math.Ceiling(rows * (double)contentWidth / longImage.Width) : 0;
             int height = Math.Min(maxHeight, Math.Max(PreviewMinHeight, caption.Height + 2 + 3 + drawn));
             int left = rightRoom >= leftRoom ? longRegion.Right + side : longRegion.Left - side - width;
-            int top = margin;
+            int top = captureDisplay.Top + margin;
             previewBox = new Rectangle(left, top, width, height);
             if (!finishBar.IsEmpty && previewBox.IntersectsWith(finishBar)) {
-                int above = finishBar.Top - 8 - height;
-                if (above >= margin) previewBox.Y = above;
-                else previewBox.Height = Math.Max(PreviewMinHeight, finishBar.Top - 8 - previewBox.Top);
+                int above = finishBar.Top - 8 - top;
+                int below = finishBar.Bottom + 8;
+                int belowHeight = captureDisplay.Bottom - margin - below;
+                if (above >= PreviewMinHeight) previewBox.Height = Math.Min(height, above);
+                else if (belowHeight >= PreviewMinHeight) previewBox = new Rectangle(left, below, width, Math.Min(height, belowHeight));
+                else previewBox = Rectangle.Empty;
             }
         }
         // The whole stitch so far, however tall it has grown, shrunk to fit and anchored at the top
@@ -2763,6 +2790,7 @@ namespace FileLens {
             g.PixelOffsetMode = offset;
         }
         string LongBarText() {
+            if (longFrameUnavailable) return "长图 · 暂时无法抓屏，正在重试 · 空格结束";
             return longMoved
                 ? "长图 · 已拼接 " + longFilled.ToString("N0") + " 像素 · 上下滚动，点这里或按空格结束"
                 : "长图 · 现在滚动页面，点这里或按空格结束";
@@ -2770,11 +2798,33 @@ namespace FileLens {
         // Clear of the thin frame, so the bar and the outline never read as one shape.
         void LayoutLongBar() {
             Size size = TextRenderer.MeasureText(LongBarText(), labelFont);
-            int width = Math.Min(size.Width + 24, Math.Max(120, Math.Min(ClientSize.Width, longRegion.Width + 160)));
-            var box = new Rectangle(longRegion.Left, longRegion.Bottom + 8, width, size.Height + 10);
-            if (box.Bottom > ClientSize.Height - 4) box.Y = longRegion.Top - box.Height - 8;
-            box.X = Math.Max(0, Math.Min(box.X, Math.Max(0, ClientSize.Width - box.Width)));
-            finishBar = box;
+            int width = Math.Min(size.Width + 24, longRegion.Width + 160), height = size.Height + 10;
+            finishBar = LongBarOn(captureDisplay, width, height);
+            if (!finishBar.IsEmpty) return;
+            foreach (Rectangle monitor in monitors) {
+                finishBar = LongBarOn(Rectangle.Intersect(monitor, ClientRectangle), width, height);
+                if (!finishBar.IsEmpty) return;
+            }
+        }
+        Rectangle LongBarOn(Rectangle display, int width, int height) {
+            Rectangle room = Rectangle.Inflate(display, -4, -4);
+            width = Math.Min(width, room.Width);
+            if (width <= 0 || height > room.Height) return Rectangle.Empty;
+            int left = Math.Max(room.Left, Math.Min(longRegion.Left, room.Right - width));
+            int below = Math.Max(room.Top, longRegion.Bottom + 8);
+            if (below + height <= room.Bottom) return new Rectangle(left, below, width, height);
+            int above = Math.Min(room.Bottom, longRegion.Top - 8) - height;
+            if (above >= room.Top) return new Rectangle(left, above, width, height);
+            int top = Math.Max(room.Top, Math.Min(longRegion.Top, room.Bottom - height));
+            int right = Math.Max(room.Left, longRegion.Right + 8);
+            int rightWidth = room.Right - right, leftWidth = Math.Min(room.Right, longRegion.Left - 8) - room.Left;
+            int minimum = Math.Min(width, 120);
+            if (rightWidth >= minimum) return new Rectangle(right, top, Math.Min(width, rightWidth), height);
+            if (leftWidth >= minimum) {
+                width = Math.Min(width, leftWidth);
+                return new Rectangle(room.Left + leftWidth - width, top, width, height);
+            }
+            return Rectangle.Empty;
         }
         internal void StopLongTimer() {
             if (longTimer != null) { longTimer.Stop(); longTimer.Dispose(); longTimer = null; }
@@ -2785,6 +2835,7 @@ namespace FileLens {
             longSignature = null;
             longMode = false;
             longMoved = false;
+            longFrameUnavailable = false;
             longMotion = 0;
             finishBar = Rectangle.Empty;
             finishHover = 0;
@@ -2818,9 +2869,7 @@ namespace FileLens {
         }
         // A tall image is shown scaled to the display, but saving and copying always use its real pixels.
         Rectangle FitPreview(Size size) {
-            Rectangle display = ClientRectangle;
-            var center = new Point(longRegion.X + longRegion.Width / 2, longRegion.Y + longRegion.Height / 2);
-            foreach (Rectangle monitor in monitors) if (monitor.Contains(center)) { display = Rectangle.Intersect(monitor, ClientRectangle); break; }
+            Rectangle display = captureDisplay;
             int maxWidth = Math.Max(64, display.Width - 80), maxHeight = Math.Max(64, display.Height - 160);
             double scale = Math.Min(1.0, Math.Min((double)maxWidth / Math.Max(1, size.Width), (double)maxHeight / Math.Max(1, size.Height)));
             int width = Math.Max(1, (int)Math.Round(size.Width * scale)), height = Math.Max(1, (int)Math.Round(size.Height * scale));

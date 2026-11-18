@@ -237,6 +237,15 @@ class ScreenshotTests {
    Post(hwnd,0x0312,0x7E01,IntPtr.Zero);
    Check(probe.Hits==1,"WM_HOTKEY is routed to the window");
   }
+  using(var window=new MainWindow(null,new PreviewCache())){
+   Check(window.Handle!=IntPtr.Zero,"the hidden window has a message queue for the tray");
+   var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+   // Hold the capture guard so the test can exercise the tray entry without opening a screenshot dialog.
+   typeof(MainWindow).GetField("capturing",flags).SetValue(window,true);
+   ((ToolStripMenuItem)typeof(MainWindow).GetField("trayScreenshot",flags).GetValue(window)).PerformClick();
+   Application.DoEvents();
+   Check(!window.Visible,"the tray screenshot entry keeps FileLens hidden");
+  }
   if(Environment.GetEnvironmentVariable("FILELENS_HOTKEY_TEST")=="1") CheckShortcutSettings();
   // Sidebar split: the tray grows with the window but always leaves the recent list usable.
   Check(ClipTrayLayout.PanelHeight(0)==0,"no room means no tray");
@@ -301,7 +310,9 @@ class ScreenshotTests {
   using(var overlay=new ScreenCaptureOverlay(frame,new Rectangle(0,0,120,120))){
    overlay.Opacity=0.01; overlay.Show(); Application.DoEvents();
    int scroll=0;
+   bool frameUnavailable=false;
    overlay.FrameSource=delegate{
+    if(frameUnavailable)return null;
     // The live page is the page the drag froze: the selection starts at row 5 of a 120 tall page.
     var shot=new Bitmap(40,40,PixelFormat.Format32bppArgb);
     for(int y=0;y<40;y++)for(int x=0;x<40;x++){int row=5+y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,Pixel(5+x,row));}
@@ -325,6 +336,9 @@ class ScreenshotTests {
    Check(overlay.LongHeight==50,"a second scrolled frame appends five more");
    scroll=15; overlay.TickLongCapture();
    Check(overlay.LongHeight==55,"a third scrolled frame appends five more");
+   frameUnavailable=true; overlay.TickLongCapture();
+   Check(overlay.IsLongMode&&overlay.LongHeight==55,"a failed screen read keeps the long capture open");
+   frameUnavailable=false;
    // Scrolling back towards the top takes rows away again instead of padding the stitch.
    scroll=10; overlay.TickLongCapture();
    Check(overlay.LongHeight==50,"scrolling back removes five rows");
@@ -334,9 +348,11 @@ class ScreenshotTests {
    Check(overlay.LongHeight==40,"scrolling back to the start returns the frozen crop");
    scroll=15; overlay.TickLongCapture();
    Check(overlay.LongHeight==55,"scrolling forward again re-appends the rows");
-   // Above the start the page shows rows the stitch never had, so nothing may be invented there.
+   // Crossing the start can trim the stitch only when the frame still overlaps the crop.
+   scroll=-35; overlay.TickLongCapture();
+   Check(overlay.LongHeight==55,"a frame without enough overlap keeps the last confirmed height");
    scroll=-10; overlay.TickLongCapture();
-   Check(overlay.LongHeight==55,"scrolling above the start leaves the stitch alone");
+   Check(overlay.LongHeight==40,"scrolling past the start trims back to the frozen crop");
    scroll=0; overlay.TickLongCapture();
    Check(overlay.LongHeight==40,"coming back to the start trims the extra rows, got "+overlay.LongHeight);
    scroll=5; overlay.TickLongCapture();
@@ -369,6 +385,40 @@ class ScreenshotTests {
    overlay.StopLongTimer();
    Post(overlay.Handle,0x0100,0x1B,IntPtr.Zero);
    Application.DoEvents();
+  }
+  // Repeated rows fit four pixels in either direction. Use the wheel to resolve a reversal.
+  var wheelArea=new Rectangle(0,0,200,150);
+  using(var page=new Form { FormBorderStyle=FormBorderStyle.None, StartPosition=FormStartPosition.Manual, Bounds=wheelArea })
+  using(var frame=new Bitmap(wheelArea.Width,wheelArea.Height,PixelFormat.Format32bppArgb))
+  using(var overlay=new ScreenCaptureOverlay(frame,wheelArea)){
+   for(int y=0;y<frame.Height;y++)for(int x=0;x<frame.Width;x++)frame.SetPixel(x,y,Pixel(x,y%8));
+   int scroll=0;
+   page.MouseWheel+=delegate(object sender,MouseEventArgs e){scroll-=Math.Sign(e.Delta)*4;};
+   overlay.FrameSource=delegate{return frame.Clone(new Rectangle(5,5+scroll,40,40),PixelFormat.Format32bppArgb);};
+   page.Show();
+   overlay.Show(); Application.DoEvents();
+   Post(overlay.Handle,0x0201,1,At(5,5));
+   Post(overlay.Handle,0x0200,1,At(44,44));
+   Post(overlay.Handle,0x0202,0,At(44,44));
+   var button=overlay.LongButtonBounds;
+   IntPtr click=At(button.Left+button.Width/2,button.Top+button.Height/2);
+   Post(overlay.Handle,0x0201,1,click);
+   Post(overlay.Handle,0x0202,0,click);
+   overlay.StopLongTimer();
+   overlay.Refresh();
+   IntPtr wheel=At(24,24);
+   Post(overlay.Handle,0x020A,-120<<16,wheel);
+   Check(scroll==4,"the down wheel reaches the page");
+   overlay.TickLongCapture();
+   Check(overlay.LongHeight==44,"the down wheel appends four rows");
+   Post(overlay.Handle,0x020A,120<<16,wheel);
+   Check(scroll==0,"the up wheel reaches the page");
+   overlay.TickLongCapture();
+   Check(overlay.LongHeight==40,"the up wheel trims four rows on a repeating page");
+   Post(overlay.Handle,0x020A,-120<<16,wheel);
+   overlay.TickLongCapture();
+   overlay.TickLongCapture();
+   Check(overlay.LongHeight==44,"a stationary repeating page does not append rows");
   }
   // The page can move on between the freeze and the long button: the seam still continues the crop.
   using(var frame=Grid(200,150))
@@ -406,6 +456,36 @@ class ScreenshotTests {
    overlay.StopLongTimer();
    Post(overlay.Handle,0x0100,0x1B,IntPtr.Zero);
    Application.DoEvents();
+  }
+  // The bottom of the shorter monitor is followed by a gap in the virtual desktop.
+  var splitDesktop=new Rectangle(0,0,900,600);
+  var splitMonitors=new[]{new Rectangle(0,0,500,400),new Rectangle(500,200,400,400)};
+  using(var overlay=new ScreenCaptureOverlay(Page(900,600),splitDesktop,splitMonitors)){
+   overlay.Opacity=0.01; overlay.Show();
+   Post(overlay.Handle,0x0201,1,At(40,269));
+   Post(overlay.Handle,0x0202,0,At(320,399));
+   var button=overlay.LongButtonBounds;
+   var click=At(button.Left+button.Width/2,button.Top+button.Height/2);
+   Post(overlay.Handle,0x0201,1,click);
+   Post(overlay.Handle,0x0202,0,click);
+   overlay.StopLongTimer();
+   var bar=overlay.FinishBarBounds;
+   var preview=overlay.PreviewBounds;
+   Check(overlay.IsLongMode&&!bar.IsEmpty&&splitMonitors[0].Contains(bar)&&bar.Bottom<269,"the finish bar flips above the frame at the visible monitor edge");
+   Check(!preview.IsEmpty&&splitMonitors[0].Contains(preview)&&!preview.IntersectsWith(bar),"the preview stays on the visible monitor, clear of the finish bar");
+   click=At(bar.Left+bar.Width/2,bar.Top+bar.Height/2);
+   Post(overlay.Handle,0x0201,1,click);
+   Post(overlay.Handle,0x0202,0,click);
+   Check(overlay.LongResult&&splitMonitors[0].Contains(overlay.CaptureRect),"the final image preview stays on the selected monitor");
+   Post(overlay.Handle,0x0201,1,At(40,0));
+   Post(overlay.Handle,0x0202,0,At(320,399));
+   button=overlay.LongButtonBounds;
+   click=At(button.Left+button.Width/2,button.Top+button.Height/2);
+   Post(overlay.Handle,0x0201,1,click);
+   Post(overlay.Handle,0x0202,0,click);
+   overlay.StopLongTimer();
+   bar=overlay.FinishBarBounds;
+   Check(overlay.IsLongMode&&splitMonitors[0].Contains(bar)&&bar.Left>320,"a full-height selection has a clickable bar to its side");
   }
   // The toolbar offers long capture and the overlay enters the stitching mode.
   using(var frame=Grid(200,150))
