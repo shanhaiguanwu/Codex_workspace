@@ -9,6 +9,8 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
+using CancellationToken = System.Threading.CancellationToken;
+using CancellationTokenSource = System.Threading.CancellationTokenSource;
 
 namespace FileLens {
     public class Detection {
@@ -458,7 +460,7 @@ namespace FileLens {
         readonly Label hint = new Label { Dock = DockStyle.Bottom, Height = 48, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button copyText = new MonochromeButton { Text = "复制全部文字", AccessibleName = "复制图片文字", Width = 124, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button dragToggle = new MonochromeButton { Text = "拖动图片", AccessibleName = "切换拖动图片或选择文字", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
-        readonly string fullText;
+        string fullText, recognitionMessage;
         double zoom = 1;
         bool fit = true, layingOut;
         public ImagePreviewWindow(Image image, string title, object textSpans = null, string text = "") {
@@ -477,11 +479,7 @@ namespace FileLens {
             Controls.Add(viewport); Controls.Add(hint); Controls.Add(tools);
             // Own the pixels so switching files or closing the source cannot invalidate this window.
             imageView.Image = new Bitmap(image);
-            imageView.SetTextLayer(textSpans);
-            fullText = String.IsNullOrEmpty(text) ? imageView.SearchableText : text;
-            copyText.Enabled = !String.IsNullOrWhiteSpace(fullText);
-            dragToggle.Enabled = imageView.TextLayer.Count > 0;
-            SetDragMode(!dragToggle.Enabled);
+            SetCopyableText(textSpans, text);
             imageView.AccessibleName = "图片预览，可拖选文字后 Ctrl+C；滚轮缩放；中键或空格加左键拖动";
             copyText.Click += delegate { CopyText(); };
             dragToggle.Click += delegate { SetDragMode(!imageView.PanMode); imageView.Focus(); };
@@ -499,6 +497,36 @@ namespace FileLens {
             imageView.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) FitImage(); };
             Deactivate += delegate { imageView.CancelPan(); };
             Shown += delegate { LayoutImage(); imageView.Focus(); };
+        }
+        void SetCopyableText(object textSpans, string text) {
+            imageView.SetTextLayer(textSpans);
+            fullText = String.IsNullOrEmpty(text) ? imageView.SearchableText : text;
+            copyText.Enabled = !String.IsNullOrWhiteSpace(fullText);
+            dragToggle.Enabled = imageView.TextLayer.Count > 0;
+            SetDragMode(!dragToggle.Enabled);
+        }
+        internal async void RecognizeScreenshot(object sender, EventArgs e) {
+            Shown -= RecognizeScreenshot;
+            copyText.FlatAppearance.BorderSize = 1;
+            copyText.BackColor = Color.Black;
+            recognitionMessage = "正在离线识别截图文字…";
+            UpdateHint();
+            using (var cancellation = new CancellationTokenSource()) {
+                FormClosedEventHandler cancel = delegate { cancellation.Cancel(); };
+                FormClosed += cancel;
+                try {
+                    Dictionary<string, object> result;
+                    using (var pixels = new Bitmap(imageView.Image))
+                        result = await Task.Run(() => LocalPreviewWorker.ReadScreenshot(pixels, cancellation.Token));
+                    if (cancellation.IsCancellationRequested || IsDisposed) return;
+                    SetCopyableText(result["spans"], Convert.ToString(result["text"]));
+                    recognitionMessage = copyText.Enabled ? null : "未识别到可复制文字";
+                } catch (Exception error) {
+                    if (cancellation.IsCancellationRequested || IsDisposed) return;
+                    recognitionMessage = error is TimeoutException ? "识别超时，请关闭预览后重试" : "识别失败，请检查本地 OCR 组件后重试";
+                } finally { FormClosed -= cancel; }
+            }
+            UpdateHint();
         }
         void SetDragMode(bool enabled) {
             imageView.CancelPan(); imageView.PanMode = enabled;
@@ -530,9 +558,12 @@ namespace FileLens {
                 imageView.Size = size;
                 Point scroll = viewport.AutoScrollPosition;
                 imageView.Location = new Point(Math.Max(0, (viewport.ClientSize.Width - size.Width) / 2) + scroll.X, Math.Max(0, (viewport.ClientSize.Height - size.Height) / 2) + scroll.Y);
-                hint.Text = Math.Round(zoom * 100) + "% · " + (copyText.Enabled ? "拖选文字后 Ctrl+C 复制" : "暂无可复制文字") + "\r\n滚轮缩放 · 空格/中键拖动 · 0 还原 · Esc 关闭";
                 hint.Width = ClientSize.Width;
+                UpdateHint();
             } finally { layingOut = false; }
+        }
+        void UpdateHint() {
+            hint.Text = Math.Round(zoom * 100) + "% · " + (recognitionMessage ?? (copyText.Enabled ? "拖选文字后 Ctrl+C 复制" : "暂无可复制文字")) + "\r\n滚轮缩放 · 空格/中键拖动 · 0 还原 · Esc 关闭";
         }
         void ZoomImage(double scale, Point anchor) {
             imageView.CancelPan();
@@ -1805,7 +1836,7 @@ namespace FileLens {
                 pageJobs.Remove(page);pageJobOrder.Remove(page);
             }
             job=new PreviewJob();
-            job.Work=Task.Factory.StartNew(delegate{var result=RunWorker(python,script,file,page);job.RenderedUtc=DateTime.UtcNow.ToString("o");return result;});
+            job.Work=Task.Factory.StartNew(delegate{var result=LocalPreviewWorker.ReadPage(python,script,file,page);job.RenderedUtc=DateTime.UtcNow.ToString("o");return result;});
             if(version!=null){
                 pageJobs[page]=job;pageJobOrder.Add(page);
                 while(pageJobOrder.Count>4){pageJobs.Remove(pageJobOrder[0]);pageJobOrder.RemoveAt(0);}
@@ -1836,11 +1867,7 @@ namespace FileLens {
             string file = currentPath;
             int direction=page<currentPage?-1:1;
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string python = Environment.GetEnvironmentVariable("FILELENS_PYTHON");
-            if (String.IsNullOrEmpty(python)) {
-                string bundled = Path.Combine(baseDir, @"runtime\python.exe");
-                python = File.Exists(bundled) ? bundled : Path.Combine(baseDir, @".venv\Scripts\python.exe");
-            }
+            string python = LocalPreviewWorker.PythonPath(baseDir);
             string script = Path.Combine(baseDir, "worker.py");
             if (!File.Exists(python) || !File.Exists(script)) {
                 loadingPage=false;
@@ -1978,9 +2005,40 @@ namespace FileLens {
             previous.Enabled = pageCount>0 && currentPage>0; next.Enabled=pageCount>0 && currentPage+1<pageCount;
             UpdateCopyTools();
         }
-        static Dictionary<string, object> RunWorker(string python, string script, string file, int page) {
+        void whenAllowed(Exception e) {
+            if (!(e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException || e is System.Security.SecurityException)) throw e;
+            int code = e.HResult & 0xffff;
+            details.Text = code == 32 || code == 33 ? "文件被其它应用独占，暂时无法读取。请在原应用中保存并关闭文件后重试。" : "无法读取文件：" + e.Message;
+            ShowPreviewNotice(details.Text);
+        }
+    }
+
+    static class LocalPreviewWorker {
+        internal static string PythonPath(string baseDir) {
+            string python = Environment.GetEnvironmentVariable("FILELENS_PYTHON");
+            if (!String.IsNullOrEmpty(python)) return python;
+            string bundled = Path.Combine(baseDir, @"runtime\python.exe");
+            return File.Exists(bundled) ? bundled : Path.Combine(baseDir, @".venv\Scripts\python.exe");
+        }
+        internal static Dictionary<string, object> ReadPage(string python, string script, string file, int page) {
+            return Run(python, script, "", delegate(Stream input) {
+                var request = new Dictionary<string, object> { { "path", file }, { "page", page } };
+                byte[] data = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(request));
+                input.Write(data, 0, data.Length);
+            }, CancellationToken.None);
+        }
+        internal static Dictionary<string, object> ReadScreenshot(Image image, CancellationToken cancellation) {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            using (var png = new MemoryStream()) {
+                cancellation.ThrowIfCancellationRequested();
+                image.Save(png, ImageFormat.Png);
+                return Run(PythonPath(baseDir), Path.Combine(baseDir, "ocr_preview.py"), " --screenshot", png.WriteTo, cancellation);
+            }
+        }
+        static Dictionary<string, object> Run(string python, string script, string arguments, Action<Stream> sendInput, CancellationToken cancellation) {
+            cancellation.ThrowIfCancellationRequested();
             var serializer = new JavaScriptSerializer(); serializer.MaxJsonLength = 20 * 1024 * 1024;
-            var start = new ProcessStartInfo(python, "\"" + script + "\"") {
+            var start = new ProcessStartInfo(python, "\"" + script + "\"" + arguments) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -1988,23 +2046,20 @@ namespace FileLens {
             // Explorer may inherit a legacy console code page; the JSON pipe is always UTF-8.
             start.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             start.EnvironmentVariables["PYTHONUTF8"] = "1";
-            using (var process = Process.Start(start)) {
+            using (var process = Process.Start(start))
+            using (cancellation.Register(delegate {
+                try { process.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+            })) {
                 var output = process.StandardOutput.ReadToEndAsync();
                 var errors = process.StandardError.ReadToEndAsync();
-                byte[] request = Encoding.UTF8.GetBytes(serializer.Serialize(new Dictionary<string, object> { { "path", file }, { "page", page } }));
-                process.StandardInput.BaseStream.Write(request, 0, request.Length);
-                process.StandardInput.Close();
+                try { sendInput(process.StandardInput.BaseStream); }
+                finally { process.StandardInput.Close(); }
                 if (!process.WaitForExit(105000)) { process.Kill(); throw new TimeoutException(); }
+                cancellation.ThrowIfCancellationRequested();
                 string json = output.Result; string ignored = errors.Result;
                 if (process.ExitCode != 0 || json.Length > 20 * 1024 * 1024) throw new IOException("Worker failed");
                 return serializer.Deserialize<Dictionary<string, object>>(json);
             }
-        }
-        void whenAllowed(Exception e) {
-            if (!(e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException || e is System.Security.SecurityException)) throw e;
-            int code = e.HResult & 0xffff;
-            details.Text = code == 32 || code == 33 ? "文件被其它应用独占，暂时无法读取。请在原应用中保存并关闭文件后重试。" : "无法读取文件：" + e.Message;
-            ShowPreviewNotice(details.Text);
         }
     }
 
@@ -2372,6 +2427,8 @@ namespace FileLens {
         readonly Rectangle desktop;
         readonly Rectangle[] monitors;
         readonly Font labelFont = new Font("Microsoft YaHei UI", 9);
+        readonly Button captureOcrAction, longSaveAction, longConfirmAction;
+        const int LongResultActionHeight = 40, LongResultActionGap = 12;
         Point? anchor;
         Point pointer;
         bool dragging;
@@ -2411,9 +2468,9 @@ namespace FileLens {
         public string SavedPath { get; private set; }
         public bool LayoutChanged { get; private set; }
         internal bool HasCapture { get { return capture != null; } }
-        internal Rectangle SaveButtonBounds { get { return saveButton; } }
-        internal Rectangle DoneButtonBounds { get { return doneButton; } }
-        internal Rectangle LongButtonBounds { get { return longButton; } }
+        internal Rectangle SaveButtonBounds { get { return longResult ? longSaveAction.Bounds : saveButton; } }
+        internal Rectangle DoneButtonBounds { get { return longResult ? longConfirmAction.Bounds : doneButton; } }
+        internal Rectangle LongButtonBounds { get { return longResult ? Rectangle.Empty : longButton; } }
         internal bool IsLongMode { get { return longMode; } }
         internal Rectangle LongRegion { get { return longRegion; } }
         internal int LongHeight { get { return longFilled; } }
@@ -2442,6 +2499,24 @@ namespace FileLens {
             BackColor = Color.Black;
             Text = "FileLens 截图";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            captureOcrAction = CreateCaptureAction("recognizeCaptureText", "识别文字", "识别截图文字", Color.Black);
+            longSaveAction = CreateCaptureAction("saveLongCapture", "保存", "保存长图", Color.Black);
+            longConfirmAction = CreateCaptureAction("confirmLongCapture", "确定并复制", "确定并复制长图", Color.White);
+            captureOcrAction.Click += delegate { OpenCaptureRecognition(); };
+            longSaveAction.Click += delegate { SaveCapture(); };
+            longConfirmAction.Click += delegate { FinishCapture(); };
+            Controls.Add(captureOcrAction);
+            Controls.Add(longSaveAction);
+            Controls.Add(longConfirmAction);
+        }
+
+        Button CreateCaptureAction(string name, string text, string accessibleName, Color background) {
+            var action = new MonochromeButton {
+                Name = name, Text = text, AccessibleName = accessibleName, Font = labelFont,
+                FlatStyle = FlatStyle.Flat, BackColor = background, Cursor = Cursors.Hand, Visible = false
+            };
+            action.FlatAppearance.BorderSize = 1;
+            return action;
         }
 
         // Grabs the desktop before the overlay exists, so the frame never contains the overlay itself.
@@ -2512,9 +2587,7 @@ namespace FileLens {
                     else if (longResult) DrawCaption(g, selection, capture.Width.ToString("N0") + " × " + capture.Height.ToString("N0") + " 像素 · 长图");
                 }
             }
-            if (capture != null) {
-                DrawToolbar(g);
-            }
+            if (capture != null && !longResult) DrawToolbar(g);
         }
 
         void DrawHint(Graphics g, string text) {
@@ -2560,8 +2633,12 @@ namespace FileLens {
             }
             captureDisplay = display;
             // A narrow monitor gets narrower buttons instead of a bar that runs off its edge.
-            int buttonWidth = Math.Min(48, Math.Max(20, (display.Width - padding * 2 - gap * 2) / 3 - padding));
-            int width = padding * 2 + buttonWidth * 3 + gap * 2;
+            int alignedWidth = Math.Min(selection.Right, display.Right - padding) - display.Left - padding;
+            int toolbarWidth = Math.Max(Math.Min(180, display.Width - padding * 2), alignedWidth);
+            int available = Math.Max(4, toolbarWidth - padding * 2 - gap * 3);
+            int buttonWidth = Math.Min(48, (available - Math.Min(76, available / 3)) / 3);
+            int ocrWidth = Math.Min(76, available - buttonWidth * 3);
+            int width = padding * 2 + buttonWidth * 3 + ocrWidth + gap * 3;
             int height = padding * 2 + buttonHeight;
             int left = Math.Max(display.Left + padding, Math.Min(selection.Right - width, display.Right - width - padding));
             int top = Math.Min(selection.Bottom, display.Bottom) + margin;
@@ -2572,7 +2649,8 @@ namespace FileLens {
             top = Math.Max(display.Top + padding, top);
             saveButton = new Rectangle(left + padding, top + padding, buttonWidth, buttonHeight);
             longButton = new Rectangle(saveButton.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
-            doneButton = new Rectangle(longButton.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
+            LayoutOcrAction(longButton.Right + gap, saveButton.Top, ocrWidth, buttonHeight);
+            doneButton = new Rectangle(captureOcrAction.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
         }
 
         void DrawToolbar(Graphics g) {
@@ -2646,6 +2724,7 @@ namespace FileLens {
             longSignature = LongCaptureStitcher.RowSignature(capture);
             Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
             longMode = true;
+            captureOcrAction.Visible = false;
             hoverButton = 0;
             pressedButton = 0;
             finishHover = 0;
@@ -2864,16 +2943,47 @@ namespace FileLens {
             hoverButton = 0;
             pressedButton = 0;
             captureRect = FitPreview(tall.Size);
-            LayoutToolbar(captureRect, new Point(captureRect.X + captureRect.Width / 2, captureRect.Y + captureRect.Height / 2));
+            ShowLongResultActions();
             Invalidate();
         }
         // A tall image is shown scaled to the display, but saving and copying always use its real pixels.
         Rectangle FitPreview(Size size) {
             Rectangle display = captureDisplay;
-            int maxWidth = Math.Max(64, display.Width - 80), maxHeight = Math.Max(64, display.Height - 160);
+            int previewArea = Math.Max(1, display.Height - LongResultActionHeight - LongResultActionGap);
+            int captionRoom = Math.Min(32, previewArea / 3);
+            int maxWidth = Math.Max(1, Math.Min(display.Width - 16, Math.Max(64, display.Width - 80)));
+            int maxHeight = Math.Max(1, Math.Min(previewArea - captionRoom - 8, Math.Max(64, display.Height - 160)));
             double scale = Math.Min(1.0, Math.Min((double)maxWidth / Math.Max(1, size.Width), (double)maxHeight / Math.Max(1, size.Height)));
             int width = Math.Max(1, (int)Math.Round(size.Width * scale)), height = Math.Max(1, (int)Math.Round(size.Height * scale));
-            return new Rectangle(display.Left + (display.Width - width) / 2, display.Top + (display.Height - height) / 2, width, height);
+            return new Rectangle(display.Left + (display.Width - width) / 2, display.Top + (previewArea + captionRoom - height) / 2, width, height);
+        }
+        void ShowLongResultActions() {
+            const string confirmText = "确定并复制";
+            int width = Math.Min(328, Math.Max(3, captureDisplay.Width - 16));
+            int gap = Math.Min(LongResultActionGap, width / 10), available = width - 2 * gap;
+            int saveWidth = Math.Min(76, available / 3), ocrWidth = Math.Min(84, available / 3);
+            int left = captureDisplay.Left + (captureDisplay.Width - width) / 2;
+            int top = captureRect.Bottom + LongResultActionGap;
+            int confirmWidth = available - saveWidth - ocrWidth;
+            longSaveAction.SetBounds(left, top, saveWidth, LongResultActionHeight);
+            LayoutOcrAction(longSaveAction.Right + gap, top, ocrWidth, LongResultActionHeight);
+            longConfirmAction.SetBounds(captureOcrAction.Right + gap, top, confirmWidth, LongResultActionHeight);
+            longConfirmAction.Text = confirmWidth >= TextRenderer.MeasureText(confirmText, labelFont).Width + 16 ? confirmText : "确定";
+            longSaveAction.Visible = longConfirmAction.Visible = true;
+            longConfirmAction.Select();
+        }
+        void LayoutOcrAction(int x, int y, int width, int height) {
+            const string text = "识别文字";
+            captureOcrAction.SetBounds(x, y, width, height);
+            captureOcrAction.Text = width >= TextRenderer.MeasureText(text, labelFont).Width + 16 ? text : "识字";
+            captureOcrAction.Visible = true;
+        }
+        void OpenCaptureRecognition() {
+            if (capture == null || longMode) return;
+            using (var window = new ImagePreviewWindow(capture, "截图文字识别")) {
+                window.Shown += window.RecognizeScreenshot;
+                window.ShowDialog(this);
+            }
         }
 
         // Saves by extension; the dialog is the only part that needs a desktop.
@@ -2928,6 +3038,8 @@ namespace FileLens {
             capture.Dispose();
             capture = null;
             longResult = false;
+            captureOcrAction.Visible = false;
+            longSaveAction.Visible = longConfirmAction.Visible = false;
             captureRect = Rectangle.Empty;
             hoverButton = 0;
             pressedButton = 0;
@@ -2942,13 +3054,13 @@ namespace FileLens {
             }
             if (e.Button == MouseButtons.Right) { Cancel(); return; }
             if (e.Button != MouseButtons.Left) { base.OnMouseDown(e); return; }
-            if (capture != null) {
+            if (capture != null && !longResult) {
                 if (saveButton.Contains(e.Location)) { pressedButton = 1; Invalidate(); return; }
                 if (longButton.Contains(e.Location)) { pressedButton = 2; Invalidate(); return; }
                 if (doneButton.Contains(e.Location)) { pressedButton = 3; Invalidate(); return; }
-                // Anywhere else starts a fresh selection over the frozen frame.
-                DiscardCapture();
             }
+            // Anywhere else starts a fresh selection over the frozen frame.
+            DiscardCapture();
             anchor = e.Location;
             pointer = e.Location;
             dragging = true;
@@ -2965,7 +3077,7 @@ namespace FileLens {
                 if (hot != finishHover) { finishHover = hot; Invalidate(); }
                 return;
             }
-            if (capture != null) {
+            if (capture != null && !longResult) {
                 int hot = saveButton.Contains(e.Location) ? 1 : longButton.Contains(e.Location) ? 2 : doneButton.Contains(e.Location) ? 3 : 0;
                 Cursor = hot != 0 ? Cursors.Hand : Cursors.Cross;
                 if (hot != hoverButton) { hoverButton = hot; Invalidate(); }

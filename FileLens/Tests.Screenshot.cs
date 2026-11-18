@@ -87,6 +87,9 @@ class ScreenshotTests {
    Application.DoEvents();
    Check(overlay.Result==null&&overlay.Visible,"a drag freezes the selection instead of closing");
    Check(overlay.HasCapture,"the overlay keeps the frozen selection");
+   var recognition=overlay.Controls.Find("recognizeCaptureText",false);
+   Check(recognition.Length==1&&recognition[0] is Button&&recognition[0].Visible&&overlay.ClientRectangle.Contains(recognition[0].Bounds),
+        "a normal capture has a reachable OCR action inside the overlay");
    Check(overlay.SaveButtonBounds.Width>0&&overlay.SaveButtonBounds.Right<=overlay.ClientSize.Width,"save button stays inside the overlay");
    Check(overlay.DoneButtonBounds.Width>0&&overlay.DoneButtonBounds.Bottom<=overlay.ClientSize.Height,"done button stays inside the overlay");
    Check(overlay.SaveButtonBounds.Top>40&&overlay.DoneButtonBounds.Top>40,"toolbar stays below the frozen selection");
@@ -477,8 +480,13 @@ class ScreenshotTests {
    Post(overlay.Handle,0x0201,1,click);
    Post(overlay.Handle,0x0202,0,click);
    Check(overlay.LongResult&&splitMonitors[0].Contains(overlay.CaptureRect),"the final image preview stays on the selected monitor");
+   var finalActions=overlay.Controls.Find("confirmLongCapture",false);
+   Check(finalActions.Length==1&&finalActions[0].Visible,"the separate confirmation is visible after stitching");
+   Check(splitMonitors[0].Contains(overlay.SaveButtonBounds)&&splitMonitors[0].Contains(overlay.DoneButtonBounds),
+        "both final actions stay on the selected monitor");
    Post(overlay.Handle,0x0201,1,At(40,0));
    Post(overlay.Handle,0x0202,0,At(320,399));
+   Check(!finalActions[0].Visible,"reselecting hides the previous result's confirmation");
    button=overlay.LongButtonBounds;
    click=At(button.Left+button.Width/2,button.Top+button.Height/2);
    Post(overlay.Handle,0x0201,1,click);
@@ -504,6 +512,8 @@ class ScreenshotTests {
    Application.DoEvents();
    Check(overlay.IsLongMode,"the long button starts stitching");
    Check(overlay.LongRegion.Width==71&&overlay.LongRegion.Height==51,"stitching keeps the frozen region");
+   var recognition=overlay.Controls.Find("recognizeCaptureText",false);
+   Check(recognition.Length==1&&recognition[0] is Button&&!recognition[0].Visible,"the OCR button stays out of live stitching");
    // The card beside the frame previews the stitch; a frame with no room beside it gets no card.
    var card=overlay.PreviewBounds;
    Check(card.IsEmpty||(overlay.ClientRectangle.Contains(card)&&!card.IntersectsWith(overlay.LongRegion)&&!card.IntersectsWith(overlay.FinishBarBounds)),"the live preview never covers the capture or the hint bar");
@@ -518,6 +528,15 @@ class ScreenshotTests {
    Check(!overlay.IsLongMode&&overlay.Visible&&overlay.HasCapture,"clicking the hint bar leaves the stitched image on screen");
    Check(overlay.LongResult&&overlay.CaptureHeight==51,"a still page stitches its own height");
    Check(overlay.PreviewBounds.IsEmpty,"finishing clears the live preview");
+   var actions=overlay.Controls.Find("confirmLongCapture",false);
+   Check(actions.Length==1&&actions[0] is Button,"the final preview has a standalone native confirmation button");
+   var confirm=(Button)actions[0];
+   Check(confirm.Visible&&confirm.Text.Contains("确定")&&confirm.TabStop&&confirm.Height>=36,"the confirmation is prominent and keyboard reachable");
+   Check(overlay.ClientRectangle.Contains(confirm.Bounds)&&confirm.Top>overlay.CaptureRect.Bottom,"the full button fits below the image on a short display");
+   Check(overlay.SaveButtonBounds.Right<confirm.Left&&overlay.LongButtonBounds.IsEmpty,"save is separate and the final preview has no scrolling action");
+   Check(recognition[0].Visible&&recognition[0].AccessibleName=="识别截图文字"&&
+        overlay.SaveButtonBounds.Right<recognition[0].Left&&recognition[0].Right<confirm.Left,
+        "the long-result OCR action is reachable without covering the save or confirmation buttons");
    Post(overlay.Handle,0x0100,0x0D,IntPtr.Zero);
    Application.DoEvents();
    Check(!overlay.Visible&&overlay.Result!=null,"the stitched capture still finishes");
@@ -572,6 +591,11 @@ class ScreenshotTests {
     Post(overlay.Handle,0x0100,0x20,IntPtr.Zero);
     Application.DoEvents();
     Check(overlay.PreviewBounds.IsEmpty,"finishing the stitch clears the card");
+    var actions=overlay.Controls.Find("confirmLongCapture",false);
+    Check(actions.Length==1&&actions[0] is Button,"the normal-size preview has a confirmation control");
+    ((Button)actions[0]).PerformClick();
+    Check(!overlay.Visible&&overlay.Result!=null,"the standalone button confirms the long capture");
+    using(overlay.Result) Check(overlay.Result.Width==401&&overlay.Result.Height==361,"the confirmation preserves the full-size stitched result");
    }
   // Saving honours the extension and reports a usable error.
   string tempDir=Path.Combine(Path.GetTempPath(),"filelens-save-"+Guid.NewGuid().ToString("N"));
