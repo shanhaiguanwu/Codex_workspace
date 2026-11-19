@@ -32,7 +32,7 @@ c.windll.ole32.CoTaskMemFree(c.c_void_p(title.value))
 state = c.c_int(-1)
 get_state = method(command, 7, c.c_long, c.c_void_p, c.c_int, c.POINTER(c.c_int))
 assert get_state(command, None, 0, c.byref(state)) == 0
-assert state.value == 2  # ECS_HIDDEN
+assert state.value == 0  # ECS_ENABLED before Explorer supplies a selection
 # IShellItemArray.GetCount is the eighth vtable entry.
 count_value = 1
 GETCOUNT = c.WINFUNCTYPE(c.c_long, c.c_void_p, c.POINTER(c.c_uint32))

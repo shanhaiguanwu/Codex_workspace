@@ -120,8 +120,8 @@ class ImagePreviewTests {
             int smallWidth = imageView.Width;
             Wheel(imageView, new Point(imageView.Width / 2, imageView.Height / 2), 120);
             Check(imageView.Width >= smallWidth && imageView.Width <= 20 * 16, "Wheel up never shrinks a tiny image at the zoom limit");
-            main.Close(); Application.DoEvents();
-            Check(window.IsDisposed, "Closing main window disposes owned preview");
+            typeof(MainWindow).GetMethod("ExitFromTray", Flags).Invoke(main, null); Application.DoEvents();
+            Check(main.IsDisposed && window.IsDisposed, "Exiting from tray disposes the owned preview");
         }
         Console.WriteLine("PASS: image opening, anchored and fractional wheel zoom, bounded scale, drag/release, resize/fit, source lifetime, original colors, Escape and owner cleanup.");
     }
