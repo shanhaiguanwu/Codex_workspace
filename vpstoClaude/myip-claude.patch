@@ -1206,3 +1206,58 @@ index 0000000..5fb37db
 +    assert.equal(readClaudeTrace('<html>Challenge</html>', host), null);
 +    assert.equal(readClaudeTrace('h=claude.ai\nip=999.1.1.1', host), null);
 +});
+diff --git a/tests/dataset-updater.test.js b/tests/dataset-updater.test.js
+index da35c07..cecbec9 100644
+--- a/tests/dataset-updater.test.js
++++ b/tests/dataset-updater.test.js
+@@ -595,12 +595,15 @@ describe('watchDatasets', () => {
+         const stop = watchDatasets([row], fast);
+         try {
+             for (const file of row.files) fs.writeFileSync(path.join(row.dir, file), `${file}\n`);
++            const target = path.join(row.dir, 'a.txt');
++            const mtime = new Date('2024-01-01T00:00:00Z');
++            fs.utimesSync(target, mtime, mtime);
+             await waitFor(() => log.reloads.length >= 1);
+             await sleep(150); // and no retry without a change
+             assert.equal(log.reloads.length, 1, 'tried once, failed');
+             fail = false;
+-            // Fix permissions: mtime and size unchanged, ctime moves.
+-            fs.chmodSync(path.join(row.dir, 'a.txt'), 0o600);
++            // Change metadata while preserving the mtime/size fingerprint.
++            fs.utimesSync(target, new Date('2024-01-02T00:00:00Z'), mtime);
+             await waitFor(() => log.reloads.length >= 2);
+             assert.equal(log.reloads.length, 2, 'retried');
+         } finally {
+diff --git a/tests/page-transition.test.js b/tests/page-transition.test.js
+index 88b849d..4ab383a 100644
+--- a/tests/page-transition.test.js
++++ b/tests/page-transition.test.js
+@@ -107,7 +107,7 @@ const setup = ({ supported = true, reducedMotion = false, timeoutMs = 1000 } = {
+ const settled = async (promise) => {
+     let done = false;
+     promise.then(() => { done = true; });
+-    await new Promise((r) => setTimeout(r, 5));
++    await Promise.resolve();
+     return done;
+ };
+ 
+@@ -141,11 +141,15 @@ describe('installPageTransitions()', () => {
+         assert.equal(await settled(calls[0].updateDone), true);
+     });
+ 
+-    it('caps a stuck update with the timeout', async () => {
+-        const { hooks, calls } = setup({ timeoutMs: 20 });
+-        await hooks.beforeResolve(calc, whois);
++    it('caps a stuck update with the timeout', async ({ mock }) => {
++        mock.timers.enable({ apis: ['setTimeout'] });
++        const timeoutMs = 20;
++        const { hooks, calls } = setup({ timeoutMs });
++        const proceed = hooks.beforeResolve(calc, whois);
++        mock.timers.tick(timeoutMs - 1);
++        await proceed;
+         assert.equal(await settled(calls[0].updateDone), false);
+-        await new Promise((r) => setTimeout(r, 30));
++        mock.timers.tick(1);
+         assert.equal(await settled(calls[0].updateDone), true);
+     });
+ 
