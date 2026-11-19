@@ -23,10 +23,23 @@ docker run -d --name myip-personal -p 127.0.0.1:18966:18966 myip-personal:claude
 
 浏览器网络环境检测会分别保留两种环境的 IPv4／IPv6 网页出口、DNS 解析器样本、WebRTC 公网地址、语言和时区。第三方探针在点击“开始检测”后运行。Claude 域名出口与通用网页出口分栏显示。
 
+### 彩色网络评估与 Claude 使用建议
+
+检测完成后，“Claude 网络信号评估”会对照 Claude 网页与 API、通用网页出口和 WebRTC。出口只在相同地址族之间比较。
+
+| 颜色 | 含义与使用建议 |
+| --- | --- |
+| 绿色 | 可比较的出口一致。先确认实际所在地属于官方支持地区，再通过 Claude 官网访问。 |
+| 黄色 | 观测到出口差异。查看具体路径，在同一浏览器和网络下复测。 |
+| 灰色 | 当前证据不足。可以补测，或从相应 Claude 域名的诊断页粘贴结果。 |
+| 蓝色 | 已观测到 IPv6 网页出口或 DNS 解析器样本。 |
+
+IPv6 或 DNS 缺少样本时会单独提示。账号风控和地区资格无法从这些网络样本判断。[Anthropic 支持地区政策](https://www.anthropic.com/legal/supported-regions) · [Claude 官方登录问题排查](https://support.claude.com/en/articles/12466728-troubleshoot-claude-error-messages)
+
 既有本机验证记录：浏览器与 Windows 报告的两个官方域名均可对照；双场景页面已验证切换后保留前一次采样，相关构建及 71 项测试通过。可在已还原的 MyIP 源码目录用 Node.js 26 执行下列核心测试。
 
 ```shell
-node --test tests/claude-terminal.test.js tests/claude-trace.test.js
+node --test tests/claude-environment.test.js tests/claude-terminal.test.js tests/claude-trace.test.js
 ```
 
 ## Windows 客户端实验包

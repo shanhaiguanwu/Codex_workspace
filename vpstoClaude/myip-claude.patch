@@ -11,10 +11,10 @@ index 22b408f..004c5ac 100644
    { slug: 'mtrtest', emoji: '🚉', titleKey: 'mtrtest.Title', noteKey: 'advancedtools.MTRTestNote', category: 'network', component: () => import('@/components/advanced-tools/MtrTest.vue') },
    { slug: 'ruletest', emoji: '🚏', titleKey: 'ruletest.Title', noteKey: 'advancedtools.RuleTestNote', category: 'network', component: () => import('@/components/advanced-tools/RuleTest.vue') },
 diff --git a/frontend/locales/en.json b/frontend/locales/en.json
-index d611b27..4a3deaa 100644
+index d611b27..68df16e 100644
 --- a/frontend/locales/en.json
 +++ b/frontend/locales/en.json
-@@ -1,4 +1,69 @@
+@@ -1,4 +1,89 @@
  {
 +  "cd": {
 +    "normal": "Normal computer",
@@ -66,6 +66,26 @@ index d611b27..4a3deaa 100644
 +    "no": "Unused"
 +  },
 +  "claudeCheck": {
++    "guidanceTitle": "Claude usage guidance",
++    "guidance": {
++      "same": { "title": "Check regional eligibility", "detail": "The comparable exits agree. Check that your actual location is supported and open Claude through its official site." },
++      "different": { "title": "Investigate the discrepancy first", "detail": "Check which path differs: Claude Web, the API, or WebRTC. Repeat the test in the same browser on the same network to see if the difference persists." },
++      "unknown": { "title": "Gather more evidence", "detail": "Run the test again. If Claude trace data is unreadable, open the domain’s diagnostics page and paste its text to complete the comparison." }
++    },
++    "guidanceMissing": "IPv6 or DNS still lacks a sample. Repeat the test if you need to verify those paths.",
++    "loginHelp": "Official login troubleshooting",
++    "assessment": "Claude network assessment",
++    "assessmentLimit": "This assessment compares observable network signals. Account checks and regional eligibility cannot be determined from these samples.",
++    "compareHosts": "Claude web vs. API",
++    "compareWeb": "Claude vs. general web egress",
++    "compareWebRtc": "WebRTC vs. web egress",
++    "insufficient": "Insufficient evidence",
++    "observed": "Observed",
++    "summary": {
++      "same": "No difference among comparable egress samples",
++      "different": "Egress addresses differ",
++      "unknown": "Insufficient evidence to compare egress"
++    },
 +    "networkEnvironment": "Browser network environment",
 +    "networkHelp": "The test contacts IPify for web egress, Fastly for a DNS resolver sample, and Cloudflare STUN for WebRTC. These addresses may differ from the Claude results.",
 +    "generalIpv4": "IPv4 web egress",
@@ -85,10 +105,10 @@ index d611b27..4a3deaa 100644
      "SignIn": "Sign In",
      "SignInWithGoogle": "Sign In with Google",
 diff --git a/frontend/locales/fr.json b/frontend/locales/fr.json
-index 47cd9d5..40c318c 100644
+index 47cd9d5..13214c4 100644
 --- a/frontend/locales/fr.json
 +++ b/frontend/locales/fr.json
-@@ -1,4 +1,69 @@
+@@ -1,4 +1,89 @@
  {
 +  "cd": {
 +    "normal": "Connexion habituelle",
@@ -140,6 +160,26 @@ index 47cd9d5..40c318c 100644
 +    "no": "Inutilisé"
 +  },
 +  "claudeCheck": {
++    "guidanceTitle": "Conseils pour utiliser Claude",
++    "guidance": {
++      "same": { "title": "Vérifier l’éligibilité régionale", "detail": "Les sorties comparables concordent. Vérifiez que votre lieu réel est pris en charge, puis ouvrez le site officiel de Claude." },
++      "different": { "title": "Examiner d’abord la différence", "detail": "Identifiez le trajet qui diffère : Claude Web, API ou WebRTC. Recommencez le test avec le même navigateur et le même réseau pour confirmer l’écart." },
++      "unknown": { "title": "Recueillir plus de données", "detail": "Relancez le test. Si les données de diagnostic de Claude sont illisibles, ouvrez la page du domaine et collez le texte pour compléter la comparaison." }
++    },
++    "guidanceMissing": "Il manque une mesure IPv6 ou DNS. Relancez le test si vous devez vérifier ces trajets.",
++    "loginHelp": "Aide officielle à la connexion",
++    "assessment": "Évaluation réseau de Claude",
++    "assessmentLimit": "Cette évaluation compare les signaux réseau observables. Ces échantillons ne permettent pas de déterminer les contrôles du compte ni l’éligibilité régionale.",
++    "compareHosts": "Claude Web et API",
++    "compareWeb": "Sorties Claude et Web",
++    "compareWebRtc": "Sorties WebRTC et Web",
++    "insufficient": "Données insuffisantes",
++    "observed": "Observé",
++    "summary": {
++      "same": "Aucune différence entre les sorties comparables",
++      "different": "Sorties différentes observées",
++      "unknown": "Données insuffisantes pour comparer les sorties"
++    },
 +    "networkEnvironment": "Environnement réseau du navigateur",
 +    "networkHelp": "Le test contacte IPify pour la sortie web, Fastly pour échantillonner un résolveur DNS et Cloudflare STUN pour WebRTC. Ces adresses peuvent différer des résultats Claude.",
 +    "generalIpv4": "Sortie web IPv4",
@@ -159,10 +199,10 @@ index 47cd9d5..40c318c 100644
      "SignIn": "Connexion",
      "SignInWithGoogle": "Connexion avec Google",
 diff --git a/frontend/locales/pt-BR.json b/frontend/locales/pt-BR.json
-index b9ce852..4dd344c 100644
+index b9ce852..87f9d3a 100644
 --- a/frontend/locales/pt-BR.json
 +++ b/frontend/locales/pt-BR.json
-@@ -1,4 +1,69 @@
+@@ -1,4 +1,89 @@
  {
 +  "cd": {
 +    "normal": "Conexão habitual",
@@ -214,6 +254,26 @@ index b9ce852..4dd344c 100644
 +    "no": "Não usado"
 +  },
 +  "claudeCheck": {
++    "guidanceTitle": "Orientação para usar o Claude",
++    "guidance": {
++      "same": { "title": "Verifique a disponibilidade regional", "detail": "As saídas comparáveis coincidem. Verifique se a sua localização real tem suporte e acesse o site oficial do Claude." },
++      "different": { "title": "Investigue a diferença primeiro", "detail": "Veja qual caminho difere: Claude web, API ou WebRTC. Repita o teste no mesmo navegador e na mesma rede para confirmar a diferença." },
++      "unknown": { "title": "Colete mais dados", "detail": "Execute o teste novamente. Se o diagnóstico do Claude estiver ilegível, abra a página do domínio e cole o texto para completar a comparação." }
++    },
++    "guidanceMissing": "Falta uma amostra de IPv6 ou DNS. Repita o teste se precisar verificar esses caminhos.",
++    "loginHelp": "Ajuda oficial para problemas de login",
++    "assessment": "Avaliação de rede do Claude",
++    "assessmentLimit": "A avaliação compara sinais de rede observáveis. As amostras não permitem determinar verificações de conta nem elegibilidade regional.",
++    "compareHosts": "Claude web e API",
++    "compareWeb": "Saídas do Claude e da web",
++    "compareWebRtc": "Saídas WebRTC e web",
++    "insufficient": "Dados insuficientes",
++    "observed": "Observado",
++    "summary": {
++      "same": "Nenhuma diferença entre saídas comparáveis",
++      "different": "Diferença de saída observada",
++      "unknown": "Dados insuficientes para comparar saídas"
++    },
 +    "networkEnvironment": "Ambiente de rede do navegador",
 +    "networkHelp": "O teste consulta a IPify para observar a saída web, a Fastly para amostrar um resolvedor DNS e o STUN da Cloudflare para WebRTC. Esses endereços podem diferir dos resultados do Claude.",
 +    "generalIpv4": "Saída web IPv4",
@@ -233,10 +293,10 @@ index b9ce852..4dd344c 100644
      "SignIn": "Entrar",
      "SignInWithGoogle": "Entrar com Google",
 diff --git a/frontend/locales/ru.json b/frontend/locales/ru.json
-index 7bb5267..30f72ff 100644
+index 7bb5267..6c771f5 100644
 --- a/frontend/locales/ru.json
 +++ b/frontend/locales/ru.json
-@@ -1,4 +1,69 @@
+@@ -1,4 +1,89 @@
  {
 +  "cd": {
 +    "normal": "Обычная сеть",
@@ -288,6 +348,26 @@ index 7bb5267..30f72ff 100644
 +    "no": "Не используется"
 +  },
 +  "claudeCheck": {
++    "guidanceTitle": "Рекомендации по использованию Claude",
++    "guidance": {
++      "same": { "title": "Проверьте доступность в вашем регионе", "detail": "Сопоставимые выходы совпадают. Проверьте, поддерживается ли ваше фактическое местоположение, и откройте официальный сайт Claude." },
++      "different": { "title": "Сначала проверьте расхождение", "detail": "Определите, какой путь отличается: веб-версия Claude, API или WebRTC. Повторите тест в том же браузере и сети, чтобы проверить, сохраняется ли различие." },
++      "unknown": { "title": "Соберите больше данных", "detail": "Запустите тест снова. Если диагностика Claude недоступна, откройте страницу нужного домена и вставьте её текст для сравнения." }
++    },
++    "guidanceMissing": "Нет данных об IPv6 или DNS. Повторите тест, если нужно проверить эти пути.",
++    "loginHelp": "Официальная помощь со входом",
++    "assessment": "Оценка сетевых сигналов Claude",
++    "assessmentLimit": "Оценка сравнивает наблюдаемые сетевые сигналы. По этим данным нельзя судить о проверках аккаунта или региональной доступности.",
++    "compareHosts": "Веб-версия и API Claude",
++    "compareWeb": "Выходы Claude и обычного веба",
++    "compareWebRtc": "Выходы WebRTC и веба",
++    "insufficient": "Недостаточно данных",
++    "observed": "Обнаружено",
++    "summary": {
++      "same": "Среди сравнимых выходов различий нет",
++      "different": "Обнаружено различие выходов",
++      "unknown": "Недостаточно данных для сравнения выходов"
++    },
 +    "networkEnvironment": "Сетевое окружение браузера",
 +    "networkHelp": "Тест обращается к IPify для проверки веб-выхода, к Fastly для замера DNS-резолвера и к Cloudflare STUN для WebRTC. Эти адреса могут отличаться от результатов Claude.",
 +    "generalIpv4": "Веб-выход IPv4",
@@ -307,10 +387,10 @@ index 7bb5267..30f72ff 100644
      "SignIn": "Войти",
      "SignInWithGoogle": "Войти через Google",
 diff --git a/frontend/locales/zh-TW.json b/frontend/locales/zh-TW.json
-index b737b5a..39ca8df 100644
+index b737b5a..65ad444 100644
 --- a/frontend/locales/zh-TW.json
 +++ b/frontend/locales/zh-TW.json
-@@ -1,4 +1,69 @@
+@@ -1,4 +1,89 @@
  {
 +  "cd": {
 +    "normal": "電腦一般狀態",
@@ -362,6 +442,26 @@ index b737b5a..39ca8df 100644
 +    "no": "未使用"
 +  },
 +  "claudeCheck": {
++    "guidanceTitle": "Claude 使用建議",
++    "guidance": {
++      "same": { "title": "先確認地區資格", "detail": "可比較的出口一致。先確認實際所在地屬於官方支援地區，再透過 Claude 官網存取。" },
++      "different": { "title": "建議先排查差異", "detail": "查看是哪條路徑出現差異，例如 Claude 網頁、API 或 WebRTC。用相同瀏覽器和目前網路重新檢測，確認差異是否重現。" },
++      "unknown": { "title": "建議先補測", "detail": "可以重新檢測。若頁面無法讀取 Claude 診斷結果，可開啟相應網域的診斷頁，貼上結果後再比較。" }
++    },
++    "guidanceMissing": "IPv6 或 DNS 仍有缺項。如需判斷這些路徑，請補測。",
++    "loginHelp": "官方登入問題排查",
++    "assessment": "Claude 網路訊號評估",
++    "assessmentLimit": "這裡比較可觀測的網路訊號。是否觸發帳號風控，以及是否符合地區政策，無法從這些樣本判斷。",
++    "compareHosts": "Claude 網頁與 API",
++    "compareWeb": "Claude 與一般網頁出口",
++    "compareWebRtc": "WebRTC 與網頁出口",
++    "insufficient": "證據不足",
++    "observed": "已觀測",
++    "summary": {
++      "same": "已測的可比出口未見差異",
++      "different": "觀測到出口差異",
++      "unknown": "出口證據不足"
++    },
 +    "networkEnvironment": "瀏覽器網路環境",
 +    "networkHelp": "檢測會向 IPify 查詢網頁出口、向 Fastly 取樣 DNS 解析器，並使用 Cloudflare STUN 觀測 WebRTC。這些位址可能與 Claude 網域看到的出口不同。",
 +    "generalIpv4": "IPv4 網頁出口",
@@ -381,10 +481,10 @@ index b737b5a..39ca8df 100644
      "SignIn": "登入",
      "SignInWithGoogle": "使用 Google 登入",
 diff --git a/frontend/locales/zh.json b/frontend/locales/zh.json
-index ea262c3..1153824 100644
+index ea262c3..77aabb8 100644
 --- a/frontend/locales/zh.json
 +++ b/frontend/locales/zh.json
-@@ -1,4 +1,69 @@
+@@ -1,4 +1,89 @@
  {
 +  "cd": {
 +    "normal": "电脑常态",
@@ -436,6 +536,26 @@ index ea262c3..1153824 100644
 +    "no": "未使用"
 +  },
 +  "claudeCheck": {
++    "guidanceTitle": "Claude 使用建议",
++    "guidance": {
++      "same": { "title": "先核对地区资格", "detail": "可比较的出口一致。先确认实际所在地属于官方支持地区，再通过 Claude 官网访问。" },
++      "different": { "title": "建议先排查差异", "detail": "查看是哪条路径出现了差异，例如 Claude 网页、API 或 WebRTC。用同一浏览器和当前网络复测，确认差异能否复现。" },
++      "unknown": { "title": "建议先补测", "detail": "可以重新检测。若页面无法读取 Claude 诊断结果，可打开对应域名的诊断页，粘贴结果后再比较。" }
++    },
++    "guidanceMissing": "IPv6 或 DNS 仍有缺项。如需判断这些路径，请补测。",
++    "loginHelp": "官方登录问题排查",
++    "assessment": "Claude 网络信号评估",
++    "assessmentLimit": "这里比较可观察的网络信号。是否触发账号风控，以及是否符合地区政策，无法从这些样本判断。",
++    "compareHosts": "Claude 网页与 API",
++    "compareWeb": "Claude 与通用网页出口",
++    "compareWebRtc": "WebRTC 与网页出口",
++    "insufficient": "证据不足",
++    "observed": "已观测",
++    "summary": {
++      "same": "已测可比出口未见差异",
++      "different": "观测到出口差异",
++      "unknown": "出口证据不足"
++    },
 +    "networkEnvironment": "浏览器网络环境",
 +    "networkHelp": "检测会请求 IPify 观测网页出口、Fastly 采样 DNS 解析器，以及 Cloudflare STUN 观测 WebRTC。这里的地址可能与 Claude 域名看到的出口不同。",
 +    "generalIpv4": "IPv4 网页出口",
@@ -456,10 +576,10 @@ index ea262c3..1153824 100644
      "SignInWithGoogle": "使用 Google 登录",
 diff --git a/frontend/components/advanced-tools/ClaudeCheck.vue b/frontend/components/advanced-tools/ClaudeCheck.vue
 new file mode 100644
-index 0000000..f42899a
+index 0000000..e64eb77
 --- /dev/null
 +++ b/frontend/components/advanced-tools/ClaudeCheck.vue
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,160 @@
 +<!-- Browser-side egress checks for Claude web and API traffic. -->
 +<template>
 +    <section class="space-y-4">
@@ -471,6 +591,37 @@ index 0000000..f42899a
 +        </label>
 +        <p class="text-sm text-muted-foreground">{{ t('cd.switchHelp') }}</p>
 +        <Button :disabled="busy" @click="run">{{ t(busy ? 'ruletest.StatusTesting' : 'claudeCheck.run') }}</Button>
++        <Card>
++            <CardContent class="space-y-3 p-5" :aria-busy="busy">
++                <h2 class="font-semibold">{{ t('claudeCheck.assessment') }}</h2>
++                <p class="font-medium" :class="tones[assessment.summary]" aria-live="polite">
++                    {{ t(busy ? 'ruletest.StatusTesting' : 'claudeCheck.summary.' + assessment.summary) }}
++                </p>
++                <dl class="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
++                    <div v-for="check in assessmentFields" :key="check.key" class="min-w-0">
++                        <dt class="text-sm">{{ t(check.label) }}</dt>
++                        <dd class="text-sm font-medium" :class="tones[assessment[check.key]]">
++                            {{ t(busy ? 'ruletest.StatusTesting' : outcomeLabels[assessment[check.key]]) }}
++                        </dd>
++                    </div>
++                </dl>
++                <div v-if="!busy && (networkSamples[environment] || rows.some(row => row.result))" class="space-y-1 border-t pt-3" aria-live="polite">
++                    <h3 class="text-sm font-semibold" :class="tones[assessment.summary]">
++                        {{ t('claudeCheck.guidanceTitle') }} · {{ t('claudeCheck.guidance.' + assessment.summary + '.title') }}
++                    </h3>
++                    <p class="text-sm">{{ t('claudeCheck.guidance.' + assessment.summary + '.detail') }}</p>
++                    <p v-if="assessment.summary === 'same' && (assessment.ipv6 === 'unknown' || assessment.dns === 'unknown')"
++                        class="text-sm text-muted-foreground">{{ t('claudeCheck.guidanceMissing') }}</p>
++                </div>
++                <p class="text-sm text-muted-foreground">{{ t('claudeCheck.assessmentLimit') }}</p>
++                <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm text-primary">
++                    <a class="underline" href="https://www.anthropic.com/legal/supported-regions"
++                        target="_blank" rel="noopener noreferrer">{{ t('cd.regions') }}</a>
++                    <a class="underline" href="https://support.claude.com/en/articles/12466728-troubleshoot-claude-error-messages"
++                        target="_blank" rel="noopener noreferrer">{{ t('claudeCheck.loginHelp') }}</a>
++                </div>
++            </CardContent>
++        </Card>
 +        <div class="grid gap-4 md:grid-cols-2" aria-live="polite">
 +            <Card v-for="row in rows" :key="row.host">
 +                <CardContent class="space-y-3 p-5">
@@ -515,7 +666,7 @@ index 0000000..f42899a
 +import getCountryName from '@/data/country-name.js';
 +import { fetchWithTimeout } from '@/utils/fetch-with-timeout.js';
 +import { readClaudeTrace } from '@/utils/features/claude-trace.js';
-+import { readClaudeEnvironment } from '@/utils/features/claude-environment.js';
++import { assessClaudeNetwork, readClaudeEnvironment } from '@/utils/features/claude-environment.js';
 +import ClaudeTerminalReports from './ClaudeTerminalReports.vue';
 +import { claudeHosts } from '@/utils/features/claude-report.js';
 +
@@ -526,6 +677,23 @@ index 0000000..f42899a
 +    ({ host, result: null, failed: false, invalid: false }))])));
 +const rows = computed(() => samples.value[environment.value]);
 +const networkSamples = ref({ normal: null, proxied: null });
++const assessment = computed(() => assessClaudeNetwork(rows.value, networkSamples.value[environment.value]));
++const assessmentFields = [
++    { key: 'hosts', label: 'claudeCheck.compareHosts' },
++    { key: 'http', label: 'claudeCheck.compareWeb' },
++    { key: 'webRtc', label: 'claudeCheck.compareWebRtc' },
++    { key: 'ipv6', label: 'claudeCheck.generalIpv6' },
++    { key: 'dns', label: 'claudeCheck.dnsResolver' },
++];
++const tones = {
++    same: 'text-[color-mix(in_oklab,var(--success)_58%,var(--foreground))]',
++    different: 'text-[color-mix(in_oklab,var(--warning)_58%,var(--foreground))]',
++    unknown: 'text-muted-foreground',
++    observed: 'text-[color-mix(in_oklab,var(--info)_58%,var(--foreground))]',
++};
++const outcomeLabels = {
++    same: 'cd.same', different: 'cd.different', unknown: 'claudeCheck.insufficient', observed: 'claudeCheck.observed',
++};
 +const networkFields = computed(() => {
 +    const sample = networkSamples.value[environment.value];
 +    return [
@@ -672,15 +840,16 @@ index 0000000..c27d31e
 +</script>
 diff --git a/frontend/utils/features/claude-environment.js b/frontend/utils/features/claude-environment.js
 new file mode 100644
-index 0000000..0736519
+index 0000000..32f432c
 --- /dev/null
 +++ b/frontend/utils/features/claude-environment.js
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,78 @@
 +// Browser-only network observations for each Claude sampling environment.
 +import { ipifyV4 } from '../getips/ipify-v4.js';
 +import { ipifyV6 } from '../getips/ipify-v6.js';
 +import { fastly } from '../dnsleaks/fastly.js';
 +import { isUsablePublicIP, isIPv6 } from '../ip/valid-ip.js';
++import { compareExit } from './claude-report.js';
 +
 +export function readWebRtcAddresses(PeerConnection = globalThis.RTCPeerConnection) {
 +    if (typeof PeerConnection !== 'function') return Promise.resolve([]);
@@ -731,6 +900,27 @@ index 0000000..0736519
 +        language,
 +        timezone,
 +    };
++}
++
++export function assessClaudeNetwork(rows, sample) {
++    const web = rows[0]?.result?.ip;
++    const api = rows[1]?.result?.ip;
++    const sameFamily = (left, right) => isUsablePublicIP(left) && isUsablePublicIP(right) && isIPv6(left) === isIPv6(right);
++    const hosts = sameFamily(web, api) ? compareExit(web, api) : 'unknown';
++    const general = ip => isIPv6(ip) ? sample?.ipv6 : sample?.ipv4;
++    const compare = pairs => {
++        const results = pairs.map(([ip, reference]) => sameFamily(ip, reference) ? compareExit(ip, reference) : 'unknown');
++        if (results.includes('different')) return 'different';
++        return results.length && results.every(result => result === 'same') ? 'same' : 'unknown';
++    };
++    const http = compare([[web, general(web)], [api, general(api)]]);
++    const webRtc = compare((sample?.webRtc ?? []).map(ip => [ip, general(ip)]));
++    const ipv6 = isUsablePublicIP(sample?.ipv6) ? 'observed' : 'unknown';
++    const dns = isUsablePublicIP(sample?.dns) ? 'observed' : 'unknown';
++    const comparisons = [hosts, http, webRtc];
++    const summary = comparisons.includes('different') ? 'different'
++        : comparisons.includes('same') ? 'same' : 'unknown';
++    return { hosts, http, webRtc, ipv6, dns, summary };
 +}
 diff --git a/frontend/utils/features/claude-report.js b/frontend/utils/features/claude-report.js
 new file mode 100644
@@ -898,13 +1088,13 @@ index 0000000..d0f8698
 +}
 diff --git a/tests/claude-environment.test.js b/tests/claude-environment.test.js
 new file mode 100644
-index 0000000..0c9f224
+index 0000000..49c0965
 --- /dev/null
 +++ b/tests/claude-environment.test.js
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,53 @@
 +import { test } from 'node:test';
 +import assert from 'node:assert/strict';
-+import { readClaudeEnvironment, readWebRtcAddresses } from '../frontend/utils/features/claude-environment.js';
++import { assessClaudeNetwork, readClaudeEnvironment, readWebRtcAddresses } from '../frontend/utils/features/claude-environment.js';
 +
 +test('WebRTC outputs only unique public STUN addresses and closes its connection', async () => {
 +    let closed = 0;
@@ -926,6 +1116,22 @@ index 0000000..0c9f224
 +    assert.equal(closed, 1);
 +    assert.deepEqual(await readWebRtcAddresses(null), []);
 +    assert.deepEqual(await readWebRtcAddresses(class { constructor() { throw new Error(); } }), []);
++});
++
++test('matching exits keep missing IPv6 and DNS separate; an observed alternate exit is flagged', () => {
++    const rows = [{ result: { ip: '1.1.1.1' } }, { result: { ip: '1.1.1.1' } }];
++    const sample = { ipv4: '1.1.1.1', ipv6: '', dns: '', webRtc: ['1.1.1.1'] };
++    assert.deepEqual(assessClaudeNetwork(rows, sample), {
++        hosts: 'same', http: 'same', webRtc: 'same', ipv6: 'unknown', dns: 'unknown', summary: 'same',
++    });
++    assert.equal(assessClaudeNetwork(rows, { ...sample, webRtc: ['1.1.1.1', '9.9.9.9'] }).summary, 'different');
++});
++
++test('different address families and missing references do not create an egress mismatch', () => {
++    const rows = [{ result: { ip: '1.1.1.1' } }, { result: { ip: '2606:4700::1111' } }];
++    assert.deepEqual(assessClaudeNetwork(rows, { ipv4: '1.1.1.1', dns: '9.9.9.9', webRtc: [] }), {
++        hosts: 'unknown', http: 'unknown', webRtc: 'unknown', ipv6: 'unknown', dns: 'observed', summary: 'unknown',
++    });
 +});
 +
 +test('browser environment keeps independent successes and drops a wrong IP family', async ({ mock }) => {
