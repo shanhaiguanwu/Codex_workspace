@@ -2,6 +2,8 @@
 
 个人 VPS 出口诊断工具与 Windows 全隧道客户端实验项目。在 MyIP 的 Claude 专项页对照浏览器、电脑终端和 VPS 宿主机访问 Claude 网页与 API 域名时的出口，分别记录电脑常态和开启代理后的结果。
 
+[支持中国支付方式的美国 VPS 套餐清单](US-VPS-China-Payments.md)
+
 ## 源码与构建
 
 基础项目为 [jason5ng32/MyIP](https://github.com/jason5ng32/MyIP)，基准提交为 [bddf984](https://github.com/jason5ng32/MyIP/commit/bddf98483b38d24b4660abbb9b9b411b749f32be)。本目录的 [定制补丁](myip-claude.patch) 包含专项页面、工具入口、六种语言资源、终端探针和回归测试。保留上游版权声明及 [AGPL-3.0 许可证](LICENSE)。
