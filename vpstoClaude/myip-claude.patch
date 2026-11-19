@@ -11,10 +11,10 @@ index 22b408f..004c5ac 100644
    { slug: 'mtrtest', emoji: '🚉', titleKey: 'mtrtest.Title', noteKey: 'advancedtools.MTRTestNote', category: 'network', component: () => import('@/components/advanced-tools/MtrTest.vue') },
    { slug: 'ruletest', emoji: '🚏', titleKey: 'ruletest.Title', noteKey: 'advancedtools.RuleTestNote', category: 'network', component: () => import('@/components/advanced-tools/RuleTest.vue') },
 diff --git a/frontend/locales/en.json b/frontend/locales/en.json
-index d611b27..27f15d4 100644
+index d611b27..4a3deaa 100644
 --- a/frontend/locales/en.json
 +++ b/frontend/locales/en.json
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,69 @@
  {
 +  "cd": {
 +    "normal": "Normal computer",
@@ -66,6 +66,13 @@ index d611b27..27f15d4 100644
 +    "no": "Unused"
 +  },
 +  "claudeCheck": {
++    "networkEnvironment": "Browser network environment",
++    "networkHelp": "The test contacts IPify for web egress, Fastly for a DNS resolver sample, and Cloudflare STUN for WebRTC. These addresses may differ from the Claude results.",
++    "generalIpv4": "IPv4 web egress",
++    "generalIpv6": "IPv6 web egress",
++    "dnsResolver": "Observed DNS resolver",
++    "webRtcAddress": "WebRTC public addresses",
++    "notObserved": "Not observed",
 +    "title": "Claude connection check",
 +    "note": "Check the public IP and region seen by Claude web and API endpoints from this browser.",
 +    "run": "Run checks",
@@ -78,10 +85,10 @@ index d611b27..27f15d4 100644
      "SignIn": "Sign In",
      "SignInWithGoogle": "Sign In with Google",
 diff --git a/frontend/locales/fr.json b/frontend/locales/fr.json
-index 47cd9d5..b11c3df 100644
+index 47cd9d5..40c318c 100644
 --- a/frontend/locales/fr.json
 +++ b/frontend/locales/fr.json
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,69 @@
  {
 +  "cd": {
 +    "normal": "Connexion habituelle",
@@ -133,6 +140,13 @@ index 47cd9d5..b11c3df 100644
 +    "no": "Inutilisé"
 +  },
 +  "claudeCheck": {
++    "networkEnvironment": "Environnement réseau du navigateur",
++    "networkHelp": "Le test contacte IPify pour la sortie web, Fastly pour échantillonner un résolveur DNS et Cloudflare STUN pour WebRTC. Ces adresses peuvent différer des résultats Claude.",
++    "generalIpv4": "Sortie web IPv4",
++    "generalIpv6": "Sortie web IPv6",
++    "dnsResolver": "Résolveur DNS observé",
++    "webRtcAddress": "Adresses publiques WebRTC",
++    "notObserved": "Non observé",
 +    "title": "Diagnostic Claude",
 +    "note": "Vérifiez l’IP publique et la région vues par le site et l’API Claude depuis ce navigateur.",
 +    "run": "Lancer les tests",
@@ -145,10 +159,10 @@ index 47cd9d5..b11c3df 100644
      "SignIn": "Connexion",
      "SignInWithGoogle": "Connexion avec Google",
 diff --git a/frontend/locales/pt-BR.json b/frontend/locales/pt-BR.json
-index b9ce852..566a1dc 100644
+index b9ce852..4dd344c 100644
 --- a/frontend/locales/pt-BR.json
 +++ b/frontend/locales/pt-BR.json
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,69 @@
  {
 +  "cd": {
 +    "normal": "Conexão habitual",
@@ -200,6 +214,13 @@ index b9ce852..566a1dc 100644
 +    "no": "Não usado"
 +  },
 +  "claudeCheck": {
++    "networkEnvironment": "Ambiente de rede do navegador",
++    "networkHelp": "O teste consulta a IPify para observar a saída web, a Fastly para amostrar um resolvedor DNS e o STUN da Cloudflare para WebRTC. Esses endereços podem diferir dos resultados do Claude.",
++    "generalIpv4": "Saída web IPv4",
++    "generalIpv6": "Saída web IPv6",
++    "dnsResolver": "Resolvedor DNS observado",
++    "webRtcAddress": "Endereços públicos WebRTC",
++    "notObserved": "Não observado",
 +    "title": "Diagnóstico do Claude",
 +    "note": "Confira o IP público e a região vistos pelo site e pela API do Claude neste navegador.",
 +    "run": "Executar testes",
@@ -212,10 +233,10 @@ index b9ce852..566a1dc 100644
      "SignIn": "Entrar",
      "SignInWithGoogle": "Entrar com Google",
 diff --git a/frontend/locales/ru.json b/frontend/locales/ru.json
-index 7bb5267..8a62897 100644
+index 7bb5267..30f72ff 100644
 --- a/frontend/locales/ru.json
 +++ b/frontend/locales/ru.json
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,69 @@
  {
 +  "cd": {
 +    "normal": "Обычная сеть",
@@ -267,6 +288,13 @@ index 7bb5267..8a62897 100644
 +    "no": "Не используется"
 +  },
 +  "claudeCheck": {
++    "networkEnvironment": "Сетевое окружение браузера",
++    "networkHelp": "Тест обращается к IPify для проверки веб-выхода, к Fastly для замера DNS-резолвера и к Cloudflare STUN для WebRTC. Эти адреса могут отличаться от результатов Claude.",
++    "generalIpv4": "Веб-выход IPv4",
++    "generalIpv6": "Веб-выход IPv6",
++    "dnsResolver": "Обнаруженный DNS-резолвер",
++    "webRtcAddress": "Публичные адреса WebRTC",
++    "notObserved": "Не обнаружено",
 +    "title": "Проверка Claude",
 +    "note": "Проверьте IP-адрес и регион, видимые сайту и API Claude при запросе из этого браузера.",
 +    "run": "Запустить проверку",
@@ -279,10 +307,10 @@ index 7bb5267..8a62897 100644
      "SignIn": "Войти",
      "SignInWithGoogle": "Войти через Google",
 diff --git a/frontend/locales/zh-TW.json b/frontend/locales/zh-TW.json
-index b737b5a..84424e9 100644
+index b737b5a..39ca8df 100644
 --- a/frontend/locales/zh-TW.json
 +++ b/frontend/locales/zh-TW.json
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,69 @@
  {
 +  "cd": {
 +    "normal": "電腦一般狀態",
@@ -334,6 +362,13 @@ index b737b5a..84424e9 100644
 +    "no": "未使用"
 +  },
 +  "claudeCheck": {
++    "networkEnvironment": "瀏覽器網路環境",
++    "networkHelp": "檢測會向 IPify 查詢網頁出口、向 Fastly 取樣 DNS 解析器，並使用 Cloudflare STUN 觀測 WebRTC。這些位址可能與 Claude 網域看到的出口不同。",
++    "generalIpv4": "IPv4 網頁出口",
++    "generalIpv6": "IPv6 網頁出口",
++    "dnsResolver": "觀測到的 DNS 解析器",
++    "webRtcAddress": "WebRTC 公網位址",
++    "notObserved": "未觀測到",
 +    "title": "Claude 專項檢測",
 +    "note": "分別查看目前瀏覽器連線至 Claude 網頁和 API 網域時的出口 IP 與地區。",
 +    "run": "開始檢測",
@@ -346,10 +381,10 @@ index b737b5a..84424e9 100644
      "SignIn": "登入",
      "SignInWithGoogle": "使用 Google 登入",
 diff --git a/frontend/locales/zh.json b/frontend/locales/zh.json
-index ea262c3..b9e6fcf 100644
+index ea262c3..1153824 100644
 --- a/frontend/locales/zh.json
 +++ b/frontend/locales/zh.json
-@@ -1,4 +1,62 @@
+@@ -1,4 +1,69 @@
  {
 +  "cd": {
 +    "normal": "电脑常态",
@@ -401,6 +436,13 @@ index ea262c3..b9e6fcf 100644
 +    "no": "未使用"
 +  },
 +  "claudeCheck": {
++    "networkEnvironment": "浏览器网络环境",
++    "networkHelp": "检测会请求 IPify 观测网页出口、Fastly 采样 DNS 解析器，以及 Cloudflare STUN 观测 WebRTC。这里的地址可能与 Claude 域名看到的出口不同。",
++    "generalIpv4": "IPv4 网页出口",
++    "generalIpv6": "IPv6 网页出口",
++    "dnsResolver": "观测到的 DNS 解析器",
++    "webRtcAddress": "WebRTC 公网地址",
++    "notObserved": "未观测到",
 +    "title": "Claude 专项检测",
 +    "note": "分别查看当前浏览器访问 Claude 网页和 API 域名时的出口 IP 与地区。",
 +    "run": "开始检测",
@@ -414,10 +456,10 @@ index ea262c3..b9e6fcf 100644
      "SignInWithGoogle": "使用 Google 登录",
 diff --git a/frontend/components/advanced-tools/ClaudeCheck.vue b/frontend/components/advanced-tools/ClaudeCheck.vue
 new file mode 100644
-index 0000000..1e15b86
+index 0000000..f42899a
 --- /dev/null
 +++ b/frontend/components/advanced-tools/ClaudeCheck.vue
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,112 @@
 +<!-- Browser-side egress checks for Claude web and API traffic. -->
 +<template>
 +    <section class="space-y-4">
@@ -447,6 +489,20 @@ index 0000000..1e15b86
 +                </CardContent>
 +            </Card>
 +        </div>
++        <Card>
++            <CardContent class="space-y-3 p-5">
++                <h2 class="font-semibold">{{ t('claudeCheck.networkEnvironment') }}</h2>
++                <p class="text-sm text-muted-foreground">{{ t('claudeCheck.networkHelp') }}</p>
++                <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" :aria-busy="busy" aria-live="polite">
++                    <div v-for="field in networkFields" :key="field.key" class="min-w-0">
++                        <dt class="text-sm text-muted-foreground">{{ t(field.label) }}</dt>
++                        <dd class="break-words">
++                            {{ field.value || t(busy ? 'ruletest.StatusTesting' : networkSamples[environment] ? 'claudeCheck.notObserved' : 'ruletest.StatusWait') }}
++                        </dd>
++                    </div>
++                </dl>
++            </CardContent>
++        </Card>
 +        <ClaudeTerminalReports :browser-rows="rows" :samples="samples" :environment="environment" />
 +    </section>
 +</template>
@@ -459,6 +515,7 @@ index 0000000..1e15b86
 +import getCountryName from '@/data/country-name.js';
 +import { fetchWithTimeout } from '@/utils/fetch-with-timeout.js';
 +import { readClaudeTrace } from '@/utils/features/claude-trace.js';
++import { readClaudeEnvironment } from '@/utils/features/claude-environment.js';
 +import ClaudeTerminalReports from './ClaudeTerminalReports.vue';
 +import { claudeHosts } from '@/utils/features/claude-report.js';
 +
@@ -468,14 +525,29 @@ index 0000000..1e15b86
 +const samples = ref(Object.fromEntries(modes.map(mode => [mode, claudeHosts.map(host =>
 +    ({ host, result: null, failed: false, invalid: false }))])));
 +const rows = computed(() => samples.value[environment.value]);
++const networkSamples = ref({ normal: null, proxied: null });
++const networkFields = computed(() => {
++    const sample = networkSamples.value[environment.value];
++    return [
++        { key: 'ipv4', label: 'claudeCheck.generalIpv4', value: sample?.ipv4 },
++        { key: 'ipv6', label: 'claudeCheck.generalIpv6', value: sample?.ipv6 },
++        { key: 'dns', label: 'claudeCheck.dnsResolver', value: sample?.dns },
++        { key: 'webRtc', label: 'claudeCheck.webRtcAddress', value: sample?.webRtc.join(', ') },
++        { key: 'language', label: 'browserinfo.browser.languages', value: sample?.language },
++        { key: 'timezone', label: 'browserinfo.browser.timezone', value: sample?.timezone },
++    ];
++});
 +const busy = ref(false);
 +const traceUrl = host => `https://${host}/cdn-cgi/trace`;
 +
 +async function run() {
 +    if (busy.value) return;
++    const mode = environment.value;
 +    busy.value = true;
++    networkSamples.value[mode] = null;
 +    try {
-+        await Promise.all(rows.value.map(async row => {
++        const network = readClaudeEnvironment().then(result => { networkSamples.value[mode] = result; });
++        const claude = samples.value[mode].map(async row => {
 +            Object.assign(row, { result: null, failed: false, invalid: false });
 +            try {
 +                const response = await fetchWithTimeout(traceUrl(row.host), {
@@ -486,7 +558,8 @@ index 0000000..1e15b86
 +                // A browser may allow top-level navigation but block a cross-origin read.
 +            }
 +            row.failed = !row.result;
-+        }));
++        });
++        await Promise.all([network, ...claude]);
 +    } finally {
 +        busy.value = false;
 +    }
@@ -597,6 +670,68 @@ index 0000000..c27d31e
 +    event.target.value = '';
 +};
 +</script>
+diff --git a/frontend/utils/features/claude-environment.js b/frontend/utils/features/claude-environment.js
+new file mode 100644
+index 0000000..0736519
+--- /dev/null
++++ b/frontend/utils/features/claude-environment.js
+@@ -0,0 +1,56 @@
++// Browser-only network observations for each Claude sampling environment.
++import { ipifyV4 } from '../getips/ipify-v4.js';
++import { ipifyV6 } from '../getips/ipify-v6.js';
++import { fastly } from '../dnsleaks/fastly.js';
++import { isUsablePublicIP, isIPv6 } from '../ip/valid-ip.js';
++
++export function readWebRtcAddresses(PeerConnection = globalThis.RTCPeerConnection) {
++    if (typeof PeerConnection !== 'function') return Promise.resolve([]);
++    return new Promise(resolve => {
++        const addresses = new Set();
++        let peer;
++        let finished = false;
++        const finish = () => {
++            if (finished) return;
++            finished = true;
++            clearTimeout(timer);
++            if (peer) {
++                peer.onicecandidate = null;
++                peer.close?.();
++            }
++            resolve([...addresses]);
++        };
++        const timer = setTimeout(finish, 5000);
++        try {
++            peer = new PeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
++            peer.onicecandidate = ({ candidate }) => {
++                if (!candidate) { finish(); return; }
++                if (candidate.type === 'srflx' && isUsablePublicIP(candidate.address)) {
++                    addresses.add(candidate.address);
++                }
++            };
++            peer.createDataChannel('diagnostics');
++            peer.createOffer().then(offer => peer.setLocalDescription(offer)).catch(finish);
++        } catch {
++            finish();
++        }
++    });
++}
++
++export async function readClaudeEnvironment() {
++    const language = globalThis.navigator?.language || '';
++    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
++    const [v4, v6, dns, webRtc] = await Promise.allSettled([
++        ipifyV4.run(), ipifyV6.run(), fastly.run(), readWebRtcAddresses(),
++    ]);
++    const address = (value, family) => isUsablePublicIP(value) &&
++        (family === undefined || family === isIPv6(value)) ? value : '';
++    return {
++        ipv4: address(v4.value, false),
++        ipv6: address(v6.value, true),
++        dns: address(dns.value?.ip),
++        webRtc: webRtc.value ?? [],
++        language,
++        timezone,
++    };
++}
 diff --git a/frontend/utils/features/claude-report.js b/frontend/utils/features/claude-report.js
 new file mode 100644
 index 0000000..bb9172d
@@ -761,6 +896,49 @@ index 0000000..d0f8698
 +if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 +    main().catch(error => { console.error(error.message); process.exitCode = 1; });
 +}
+diff --git a/tests/claude-environment.test.js b/tests/claude-environment.test.js
+new file mode 100644
+index 0000000..0c9f224
+--- /dev/null
++++ b/tests/claude-environment.test.js
+@@ -0,0 +1,37 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { readClaudeEnvironment, readWebRtcAddresses } from '../frontend/utils/features/claude-environment.js';
++
++test('WebRTC outputs only unique public STUN addresses and closes its connection', async () => {
++    let closed = 0;
++    class Peer {
++        createDataChannel() {}
++        async createOffer() { return {}; }
++        async setLocalDescription() {
++            for (const [type, address] of [
++                ['host', '8.8.8.8'], ['srflx', '192.168.0.1'], ['srflx', '1.1.1.1'],
++                ['srflx', '1.1.1.1'], ['srflx', '2606:4700::1111'],
++            ]) {
++                this.onicecandidate({ candidate: { type, address } });
++            }
++            this.onicecandidate({ candidate: null });
++        }
++        close() { closed += 1; }
++    }
++    assert.deepEqual(await readWebRtcAddresses(Peer), ['1.1.1.1', '2606:4700::1111']);
++    assert.equal(closed, 1);
++    assert.deepEqual(await readWebRtcAddresses(null), []);
++    assert.deepEqual(await readWebRtcAddresses(class { constructor() { throw new Error(); } }), []);
++});
++
++test('browser environment keeps independent successes and drops a wrong IP family', async ({ mock }) => {
++    mock.method(globalThis, 'fetch', async url => {
++        if (url.includes('api4.ipify.org')) return Response.json({ ip: '1.1.1.1' });
++        if (url.includes('api6.ipify.org')) return Response.json({ ip: '8.8.8.8' });
++        if (url.includes('fastly-analytics.com')) return Response.json({ dns_resolver_info: { ip: '9.9.9.9' } });
++        throw new Error('Unexpected request');
++    });
++    const { ipv4, ipv6, dns, timezone } = await readClaudeEnvironment();
++    assert.deepEqual([ipv4, ipv6, dns], ['1.1.1.1', '', '9.9.9.9']);
++    assert.ok(timezone);
++});
 diff --git a/tests/claude-terminal.test.js b/tests/claude-terminal.test.js
 new file mode 100644
 index 0000000..418153e

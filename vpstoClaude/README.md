@@ -21,6 +21,8 @@ docker run -d --name myip-personal -p 127.0.0.1:18966:18966 myip-personal:claude
 
 打开 [本机 Claude 专项页](http://localhost:18966/tools/claude)。先在电脑常态采样，再自行开启代理并在同一页选中第二种环境复测。下载页面内的探针，在实际 Windows 终端或 VPS 宿主机用 Node.js 22+ 与 curl 生成对应 JSON，再在浏览器中导入。报告仅保留在页面内存中。真实 API 流式测试需要显式启用，可产生费用。
 
+浏览器网络环境检测会分别保留两种环境的 IPv4／IPv6 网页出口、DNS 解析器样本、WebRTC 公网地址、语言和时区。第三方探针在点击“开始检测”后运行。Claude 域名出口与通用网页出口分栏显示。
+
 既有本机验证记录：浏览器与 Windows 报告的两个官方域名均可对照；双场景页面已验证切换后保留前一次采样，相关构建及 71 项测试通过。可在已还原的 MyIP 源码目录用 Node.js 26 执行下列核心测试。
 
 ```shell
