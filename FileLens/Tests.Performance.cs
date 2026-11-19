@@ -59,7 +59,9 @@ class PerformanceTests {
    Call(w,"LoadFile",error);Wait(()=>Ready(w,0));Idle(w);Call(w,"RequestPage",1);Wait(()=>Ready(w,1));Idle(w);Check(Requests(log,error,2)==1,"Prefetch failure was simulated");
    Call(w,"RequestPage",2);Wait(()=>!(bool)Get(w,"loadingPage"));Check(Requests(log,error,2)==2&&(int)Get(w,"currentPage")==1,"Failed prefetch is retried and never displayed");
    Call(w,"LoadFile",source);Wait(()=>Ready(w,0));Call(w,"LoadFile",other);Wait(()=>Ready(w,0));Pump(800);Check((string)Get(w,"currentPath")==other&&((string)Get(w,"pageText")).Contains("other"),"Old prefetch cannot replace switched file");
-   Call(w,"LoadFile",source);Wait(()=>Ready(w,0));w.Close();Check(((IDictionary)Get(w,"pageJobs")).Count==0,"Dispose releases page cache");Pump(800);
+   Call(w,"LoadFile",source);Wait(()=>Ready(w,0));var pageJobs=(IDictionary)Get(w,"pageJobs");
+   w.Close();Check(!w.Visible&&!w.IsDisposed&&pageJobs.Count>0,"Closing to tray keeps page cache");
+   Call(w,"ExitFromTray");Check(w.IsDisposed&&pageJobs.Count==0,"Exiting from tray releases page cache");Pump(800);
   }
   Console.WriteLine("PASS: prefetch/coalescing, worker-free revisit, render time, source invalidation, lock banner, refresh, LRU bound, failure, file switch and close.");
  }

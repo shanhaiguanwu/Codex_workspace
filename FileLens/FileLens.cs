@@ -457,7 +457,7 @@ namespace FileLens {
     public class ImagePreviewWindow : Form {
         readonly Panel viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White };
         readonly SelectablePictureBox imageView = new SelectablePictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, PanMode = true, AccessibleName = "图片预览，可滚轮缩放、左键拖动，双击还原适应窗口" };
-        readonly Label hint = new Label { Dock = DockStyle.Bottom, Height = 48, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black };
+        readonly Label hint = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button copyText = new MonochromeButton { Text = "复制全部文字", AccessibleName = "复制图片文字", Width = 124, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button dragToggle = new MonochromeButton { Text = "拖动图片", AccessibleName = "切换拖动图片或选择文字", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         string fullText, recognitionMessage;
@@ -474,9 +474,11 @@ namespace FileLens {
             MinimumSize = new Size(360, 280);
             viewport.Controls.Add(imageView);
             var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, BackColor = Color.White };
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 86 };
             copyText.FlatAppearance.BorderSize = dragToggle.FlatAppearance.BorderSize = 0;
             tools.Controls.AddRange(new Control[] { copyText, dragToggle });
-            Controls.Add(viewport); Controls.Add(hint); Controls.Add(tools);
+            footer.Controls.Add(hint); footer.Controls.Add(tools);
+            Controls.Add(viewport); Controls.Add(footer);
             // Own the pixels so switching files or closing the source cannot invalidate this window.
             imageView.Image = new Bitmap(image);
             SetCopyableText(textSpans, text);
@@ -558,7 +560,6 @@ namespace FileLens {
                 imageView.Size = size;
                 Point scroll = viewport.AutoScrollPosition;
                 imageView.Location = new Point(Math.Max(0, (viewport.ClientSize.Width - size.Width) / 2) + scroll.X, Math.Max(0, (viewport.ClientSize.Height - size.Height) / 2) + scroll.Y);
-                hint.Width = ClientSize.Width;
                 UpdateHint();
             } finally { layingOut = false; }
         }
