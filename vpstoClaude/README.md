@@ -1,6 +1,6 @@
 # vpstoClaude
 
-个人 VPS 出口诊断工具。在 MyIP 的 Claude 专项页对照浏览器、电脑终端和 VPS 宿主机访问 Claude 网页与 API 域名时的出口，分别记录电脑常态和开启代理后的结果。
+个人 VPS 出口诊断工具与 Windows 全隧道客户端实验项目。在 MyIP 的 Claude 专项页对照浏览器、电脑终端和 VPS 宿主机访问 Claude 网页与 API 域名时的出口，分别记录电脑常态和开启代理后的结果。
 
 ## 源码与构建
 
@@ -27,8 +27,12 @@ docker run -d --name myip-personal -p 127.0.0.1:18966:18966 myip-personal:claude
 node --test tests/claude-terminal.test.js tests/claude-trace.test.js
 ```
 
-## 设计与限制
+## Windows 客户端实验包
 
-Windows 全隧道客户端处于设计阶段。[客户端系统设计](Windows个人VPS代理客户端设计.md) · [M0 防泄漏测试清单](M0防泄漏测试清单.md)
+- [Windows x64 v0.1.0 安装包](release/vpstoClaude-0.1.0.zip) · [SHA-256 校验文件](release/vpstoClaude-0.1.0.zip.sha256)
+- [离线安装步骤](client/INSTALL.md) · [客户端构建、部署及恢复](client/README.md) · [构建与依赖来源](release/BUILD-INFO-0.1.0.json)
+- [WFP 与抓包原型](m0/README.md) · [客户端系统设计](Windows个人VPS代理客户端设计.md) · [M0 防泄漏测试清单](M0防泄漏测试清单.md)
 
-公网出口采样只说明当前请求的路径。VPS 与真实付费流式请求尚未完成端到端验收；M0 清单中的数据是示例。项目当前提供诊断功能，没有已发布的 VPN 客户端安装包。
+候选包内含经校验的 wireguard-go 0.0.20250522 与签名的 Wintun 0.14.1。x64 编译、模拟状态机、本机命名管道、状态窗口与包内文件哈希已验证。真实 SCM 安装、隧道连接、冷启动和独立网关防泄漏验收仍待专用测试机完成。
+
+公网出口采样只说明当前请求的路径。VPS 与真实付费流式请求尚未完成端到端验收。原始抓包和本机诊断日志由执行者本地限权保存。

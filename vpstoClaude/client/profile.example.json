@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Endpoint": "203.0.113.10",
+  "RemotePort": 51820,
+  "LocalPort": 51821,
+  "PeerPublicKey": "<VPS WireGuard public key in Base64>",
+  "Address4": "10.66.0.2",
+  "Address6": "",
+  "Dns": "10.66.0.1",
+  "Probe4": "https://ipv4.receiver.example/ip",
+  "Probe6": "",
+  "Exit4": ["203.0.113.20"],
+  "Exit6": []
+}
