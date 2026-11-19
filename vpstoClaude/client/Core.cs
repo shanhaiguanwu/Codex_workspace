@@ -152,6 +152,7 @@ namespace VpsClient
         readonly bool journalValid;
         CancellationTokenSource cancellation = new CancellationTokenSource();
         Task work = Task.FromResult(0);
+        Operation workOperation;
         string policy = "unknown", tunnel = "down", stage = "", verifiedAt;
         bool disposed, reconciling, compatibilityWarning;
         long generation;
@@ -183,6 +184,12 @@ namespace VpsClient
 
         void Save() { Files.Write(file, journal); }
 
+        bool WorkInProgress
+        {
+            // A command publishes its final result under gate before its task returns.
+            get { return !work.IsCompleted && (workOperation == null || workOperation.Result == "accepted"); }
+        }
+
         public void Start()
         {
             lock (gate)
@@ -191,6 +198,7 @@ namespace VpsClient
                 journal.Revision = Guid.NewGuid().ToString("N");
                 Save();
                 reconciling = true;
+                workOperation = null;
                 work = Task.Run(() => {
                     try
                     {
@@ -244,7 +252,7 @@ namespace VpsClient
                 if (expected != journal.Revision) return Query("stale");
                 if (reconciling) return Query("busy");
                 if (journal.RecoveryPending && command != "recover") return Query("recovery-pending");
-                if (!work.IsCompleted && command != "recover" && !(command == "disconnect" && journal.Connect))
+                if (WorkInProgress && command != "recover" && !(command == "disconnect" && journal.Connect))
                     return Query("busy");
                 if (command == "connect" && (!journal.Protect || policy != "present")) return Query("lock-first");
                 var operation = new Operation { Command = command, Revision = expected, Result = "accepted" };
@@ -272,6 +280,7 @@ namespace VpsClient
                 ++generation;
                 verifiedAt = null;
                 nextVerification = DateTime.MinValue;
+                workOperation = operation;
                 work = Task.Run(async () => {
                     await previous.ConfigureAwait(false);
                     oldCancellation.Dispose();
@@ -390,10 +399,11 @@ namespace VpsClient
         {
             lock (gate)
             {
-                if (disposed || !journalValid || !work.IsCompleted) return;
+                if (disposed || !journalValid || WorkInProgress) return;
                 var token = cancellation.Token;
                 long revision = generation;
                 var verify = tunnel == "up" && DateTime.UtcNow >= nextVerification;
+                workOperation = null;
                 work = Task.Run(() => {
                     RefreshPolicy();
                     bool repair;
@@ -429,8 +439,9 @@ namespace VpsClient
                 ++generation;
                 if (verifiedAt != null && journalValid) journal.Revision = Guid.NewGuid().ToString("N");
                 verifiedAt = null;
-                if (disposed || !journalValid || !journal.Connect || journal.RecoveryPending || !work.IsCompleted) return;
+                if (disposed || !journalValid || !journal.Connect || journal.RecoveryPending || WorkInProgress) return;
                 var token = cancellation.Token;
+                workOperation = null;
                 work = Task.Run(() => {
                     try { backend.Disconnect(); ConnectWithRetry(token); }
                     catch (Exception error) { SetState("down", FailureStage(error, "reconnect"), null); }

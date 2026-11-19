@@ -70,7 +70,8 @@ namespace VpsClient
                 hardware.Mismatch = true;
                 revision = controller.Query().Revision;
                 string unsuccessful = Id();
-                Require(Request(controller, "connect", unsuccessful, revision) == "accepted", "connect rejected");
+                string result = Request(controller, "connect", unsuccessful, revision);
+                Require(result == "accepted", "connect returned " + result);
                 Require(Complete(controller, "connect", unsuccessful, revision) == "exit-mismatch", "mismatch not reported");
                 Require(controller.Query().VerifiedAt == null && hardware.Locked, "mismatch allowed or marked verified");
 
@@ -82,6 +83,7 @@ namespace VpsClient
                 Require(Request(controller, "connect", cancelled, revision) == "accepted", "second connect rejected");
                 Require(hardware.Verifying.Wait(5000), "did not start verification");
                 string disconnectRevision = controller.Query().Revision;
+                Require(Request(controller, "lock", Id(), disconnectRevision) == "busy", "accepted another operation during verification");
                 string disconnect = Id();
                 Require(Request(controller, "disconnect", disconnect, disconnectRevision) == "accepted", "disconnect did not cancel verification");
                 Require(Complete(controller, "disconnect", disconnect, disconnectRevision) == "ok", "disconnect did not finish");
