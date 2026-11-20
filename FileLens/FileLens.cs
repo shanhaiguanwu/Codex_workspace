@@ -1,11 +1,15 @@
 using System;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Text;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
@@ -62,10 +66,71 @@ namespace FileLens {
     }
     static class Program {
         [STAThread] static void Main(string[] args) {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            var window=new MainWindow(args.Length==1?args[0]:null) { StartPosition=FormStartPosition.CenterScreen, WindowState=FormWindowState.Maximized };
-            Application.Run(window);
+            try {
+                string file = args.Length == 1 && !String.IsNullOrEmpty(args[0]) ? Path.GetFullPath(args[0]) : null;
+                using (var identity = WindowsIdentity.GetCurrent())
+                using (var process = Process.GetCurrentProcess()) {
+                    string name = "FileLens-" + identity.User.Value + "-" + process.SessionId;
+                    using (var listener = InstanceLaunch.TryListen(name, identity.User)) {
+                        if (listener == null) { InstanceLaunch.Forward(name, identity.User, file); return; }
+                        Application.EnableVisualStyles();
+                        Application.SetCompatibleTextRenderingDefault(false);
+                        using (var window = new MainWindow(file) { StartPosition = FormStartPosition.CenterScreen, WindowState = FormWindowState.Maximized }) {
+                            window.Shown += async delegate { await InstanceLaunch.Listen(listener, window.OpenFromLaunch); };
+                            Application.Run(window);
+                        }
+                    }
+                }
+            } catch (Exception error) {
+                if (!(error is IOException || error is TimeoutException || error is UnauthorizedAccessException || error is ArgumentException || error is NotSupportedException)) throw;
+                MessageBox.Show("无法启动 FileLens 或将文件交给已运行的窗口。\r\n" + error.Message, "FileLens", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+    static class InstanceLaunch {
+        const int MaxRequestBytes = 65536;
+
+        [DllImport("kernel32.dll")]
+        static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
+        [DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(uint processId);
+
+        internal static NamedPipeServerStream TryListen(string name, SecurityIdentifier user) {
+            var security = new PipeSecurity();
+            security.SetOwner(user);
+            security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+            try {
+                // Keeping this one server open also prevents a second process from becoming the listener.
+                return new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous, MaxRequestBytes, 0, security);
+            } catch (IOException) { return null; }
+        }
+
+        internal static void Forward(string name, SecurityIdentifier user, string file) {
+            byte[] request = Encoding.Unicode.GetBytes((file ?? "") + "\0");
+            if (request.Length > MaxRequestBytes) throw new PathTooLongException();
+            using (var client = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.None, TokenImpersonationLevel.Identification)) {
+                client.Connect(3000);
+                if (!user.Equals(client.GetAccessControl().GetOwner(typeof(SecurityIdentifier)))) throw new UnauthorizedAccessException();
+                uint processId;
+                if (GetNamedPipeServerProcessId(client.SafePipeHandle, out processId)) AllowSetForegroundWindow(processId);
+                client.Write(request, 0, request.Length);
+            }
+        }
+
+        internal static async Task Listen(NamedPipeServerStream listener, Action<string> open) {
+            var buffer = new byte[MaxRequestBytes];
+            while (true) {
+                string file = null;
+                try {
+                    await listener.WaitForConnectionAsync();
+                    int length = await listener.ReadAsync(buffer, 0, buffer.Length);
+                    if (length >= 2 && length % 2 == 0 && listener.IsMessageComplete && buffer[length - 2] == 0 && buffer[length - 1] == 0)
+                        file = Encoding.Unicode.GetString(buffer, 0, length - 2);
+                    listener.Disconnect();
+                } catch (ObjectDisposedException) { return; }
+                catch (IOException) { if (listener.IsConnected) listener.Disconnect(); }
+                if (file != null && file.IndexOf('\0') < 0) open(file);
+            }
         }
     }
     public class ByteChart : Control {
@@ -808,7 +873,7 @@ namespace FileLens {
         int clipSplitterStartY, clipSplitterStartHeight, clipPanelManual;
         readonly List<ClipItem> clipItems = new List<ClipItem>();
         const int MaxClipItems = 6;
-        const int FirstScreenshotHotkeyId = 0x5343, SecondScreenshotHotkeyId = 0x5344, ShowWindowMessage = 0x8001;
+        const int FirstScreenshotHotkeyId = 0x5343, SecondScreenshotHotkeyId = 0x5344;
         readonly string screenshotSettingsKey;
         Keys screenshotShortcut;
         int screenshotHotkeyId = FirstScreenshotHotkeyId;
@@ -1557,6 +1622,11 @@ namespace FileLens {
             Activate();
             BringToFront();
         }
+        internal void OpenFromLaunch(string file) {
+            if (closing || IsDisposed) return;
+            ShowFromTray();
+            if (!String.IsNullOrEmpty(file)) LoadFile(file);
+        }
         void ExitFromTray() {
             exiting = true;
             Close();
@@ -1577,17 +1647,27 @@ namespace FileLens {
             if (capturing || closing || editingScreenshotShortcut) return;
             editingScreenshotShortcut = true;
             try {
-                using (var dialog = new ScreenshotShortcutDialog(screenshotShortcut, ChangeScreenshotShortcut))
+                using (var dialog = new ScreenshotShortcutDialog(screenshotShortcut, CheckScreenshotShortcut, ChangeScreenshotShortcut))
                     dialog.ShowDialog(this);
             } finally { editingScreenshotShortcut = false; }
         }
+        internal string CheckScreenshotShortcut(Keys candidate) {
+            return SetScreenshotShortcut(candidate, false);
+        }
         internal string ChangeScreenshotShortcut(Keys candidate) {
+            return SetScreenshotShortcut(candidate, true);
+        }
+        string SetScreenshotShortcut(Keys candidate, bool save) {
             if (!GlobalHotkey.IsScreenshotShortcut(candidate)) return "请选择可用的组合键，避开 FileLens 已有快捷键。";
             if (candidate == screenshotShortcut && hotkeyRegistered) return null;
             int newId = screenshotHotkeyId == FirstScreenshotHotkeyId ? SecondScreenshotHotkeyId : FirstScreenshotHotkeyId;
             IntPtr handle = Handle;
             if (!GlobalHotkey.TryRegisterScreenshot(handle, newId, candidate))
                 return GlobalHotkey.ShortcutText(candidate) + " 已被占用或由系统保留，请换一个。";
+            if (!save) {
+                GlobalHotkey.Unregister(handle, newId);
+                return null;
+            }
             if (!GlobalHotkey.SaveScreenshotShortcut(screenshotSettingsKey, candidate)) {
                 GlobalHotkey.Unregister(handle, newId);
                 return "无法保存快捷键设置，请重试。";
@@ -1627,8 +1707,6 @@ namespace FileLens {
                 if (!editingScreenshotShortcut && Enabled) StartScreenshot();
                 return;
             }
-            // WM_APP + 1 brings the hidden window back; the tray icon uses the same path.
-            if (m.Msg == ShowWindowMessage) { ShowFromTray(); return; }
             base.WndProc(ref m);
         }
         void UpdateDocument(string path, long length, byte[] data) {
@@ -2067,12 +2145,14 @@ namespace FileLens {
     // Screenshot selection maths: screen pixels in, bitmap pixels out.
     // Deliberately free of window state so the geometry can be tested headless.
     sealed class ScreenshotShortcutDialog : Form {
-        readonly TextBox input = new TextBox { ReadOnly = true, AccessibleName = "截图快捷键" };
-        readonly Label error = new Label { AutoSize = true, MaximumSize = new Size(356, 0), AccessibleRole = AccessibleRole.Alert };
-        readonly Button save = new Button { Text = "保存" };
-        Keys shortcut;
+        readonly ComboBox modifiers = new ComboBox { Name = "shortcutModifiers", AccessibleName = "修饰键", DropDownStyle = ComboBoxStyle.DropDownList, FormattingEnabled = true };
+        readonly ComboBox key = new ComboBox { Name = "shortcutKey", AccessibleName = "主键", DropDownStyle = ComboBoxStyle.DropDownList, FormattingEnabled = true };
+        readonly Label status = new Label { Name = "shortcutStatus", AutoSize = true, MaximumSize = new Size(360, 0), AccessibleRole = AccessibleRole.Alert };
+        readonly Button save = new Button { Text = "保存", Enabled = false };
+        readonly Func<Keys, string> check;
 
-        public ScreenshotShortcutDialog(Keys current, Func<Keys, string> apply) {
+        public ScreenshotShortcutDialog(Keys current, Func<Keys, string> check, Func<Keys, string> apply) {
+            this.check = check;
             Text = "更改截图快捷键";
             Font = new Font("Microsoft YaHei UI", 9);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -2080,47 +2160,58 @@ namespace FileLens {
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = MaximizeBox = MinimizeBox = false;
             BackColor = Color.White;
-            ClientSize = new Size(392, 170);
-            var hint = new Label { Text = "字母或数字需搭配至少两个修饰键。\r\nF1–F11 可搭配一个修饰键（Ctrl、Alt 或 Shift）。", AutoSize = true, Location = new Point(16, 12) };
-            input.SetBounds(16, 52, 360, 24);
-            input.ShortcutsEnabled = false;
-            error.Location = new Point(16, 84);
+            ClientSize = new Size(392, 172);
+            var hint = new Label { Text = "选择快捷键，检查通过后点击保存。", AutoSize = true, Location = new Point(16, 12) };
+            var modifierLabel = new Label { Text = "修饰键", AutoSize = true, Location = new Point(16, 39) };
+            var keyLabel = new Label { Text = "主键", AutoSize = true, Location = new Point(220, 39) };
+            modifiers.SetBounds(16, 60, 188, 24);
+            key.SetBounds(220, 60, 156, 24);
+            modifiers.Items.AddRange(new object[] { Keys.Control | Keys.Shift, Keys.Control | Keys.Alt, Keys.Alt | Keys.Shift,
+                Keys.Control | Keys.Alt | Keys.Shift, Keys.Control, Keys.Alt, Keys.Shift });
+            modifiers.Format += delegate(object sender, ListControlConvertEventArgs e) { e.Value = GlobalHotkey.ShortcutModifiers((Keys)e.ListItem).TrimEnd('+'); };
+            key.Format += delegate(object sender, ListControlConvertEventArgs e) { e.Value = GlobalHotkey.ShortcutText((Keys)e.ListItem); };
+            modifiers.SelectedIndexChanged += delegate { UpdateKeyChoices(key.SelectedItem is Keys ? (Keys)key.SelectedItem : Keys.None); };
+            key.SelectedIndexChanged += delegate { CheckSelection(); };
+            status.Location = new Point(16, 92);
             var reset = new Button { Text = "恢复默认" };
             var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel };
-            reset.SetBounds(16, 122, 88, 30);
-            cancel.SetBounds(208, 122, 80, 30);
-            save.SetBounds(296, 122, 80, 30);
-            reset.Click += delegate { SetShortcut(GlobalHotkey.DefaultScreenshotShortcut); input.Focus(); };
+            reset.SetBounds(16, 126, 88, 30);
+            cancel.SetBounds(208, 126, 80, 30);
+            save.SetBounds(296, 126, 80, 30);
+            reset.Click += delegate { SetShortcut(GlobalHotkey.DefaultScreenshotShortcut); CheckSelection(); modifiers.Focus(); };
             save.Click += delegate {
-                string message = apply(shortcut);
+                if (!(key.SelectedItem is Keys) || !(modifiers.SelectedItem is Keys)) return;
+                string message = apply((Keys)modifiers.SelectedItem | (Keys)key.SelectedItem);
                 if (message == null) DialogResult = DialogResult.OK;
-                else { error.Text = message; input.Focus(); }
+                else { status.Text = message; key.Focus(); }
             };
-            Controls.AddRange(new Control[] { hint, input, error, reset, cancel, save });
+            Controls.AddRange(new Control[] { hint, modifierLabel, modifiers, keyLabel, key, status, reset, cancel, save });
             AcceptButton = save;
             CancelButton = cancel;
             SetShortcut(current);
-            ActiveControl = input;
+            ActiveControl = modifiers;
         }
 
         void SetShortcut(Keys value) {
-            shortcut = value;
-            input.Text = GlobalHotkey.ShortcutText(value);
-            error.Text = "";
-            save.Enabled = true;
+            modifiers.SelectedItem = value & Keys.Modifiers;
+            key.SelectedItem = value & Keys.KeyCode;
         }
 
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
-            if (!input.Focused || (keyData & Keys.Modifiers) == Keys.None) return base.ProcessCmdKey(ref msg, keyData);
-            Keys key = keyData & Keys.KeyCode;
-            if (key == Keys.Tab) return base.ProcessCmdKey(ref msg, keyData);
-            if (key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu) return true;
-            if (GlobalHotkey.IsScreenshotShortcut(keyData)) SetShortcut(keyData);
-            else {
-                save.Enabled = false;
-                error.Text = "这个组合键不可用，请换一个。";
-            }
-            return true;
+        void UpdateKeyChoices(Keys preferred) {
+            Keys mods = (Keys)modifiers.SelectedItem;
+            key.Items.Clear();
+            foreach (var range in new[] { Enumerable.Range((int)Keys.A, 26), Enumerable.Range((int)Keys.D0, 10), Enumerable.Range((int)Keys.F1, 11) })
+                foreach (int value in range)
+                    if (GlobalHotkey.IsScreenshotShortcut(mods | (Keys)value)) key.Items.Add((Keys)value);
+            key.SelectedItem = preferred;
+            if (key.SelectedIndex < 0) CheckSelection();
+        }
+
+        void CheckSelection() {
+            string message = key.SelectedItem is Keys && modifiers.SelectedItem is Keys
+                ? check((Keys)modifiers.SelectedItem | (Keys)key.SelectedItem) : "请选择主键。";
+            save.Enabled = message == null;
+            status.Text = message ?? "此快捷键可用。";
         }
     }
 
@@ -2148,10 +2239,13 @@ namespace FileLens {
             return mods != Keys.Control && mods != Keys.Alt && mods != Keys.Shift &&
                 ((key >= Keys.A && key <= Keys.Z) || (key >= Keys.D0 && key <= Keys.D9));
         }
+        internal static string ShortcutModifiers(Keys keys) {
+            return ((keys & Keys.Control) != 0 ? "Ctrl+" : "") + ((keys & Keys.Alt) != 0 ? "Alt+" : "") +
+                ((keys & Keys.Shift) != 0 ? "Shift+" : "");
+        }
         public static string ShortcutText(Keys keys) {
             Keys key = keys & Keys.KeyCode;
-            return ((keys & Keys.Control) != 0 ? "Ctrl+" : "") + ((keys & Keys.Alt) != 0 ? "Alt+" : "") +
-                ((keys & Keys.Shift) != 0 ? "Shift+" : "") + (key >= Keys.D0 && key <= Keys.D9 ? ((int)key - (int)Keys.D0).ToString() : key.ToString());
+            return ShortcutModifiers(keys) + (key >= Keys.D0 && key <= Keys.D9 ? ((int)key - (int)Keys.D0).ToString() : key.ToString());
         }
         public static Keys LoadScreenshotShortcut(string settingsKey) {
             try {

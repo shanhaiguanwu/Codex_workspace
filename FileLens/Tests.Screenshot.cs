@@ -647,8 +647,31 @@ class ScreenshotTests {
    using(var probe=new HotkeyProbe())
    using(var window=new MainWindow(null,new PreviewCache(),settings)){
     Check(GlobalHotkey.TryRegisterScreenshot(probe.Handle,0x7E01,conflict),"reserve a conflicting shortcut");
-    string changeError=window.ChangeScreenshotShortcut(custom);
-    Check(changeError==null,"change screenshot shortcut: "+changeError);
+    using(var dialog=new ScreenshotShortcutDialog(GlobalHotkey.DefaultScreenshotShortcut,window.CheckScreenshotShortcut,window.ChangeScreenshotShortcut)){
+     dialog.StartPosition=FormStartPosition.Manual;
+     dialog.Location=new Point(-3000,-3000);
+     dialog.Show();
+     var modifiers=(ComboBox)dialog.Controls["shortcutModifiers"];
+     var key=(ComboBox)dialog.Controls["shortcutKey"];
+     var status=dialog.Controls["shortcutStatus"];
+     var save=(Button)dialog.AcceptButton;
+     Check(modifiers.DropDownStyle==ComboBoxStyle.DropDownList&&key.DropDownStyle==ComboBoxStyle.DropDownList,"shortcut choices use dropdown lists");
+     modifiers.SelectedItem=Keys.Alt;
+     Check(!key.Items.Contains(Keys.S)&&!key.Items.Contains(Keys.F4)&&key.Items.Contains(Keys.F9),"choices follow the selected modifiers and exclude reserved keys");
+     modifiers.SelectedItem=Keys.Control|Keys.Alt;
+     key.SelectedItem=Keys.F9;
+     Check(!save.Enabled&&status.Text.Contains("已被占用"),"selecting a reserved shortcut shows the conflict immediately");
+     key.SelectedItem=Keys.F10;
+     Check(save.Enabled,"an available selection can be saved");
+     Check(GlobalHotkey.LoadScreenshotShortcut(settings)==GlobalHotkey.DefaultScreenshotShortcut,"selecting does not save the shortcut");
+     Check(GlobalHotkey.TryRegisterScreenshot(probe.Handle,0x7E02,custom),"checking a selection releases the temporary registration");
+     save.PerformClick();
+     Check(dialog.DialogResult!=DialogResult.OK&&status.Text.Contains("已被占用"),"Save rechecks for a newly occupied shortcut");
+     Check(GlobalHotkey.LoadScreenshotShortcut(settings)==GlobalHotkey.DefaultScreenshotShortcut,"a late collision leaves the setting unchanged");
+     GlobalHotkey.Unregister(probe.Handle,0x7E02);
+     save.PerformClick();
+     Check(dialog.DialogResult==DialogResult.OK,"Save applies the available shortcut");
+    }
     Check(window.Controls.Find("desktopScreenshot",true)[0].Text.Contains("Ctrl+Alt+F10"),"button shows the new shortcut");
     Check(window.ChangeScreenshotShortcut(conflict)!=null,"occupied shortcut is rejected");
     Check(window.ChangeScreenshotShortcut(Keys.Control|Keys.Shift|Keys.C)!=null,"diagnostics shortcut is reserved");
@@ -664,6 +687,7 @@ class ScreenshotTests {
    using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(settings,true))
     key.SetValue("ScreenshotShortcut",(int)Keys.F12);
    Check(GlobalHotkey.LoadScreenshotShortcut(settings)==GlobalHotkey.DefaultScreenshotShortcut,"invalid settings fall back to the default");
+   Console.WriteLine("Screenshot shortcut dropdown, availability checks and persistence passed.");
   } finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(settings,false); }
  }
 }
