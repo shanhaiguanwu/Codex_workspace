@@ -97,6 +97,27 @@ class OCRTests(unittest.TestCase):
                 self.assertEqual("".join(result["text"].split()), expected)
                 self.assertEqual("".join("".join(s["before"] + s["text"] for s in result["spans"]).split()), expected)
 
+    def test_wide_screenshot_keeps_small_text_in_both_columns(self):
+        font_path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "msyh.ttc"
+        if not font_path.is_file():
+            self.skipTest("Requires the Windows Microsoft YaHei font")
+        with Image.new("RGB", (5120, 1400), "#fefefe") as image:
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((2550, 0, 5119, 1399), fill="#202124")
+            for i, size in enumerate((10, 12, 14, 16)):
+                font = ImageFont.truetype(str(font_path), size)
+                draw.text((30, 100 + i * 105), f"表格：订单金额 ¥98.60，合同编号 Invoice {34061+i}", fill="#101010", font=font)
+                draw.text((4000, 100 + i * 105), f"日志：部署状态，校验结果 Verify {56081+i}", fill="#f3f3f3", font=font)
+            result = ocr_preview.recognize_screenshot(image)
+        text = compact(result["text"])
+        self.assertEqual(text.count("订单金额"), 4)
+        self.assertEqual(text.count("校验结果"), 4)
+        for i in range(4):
+            self.assertIn(f"invoice{34061+i}", text)
+            self.assertIn(f"verify{56081+i}", text)
+        self.assertTrue(any(span["box"][0] < .03 for span in result["spans"]))
+        self.assertTrue(any(span["box"][0] > .75 for span in result["spans"]))
+
     def test_screenshot_ocr_reads_tall_png_without_persisting_a_cache(self):
         with Image.new("RGB", (1400, 4300), "white") as image, io.BytesIO() as png:
             with Image.open(FIXTURES / "中文图片.png") as first, Image.open(FIXTURES / "second.png") as last:

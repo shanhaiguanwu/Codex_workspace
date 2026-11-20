@@ -525,7 +525,7 @@ namespace FileLens {
         readonly Label hint = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button copyText = new MonochromeButton { Text = "复制全部文字", AccessibleName = "复制图片文字", Width = 124, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button dragToggle = new MonochromeButton { Text = "拖动图片", AccessibleName = "切换拖动图片或选择文字", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
-        string fullText, recognitionMessage;
+        string fullText;
         double zoom = 1;
         bool fit = true, layingOut;
         public ImagePreviewWindow(Image image, string title, object textSpans = null, string text = "") {
@@ -572,29 +572,6 @@ namespace FileLens {
             dragToggle.Enabled = imageView.TextLayer.Count > 0;
             SetDragMode(!dragToggle.Enabled);
         }
-        internal async void RecognizeScreenshot(object sender, EventArgs e) {
-            Shown -= RecognizeScreenshot;
-            copyText.FlatAppearance.BorderSize = 1;
-            copyText.BackColor = Color.Black;
-            recognitionMessage = "正在离线识别截图文字…";
-            UpdateHint();
-            using (var cancellation = new CancellationTokenSource()) {
-                FormClosedEventHandler cancel = delegate { cancellation.Cancel(); };
-                FormClosed += cancel;
-                try {
-                    Dictionary<string, object> result;
-                    using (var pixels = new Bitmap(imageView.Image))
-                        result = await Task.Run(() => LocalPreviewWorker.ReadScreenshot(pixels, cancellation.Token));
-                    if (cancellation.IsCancellationRequested || IsDisposed) return;
-                    SetCopyableText(result["spans"], Convert.ToString(result["text"]));
-                    recognitionMessage = copyText.Enabled ? null : "未识别到可复制文字";
-                } catch (Exception error) {
-                    if (cancellation.IsCancellationRequested || IsDisposed) return;
-                    recognitionMessage = error is TimeoutException ? "识别超时，请关闭预览后重试" : "识别失败，请检查本地 OCR 组件后重试";
-                } finally { FormClosed -= cancel; }
-            }
-            UpdateHint();
-        }
         void SetDragMode(bool enabled) {
             imageView.CancelPan(); imageView.PanMode = enabled;
             dragToggle.BackColor = enabled ? Color.Black : Color.White;
@@ -629,7 +606,7 @@ namespace FileLens {
             } finally { layingOut = false; }
         }
         void UpdateHint() {
-            hint.Text = Math.Round(zoom * 100) + "% · " + (recognitionMessage ?? (copyText.Enabled ? "拖选文字后 Ctrl+C 复制" : "暂无可复制文字")) + "\r\n滚轮缩放 · 空格/中键拖动 · 0 还原 · Esc 关闭";
+            hint.Text = Math.Round(zoom * 100) + "% · " + (copyText.Enabled ? "拖选文字后 Ctrl+C 复制" : "暂无可复制文字") + "\r\n滚轮缩放 · 空格/中键拖动 · 0 还原 · Esc 关闭";
         }
         void ZoomImage(double scale, Point anchor) {
             imageView.CancelPan();
@@ -652,6 +629,206 @@ namespace FileLens {
                 Image image = imageView.Image; imageView.Image = null; image.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+    sealed class PinnedScreenshotWindow : Form {
+        const int BorderWidth = 1, ActionHeight = 24, CloseWidth = 24, MinOcrWidth = 32, MaxOcrWidth = 84;
+        readonly SelectablePictureBox picture = new PinPicture {
+            Name = "pinnedPicture", Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black
+        };
+        readonly Button recognize = CreateAction("recognizePinnedText", "识别文字");
+        readonly Button close = CreateAction("closePinnedCapture", "×");
+        readonly ToolTip actionTip = new ToolTip();
+        CancellationTokenSource pendingRecognition;
+        string fullText, recognitionLabel, compactRecognitionLabel;
+        internal Func<Image, CancellationToken, Dictionary<string, object>> ScreenshotOcr = LocalPreviewWorker.ReadScreenshot;
+
+        PinnedScreenshotWindow(Bitmap image, Point location, Dictionary<string, object> recognition) {
+            Text = "置顶截图";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            BackColor = Color.FromArgb(222, 226, 232);
+            Padding = new Padding(BorderWidth);
+            MinimumSize = new Size(2 * BorderWidth + CloseWidth + MinOcrWidth + 1, 2 * BorderWidth + ActionHeight);
+            picture.AccessibleName = "置顶截图，可选文字，中键拖动，滚轮缩放";
+            Controls.Add(close);
+            Controls.Add(recognize);
+            Controls.Add(picture);
+            Resize += delegate { LayoutActions(); };
+            SetRecognitionAction("识别文字", "识别", "识别文字（Ctrl+R）");
+            ResizeImage(image, location, 1);
+            recognize.Click += RecognizeText;
+            close.AccessibleName = "关闭置顶截图";
+            close.Click += delegate { Close(); };
+            actionTip.SetToolTip(close, "关闭置顶截图（Esc）");
+            picture.MouseWheel += ResizeOnWheel;
+            picture.ZoomWheel += ResizeOnWheel;
+            picture.Image = image;
+            if (recognition != null) SetRecognition(recognition);
+        }
+
+        static Button CreateAction(string name, string text) {
+            var button = new Button {
+                Name = name, Text = text, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
+                ForeColor = Color.FromArgb(249, 250, 252), BackColor = Color.FromArgb(58, 63, 71),
+                Cursor = Cursors.Hand
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(78, 86, 97);
+            return button;
+        }
+
+        void LayoutActions() {
+            close.SetBounds(ClientSize.Width - BorderWidth - CloseWidth, BorderWidth, CloseWidth, ActionHeight);
+            int width = Math.Min(MaxOcrWidth, close.Left - BorderWidth - 1);
+            recognize.SetBounds(close.Left - width - 1, BorderWidth, width, ActionHeight);
+            recognize.Text = width >= TextRenderer.MeasureText(recognitionLabel, recognize.Font).Width + 6
+                ? recognitionLabel : compactRecognitionLabel;
+        }
+
+        void SetRecognitionAction(string label, string compactLabel, string help) {
+            recognitionLabel = label;
+            compactRecognitionLabel = compactLabel;
+            recognize.AccessibleName = label;
+            actionTip.SetToolTip(recognize, help);
+            LayoutActions();
+        }
+
+        internal static PinnedScreenshotWindow ShowCapture(Bitmap image, Point location, Dictionary<string, object> recognition = null) {
+            PinnedScreenshotWindow window = null;
+            try {
+                using (new DpiAwarenessScope()) {
+                    window = new PinnedScreenshotWindow(image, location, recognition);
+                    window.Show();
+                }
+                return window;
+            } catch {
+                if (window == null) image.Dispose();
+                else window.Dispose();
+                throw;
+            }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        void ResizeImage(Image image, Point location, double scale) {
+            Rectangle area = Screen.FromPoint(location).WorkingArea;
+            scale = Math.Min(scale, Math.Min((double)(area.Width - Padding.Horizontal) / image.Width,
+                                             (double)(area.Height - Padding.Vertical) / image.Height));
+            int width = Math.Max(1, (int)Math.Round(image.Width * scale)), height = Math.Max(1, (int)Math.Round(image.Height * scale));
+            ClientSize = new Size(Math.Max(MinimumSize.Width, width + Padding.Horizontal),
+                                  Math.Max(MinimumSize.Height, height + Padding.Vertical));
+            Location = new Point(Math.Max(area.Left, Math.Min(location.X, area.Right - Width)),
+                                 Math.Max(area.Top, Math.Min(location.Y, area.Bottom - Height)));
+        }
+
+        void ResizeOnWheel(object sender, MouseEventArgs e) {
+            var image = picture.Image;
+            double currentScale = Math.Min((double)picture.Width / image.Width, (double)picture.Height / image.Height);
+            double scale = Math.Max(0.05, currentScale * Math.Pow(1.2, e.Delta / 120.0));
+            ResizeImage(image, Location, scale);
+        }
+
+        async void RecognizeText(object sender, EventArgs e) {
+            if (pendingRecognition != null || IsDisposed) return;
+            using (var request = new CancellationTokenSource()) {
+                pendingRecognition = request;
+                SetRecognitionAction("识别中…", "…", "正在识别截图文字");
+                recognize.Enabled = false;
+                picture.UseWaitCursor = true;
+                try {
+                    Dictionary<string, object> result;
+                    using (var pixels = new Bitmap(picture.Image))
+                        result = await Task.Run(() => ScreenshotOcr(pixels, request.Token));
+                    if (!request.IsCancellationRequested) SetRecognition(result);
+                } catch (Exception error) {
+                    if (!request.IsCancellationRequested) {
+                        string message = error is TimeoutException ? "识别超时" : "识别失败";
+                        SetRecognitionAction(message, "重试", message + "，点击重试");
+                    }
+                } finally {
+                    pendingRecognition = null;
+                    if (!request.IsCancellationRequested) {
+                        recognize.Enabled = true;
+                        picture.UseWaitCursor = false;
+                    }
+                }
+            }
+        }
+
+        void SetRecognition(Dictionary<string, object> result) {
+            picture.SetTextLayer(result["spans"]);
+            fullText = Convert.ToString(result["text"]);
+            if (String.IsNullOrWhiteSpace(fullText)) fullText = picture.SearchableText;
+            if (String.IsNullOrWhiteSpace(fullText))
+                SetRecognitionAction("未识别到文字", "重试", "未识别到文字，点击重试");
+            else
+                SetRecognitionAction("识别文字", "识别", "重新识别文字（Ctrl+R）");
+        }
+
+        internal string TextToCopy() { return picture.HasSelection ? picture.SelectedText : fullText; }
+        void CopyText() {
+            string text = TextToCopy();
+            if (String.IsNullOrWhiteSpace(text)) return;
+            try { Clipboard.SetText(text); }
+            catch (System.Runtime.InteropServices.ExternalException) { actionTip.Show("剪贴板暂不可用，请重试", recognize, 2000); }
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData) {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            if (keyData == (Keys.Control | Keys.R)) { RecognizeText(this, EventArgs.Empty); return true; }
+            if (keyData == (Keys.Control | Keys.A)) { picture.SelectAllText(); return true; }
+            if (keyData == (Keys.Control | Keys.C)) { CopyText(); return true; }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing && !IsDisposed) {
+                if (pendingRecognition != null) pendingRecognition.Cancel();
+                actionTip.Dispose();
+                if (picture.Image != null) {
+                    Image image = picture.Image;
+                    picture.Image = null;
+                    image.Dispose();
+                }
+            }
+            base.Dispose(disposing);
+        }
+
+        sealed class PinPicture : SelectablePictureBox {
+            Point moveStart, windowStart;
+            MouseButtons moveButton;
+
+            protected override void OnMouseDown(MouseEventArgs e) {
+                if (e.Button != MouseButtons.Middle && (e.Button != MouseButtons.Left || TextLayer.Count != 0)) {
+                    base.OnMouseDown(e);
+                    return;
+                }
+                Focus();
+                moveStart = PointToScreen(e.Location);
+                windowStart = Parent.Location;
+                moveButton = e.Button;
+                Capture = true;
+                Cursor = Cursors.SizeAll;
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e) {
+                if (moveButton == MouseButtons.None) { base.OnMouseMove(e); return; }
+                Point pointer = PointToScreen(e.Location);
+                Parent.Location = new Point(windowStart.X + pointer.X - moveStart.X, windowStart.Y + pointer.Y - moveStart.Y);
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e) {
+                if (moveButton != MouseButtons.None && e.Button == moveButton) Capture = false;
+                else base.OnMouseUp(e);
+            }
+
+            protected override void OnMouseCaptureChanged(EventArgs e) {
+                if (!Capture) moveButton = MouseButtons.None;
+                base.OnMouseCaptureChanged(e);
+            }
         }
     }
     public class ReflowDocument {
@@ -836,7 +1013,7 @@ namespace FileLens {
 
         bool fitPage = true, fitWidth, layingOutPage, closing, loadingPage;
         NotifyIcon tray;
-        bool exiting, trayHintShown;
+        bool exiting;
         readonly List<string> directoryFiles = new List<string>();
         Button previousFile, nextFile, openDefault, openWith, locateSource, jumpPage;
         Label filePosition = new Label { AutoEllipsis = true };
@@ -1103,7 +1280,7 @@ namespace FileLens {
             // Closing the window only hides it, so an accidental close never loses the background shortcut.
             if (!exiting && e.CloseReason == CloseReason.UserClosing) {
                 e.Cancel = true;
-                HideToTray();
+                Hide();
                 return;
             }
             closing = true; generation++; retryTimer.Stop(); flowResize.Stop();
@@ -1415,6 +1592,10 @@ namespace FileLens {
                 var outcome = ScreenCaptureOverlay.Run(fromThisWindow ? (IWin32Window)this : null);
                 if (outcome.LayoutChanged) status = "屏幕布局已变化，请重新截图";
                 else if (outcome.Failed) status = "截图失败，请重试";
+                else if (outcome.Image != null && outcome.PinLocation.HasValue) {
+                    PinnedScreenshotWindow.ShowCapture(outcome.Image, outcome.PinLocation.Value, outcome.PinnedRecognition);
+                    status = "已置顶截图";
+                }
                 else if (outcome.Image != null) {
                     using (outcome.Image) {
                         bool copied = CopyImageToClipboard(outcome.Image);
@@ -1605,13 +1786,6 @@ namespace FileLens {
             tray.DoubleClick += delegate { ShowFromTray(); };
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowFromTray(); };
             tray.Visible = true;
-        }
-        void HideToTray() {
-            Hide();
-            if (trayHintShown) return;
-            trayHintShown = true;
-            if (tray != null) tray.ShowBalloonTip(6000, "FileLens 正在后台运行",
-                (hotkeyRegistered ? "按 " + GlobalHotkey.ShortcutText(screenshotShortcut) + " 随时截图；" : "") + "双击托盘图标恢复窗口，右键可退出。", ToolTipIcon.Info);
         }
         void ShowFromTray() {
             if (IsDisposed) return;
@@ -2476,7 +2650,7 @@ namespace FileLens {
         }
     }
 
-    // The screenshot window is the only place that switches DPI awareness: capture coordinates,
+    // Screenshot windows switch DPI awareness so capture coordinates,
     // mouse coordinates and the frozen frame must all be physical pixels.
     sealed class DpiAwarenessScope : IDisposable {
         [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -2514,6 +2688,8 @@ namespace FileLens {
         public sealed class Outcome {
             public Bitmap Image;
             public string SavedPath;
+            public Point? PinLocation;
+            public Dictionary<string, object> PinnedRecognition;
             public bool Long;
             public bool Failed;
             public bool LayoutChanged;
@@ -2522,7 +2698,13 @@ namespace FileLens {
         readonly Rectangle desktop;
         readonly Rectangle[] monitors;
         readonly Font labelFont = new Font("Microsoft YaHei UI", 9);
-        readonly Button captureOcrAction, longSaveAction, longConfirmAction;
+        readonly Button captureOcrAction, pinAction, longSaveAction, longConfirmAction;
+        readonly SelectablePictureBox captureTextView;
+        readonly ToolTip captureTip = new ToolTip();
+        CancellationTokenSource pendingCaptureOcr;
+        string captureOcrText;
+        Dictionary<string, object> captureRecognition;
+        internal Func<Image, CancellationToken, Dictionary<string, object>> ScreenshotOcr = LocalPreviewWorker.ReadScreenshot;
         const int LongResultActionHeight = 40, LongResultActionGap = 12;
         Point? anchor;
         Point pointer;
@@ -2561,6 +2743,8 @@ namespace FileLens {
         System.Windows.Forms.Timer longTimer;
         public Bitmap Result { get; private set; }
         public string SavedPath { get; private set; }
+        public Point? PinLocation { get; private set; }
+        public Dictionary<string, object> PinnedRecognition { get; private set; }
         public bool LayoutChanged { get; private set; }
         internal bool HasCapture { get { return capture != null; } }
         internal Rectangle SaveButtonBounds { get { return longResult ? longSaveAction.Bounds : saveButton; } }
@@ -2595,14 +2779,50 @@ namespace FileLens {
             Text = "FileLens 截图";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             captureOcrAction = CreateCaptureAction("recognizeCaptureText", "识别文字", "识别截图文字", Color.Black);
+            pinAction = new CapturePinButton {
+                Name = "pinCapture", AccessibleName = "置顶截图",
+                FlatStyle = FlatStyle.Flat, BackColor = Color.Black, Cursor = Cursors.Hand, Visible = false
+            };
+            captureTip.SetToolTip(pinAction, "置顶截图");
             longSaveAction = CreateCaptureAction("saveLongCapture", "保存", "保存长图", Color.Black);
             longConfirmAction = CreateCaptureAction("confirmLongCapture", "确定并复制", "确定并复制长图", Color.White);
-            captureOcrAction.Click += delegate { OpenCaptureRecognition(); };
+            captureTextView = new SelectablePictureBox {
+                Name = "captureText", AccessibleName = "截图文字，拖选后按 Ctrl+C 复制",
+                SizeMode = PictureBoxSizeMode.Zoom, Cursor = Cursors.IBeam, Visible = false
+            };
+            captureTextView.MouseDown += delegate(object sender, MouseEventArgs e) {
+                if (e.Button == MouseButtons.Right) Cancel();
+            };
+            captureTextView.SelectionChanged += delegate {
+                if (!String.IsNullOrWhiteSpace(captureOcrText)) ShowCopyCaptureText();
+            };
+            captureOcrAction.Click += RecognizeOrCopyCaptureText;
+            pinAction.Click += delegate {
+                if (capture == null || longMode) return;
+                PinLocation = PointToScreen(captureRect.Location);
+                PinnedRecognition = captureRecognition;
+                FinishCapture();
+            };
             longSaveAction.Click += delegate { SaveCapture(); };
             longConfirmAction.Click += delegate { FinishCapture(); };
             Controls.Add(captureOcrAction);
+            Controls.Add(pinAction);
             Controls.Add(longSaveAction);
             Controls.Add(longConfirmAction);
+            Controls.Add(captureTextView);
+        }
+
+        sealed class CapturePinButton : MonochromeButton {
+            protected override void OnPaint(PaintEventArgs e) {
+                base.OnPaint(e);
+                e.Graphics.TranslateTransform((Width - 16) / 2f, (Height - 16) / 2f);
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                e.Graphics.DrawPolygon(Pens.White, new Point[] {
+                    new Point(9, 1), new Point(15, 7), new Point(12, 7), new Point(9, 10),
+                    new Point(9, 13), new Point(3, 7), new Point(6, 7), new Point(9, 4)
+                });
+                e.Graphics.DrawLine(Pens.White, 6, 10, 1, 15);
+            }
         }
 
         Button CreateCaptureAction(string name, string text, string accessibleName, Color background) {
@@ -2630,6 +2850,8 @@ namespace FileLens {
                         if (owner != null) overlay.ShowDialog(owner); else overlay.ShowDialog();
                         outcome.Image = overlay.Result;
                         outcome.SavedPath = overlay.SavedPath;
+                        outcome.PinLocation = overlay.PinLocation;
+                        outcome.PinnedRecognition = overlay.PinnedRecognition;
                         outcome.Long = overlay.LongResult;
                         outcome.LayoutChanged = overlay.LayoutChanged;
                     }
@@ -2730,10 +2952,12 @@ namespace FileLens {
             // A narrow monitor gets narrower buttons instead of a bar that runs off its edge.
             int alignedWidth = Math.Min(selection.Right, display.Right - padding) - display.Left - padding;
             int toolbarWidth = Math.Max(Math.Min(180, display.Width - padding * 2), alignedWidth);
-            int available = Math.Max(4, toolbarWidth - padding * 2 - gap * 3);
-            int buttonWidth = Math.Min(48, (available - Math.Min(76, available / 3)) / 3);
-            int ocrWidth = Math.Min(76, available - buttonWidth * 3);
-            int width = padding * 2 + buttonWidth * 3 + ocrWidth + gap * 3;
+            int available = Math.Max(6, toolbarWidth - padding * 2 - gap * 4);
+            int pinWidth = Math.Min(28, available / 6);
+            int textWidth = available - pinWidth;
+            int buttonWidth = Math.Min(48, (textWidth - Math.Min(76, textWidth / 3)) / 3);
+            int ocrWidth = Math.Min(76, textWidth - buttonWidth * 3);
+            int width = padding * 2 + buttonWidth * 3 + ocrWidth + pinWidth + gap * 4;
             int height = padding * 2 + buttonHeight;
             int left = Math.Max(display.Left + padding, Math.Min(selection.Right - width, display.Right - width - padding));
             int top = Math.Min(selection.Bottom, display.Bottom) + margin;
@@ -2745,12 +2969,18 @@ namespace FileLens {
             saveButton = new Rectangle(left + padding, top + padding, buttonWidth, buttonHeight);
             longButton = new Rectangle(saveButton.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
             LayoutOcrAction(longButton.Right + gap, saveButton.Top, ocrWidth, buttonHeight);
-            doneButton = new Rectangle(captureOcrAction.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
+            LayoutPinAction(captureOcrAction.Right + gap, saveButton.Top, pinWidth, buttonHeight);
+            doneButton = new Rectangle(pinAction.Right + gap, saveButton.Top, buttonWidth, buttonHeight);
+        }
+
+        Rectangle CaptureToolbarBounds() {
+            Rectangle bar = Rectangle.Union(saveButton, doneButton);
+            bar.Inflate(4, 4);
+            return bar;
         }
 
         void DrawToolbar(Graphics g) {
-            Rectangle bar = Rectangle.Union(saveButton, doneButton);
-            bar.Inflate(4, 4);
+            Rectangle bar = CaptureToolbarBounds();
             using (var back = new SolidBrush(Color.FromArgb(235, 24, 24, 24))) g.FillRectangle(back, Rectangle.Intersect(bar, ClientRectangle));
             using (var edge = new Pen(Color.FromArgb(90, 255, 255, 255))) g.DrawRectangle(edge, bar.X, bar.Y, bar.Width - 1, bar.Height - 1);
             DrawToolButton(g, saveButton, "保存", hoverButton == 1);
@@ -2761,7 +2991,7 @@ namespace FileLens {
         void DrawToolButton(Graphics g, Rectangle bounds, string text, bool hot) {
             if (!bounds.IntersectsWith(ClientRectangle)) return;
             if (hot) using (var back = new SolidBrush(Color.White)) g.FillRectangle(back, bounds);
-            TextRenderer.DrawText(g, text, labelFont, bounds, hot ? Color.Black : Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, text, labelFont, bounds, hot ? Color.Black : Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
         // ---------- long capture ----------
@@ -2818,8 +3048,9 @@ namespace FileLens {
             // between the freeze and the first tick, and the seam then repeats or skips those rows.
             longSignature = LongCaptureStitcher.RowSignature(capture);
             Array.Copy(longSignature, 0, longCanvas, 0, Math.Min(longSignature.Length, longLimit));
+            ClearCaptureRecognition();
             longMode = true;
-            captureOcrAction.Visible = false;
+            captureOcrAction.Visible = pinAction.Visible = false;
             hoverButton = 0;
             pressedButton = 0;
             finishHover = 0;
@@ -3054,30 +3285,116 @@ namespace FileLens {
         }
         void ShowLongResultActions() {
             const string confirmText = "确定并复制";
-            int width = Math.Min(328, Math.Max(3, captureDisplay.Width - 16));
-            int gap = Math.Min(LongResultActionGap, width / 10), available = width - 2 * gap;
-            int saveWidth = Math.Min(76, available / 3), ocrWidth = Math.Min(84, available / 3);
+            int width = Math.Min(360, Math.Max(5, captureDisplay.Width - 16));
+            int gap = Math.Min(LongResultActionGap, width / 10), available = width - 3 * gap;
+            int pinWidth = Math.Min(LongResultActionHeight, available / 5), textWidth = available - pinWidth;
+            int saveWidth = Math.Min(76, textWidth / 3), ocrWidth = Math.Min(84, textWidth / 3);
             int left = captureDisplay.Left + (captureDisplay.Width - width) / 2;
             int top = captureRect.Bottom + LongResultActionGap;
-            int confirmWidth = available - saveWidth - ocrWidth;
+            int confirmWidth = textWidth - saveWidth - ocrWidth;
             longSaveAction.SetBounds(left, top, saveWidth, LongResultActionHeight);
             LayoutOcrAction(longSaveAction.Right + gap, top, ocrWidth, LongResultActionHeight);
-            longConfirmAction.SetBounds(captureOcrAction.Right + gap, top, confirmWidth, LongResultActionHeight);
+            LayoutPinAction(captureOcrAction.Right + gap, top, pinWidth, LongResultActionHeight);
+            longConfirmAction.SetBounds(pinAction.Right + gap, top, confirmWidth, LongResultActionHeight);
             longConfirmAction.Text = confirmWidth >= TextRenderer.MeasureText(confirmText, labelFont).Width + 16 ? confirmText : "确定";
             longSaveAction.Visible = longConfirmAction.Visible = true;
             longConfirmAction.Select();
         }
+        void LayoutPinAction(int x, int y, int width, int height) {
+            pinAction.SetBounds(x, y, width, height);
+            pinAction.Visible = true;
+        }
         void LayoutOcrAction(int x, int y, int width, int height) {
-            const string text = "识别文字";
             captureOcrAction.SetBounds(x, y, width, height);
-            captureOcrAction.Text = width >= TextRenderer.MeasureText(text, labelFont).Width + 16 ? text : "识字";
+            SetOcrAction("识别文字", "识字", "在截图框内识别文字");
+            captureOcrAction.AccessibleName = "识别截图文字";
             captureOcrAction.Visible = true;
         }
-        void OpenCaptureRecognition() {
-            if (capture == null || longMode) return;
-            using (var window = new ImagePreviewWindow(capture, "截图文字识别")) {
-                window.Shown += window.RecognizeScreenshot;
-                window.ShowDialog(this);
+        void SetOcrAction(string text, string compactText, string help) {
+            captureOcrAction.Text = captureOcrAction.Width >= TextRenderer.MeasureText(text, labelFont).Width + 16 ? text : compactText;
+            captureOcrAction.AccessibleName = text;
+            captureTip.SetToolTip(captureOcrAction, help);
+        }
+        async void RecognizeOrCopyCaptureText(object sender, EventArgs e) {
+            if (capture == null || longMode || pendingCaptureOcr != null) return;
+            if (!String.IsNullOrWhiteSpace(captureOcrText)) { CopyCaptureText(); return; }
+            using (var request = new CancellationTokenSource()) {
+                pendingCaptureOcr = request;
+                SetOcrAction("正在识别", "识别中", "正在离线识别截图文字");
+                captureOcrAction.Enabled = false;
+                try {
+                    Dictionary<string, object> result;
+                    using (var pixels = new Bitmap(capture))
+                        result = await Task.Run(() => ScreenshotOcr(pixels, request.Token));
+                    if (pendingCaptureOcr != request) return;
+                    ShowCaptureText(result["spans"], Convert.ToString(result["text"]));
+                    captureRecognition = result;
+                } catch (Exception error) {
+                    if (pendingCaptureOcr == request)
+                        SetOcrAction(error is TimeoutException ? "识别超时" : "识别失败", "重试", "点击重新识别文字");
+                } finally {
+                    if (pendingCaptureOcr == request) {
+                        pendingCaptureOcr = null;
+                        captureOcrAction.Enabled = true;
+                    }
+                }
+            }
+        }
+        void ShowCaptureText(object spans, string text) {
+            captureTextView.Bounds = captureRect;
+            captureTextView.Image = capture;
+            captureTextView.SetTextLayer(spans);
+            captureOcrText = String.IsNullOrWhiteSpace(text) ? captureTextView.SearchableText : text;
+            if (String.IsNullOrWhiteSpace(captureOcrText)) {
+                SetOcrAction("未识别到文字", "无文字", "未识别到文字，点击重试");
+                return;
+            }
+            // The painted toolbar must stay clickable when it falls inside the capture.
+            Rectangle toolbar = CaptureToolbarBounds();
+            if (!longResult && toolbar.IntersectsWith(captureRect)) {
+                toolbar.Offset(-captureRect.X, -captureRect.Y);
+                var region = new Region(captureTextView.ClientRectangle);
+                region.Exclude(toolbar);
+                captureTextView.Region = region;
+            }
+            captureTextView.Visible = captureTextView.TextLayer.Count > 0;
+            if (captureTextView.Visible) captureTextView.Focus();
+            ShowCopyCaptureText();
+        }
+        void ShowCopyCaptureText() {
+            if (captureTextView.HasSelection)
+                SetOcrAction("复制选中", "复制", "复制已选中的文字（Ctrl+C）");
+            else
+                SetOcrAction("复制文字", "复制", "复制全部识别文字，也可在截图框内拖选后按 Ctrl+C");
+        }
+        internal string CaptureTextToCopy() {
+            return captureTextView.HasSelection ? captureTextView.SelectedText : captureOcrText;
+        }
+        void CopyCaptureText() {
+            string text = CaptureTextToCopy();
+            if (String.IsNullOrWhiteSpace(text)) return;
+            try {
+                Clipboard.SetText(text);
+                SetOcrAction("已复制", "已复制", "已将文字复制到剪贴板");
+            } catch (System.Runtime.InteropServices.ExternalException) {
+                SetOcrAction("复制失败", "重试", "剪贴板暂不可用，点击重试");
+            }
+        }
+        void ClearCaptureRecognition() {
+            var request = pendingCaptureOcr;
+            pendingCaptureOcr = null;
+            if (request != null) request.Cancel();
+            captureOcrText = null;
+            captureRecognition = null;
+            captureOcrAction.Enabled = true;
+            captureTextView.Visible = false;
+            captureTextView.CancelPan();
+            captureTextView.Image = null;
+            captureTextView.SetTextLayer(null);
+            var region = captureTextView.Region;
+            if (region != null) {
+                captureTextView.Region = null;
+                region.Dispose();
             }
         }
 
@@ -3122,6 +3439,7 @@ namespace FileLens {
 
         void FinishCapture() {
             if (capture == null) return;
+            ClearCaptureRecognition();
             Result = capture;
             capture = null;
             DialogResult = DialogResult.OK;
@@ -3130,10 +3448,11 @@ namespace FileLens {
 
         void DiscardCapture() {
             if (capture == null) return;
+            ClearCaptureRecognition();
             capture.Dispose();
             capture = null;
             longResult = false;
-            captureOcrAction.Visible = false;
+            captureOcrAction.Visible = pinAction.Visible = false;
             longSaveAction.Visible = longConfirmAction.Visible = false;
             captureRect = Rectangle.Empty;
             hoverButton = 0;
@@ -3240,6 +3559,10 @@ namespace FileLens {
             if (capture != null) {
                 if (keyData == Keys.Enter) { FinishCapture(); return true; }
                 if (keyData == (Keys.Control | Keys.S)) { SaveCapture(); return true; }
+                if (!String.IsNullOrWhiteSpace(captureOcrText)) {
+                    if (keyData == (Keys.Control | Keys.C)) { CopyCaptureText(); return true; }
+                    if (keyData == (Keys.Control | Keys.A) && captureTextView.Visible) { captureTextView.SelectAllText(); return true; }
+                }
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -3266,7 +3589,7 @@ namespace FileLens {
             dragging = false;
             if (Capture) Capture = false;
             anchor = null;
-            if (capture != null) { capture.Dispose(); capture = null; }
+            DiscardCapture();
             if (longMode) { CleanupLongState(); DisableLongPassThrough(); }
             pressedButton = 0;
             if (IsDisposed) return;
@@ -3275,7 +3598,9 @@ namespace FileLens {
         }
 
         protected override void Dispose(bool disposing) {
-            if (disposing) {
+            if (disposing && !IsDisposed) {
+                ClearCaptureRecognition();
+                captureTip.Dispose();
                 labelFont.Dispose();
                 if (snapshot != null) snapshot.Dispose();
                 if (capture != null) { capture.Dispose(); capture = null; }

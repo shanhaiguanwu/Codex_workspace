@@ -20,7 +20,7 @@ class OCRUnavailable(RuntimeError):
     pass
 
 
-def prepare_image(image):
+def prepare_image(image, max_side=2400):
     from PIL import Image, ImageOps
     normalized = ImageOps.exif_transpose(image)
     try:
@@ -36,7 +36,7 @@ def prepare_image(image):
             rgba.close()
     finally:
         normalized.close()
-    rgb.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+    rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     return rgb
 
 
@@ -101,10 +101,14 @@ def recognize(image, with_layout=False):
     return result if with_layout else text
 
 
-def create_engine():
+def create_engine(screenshot_side=None):
     from rapidocr_onnxruntime import RapidOCR
+    # RapidOCR's max mode still scales the detector input to at most 2000 pixels.
+    # For screenshots, bound the input ourselves and keep the detector at that resolution.
     return RapidOCR(text_score=0.5, intra_op_num_threads=2, inter_op_num_threads=1,
-                    det_limit_side_len=1600, det_limit_type="max", max_side_len=2400)
+                    det_limit_side_len=32 if screenshot_side else 1600,
+                    det_limit_type="min" if screenshot_side else "max",
+                    max_side_len=screenshot_side or 2400)
 
 
 PUNCTUATION_FAMILIES = (
@@ -384,7 +388,9 @@ def recognize_screenshot(image):
     width, height = image.size
     if width * height > 40_000_000:
         raise OCRUnavailable("截图尺寸超出识别上限。")
-    engine = create_engine()
+    # Wide desktop captures can contain small text and several columns in one section.
+    screenshot_side = 4096
+    engine = create_engine(screenshot_side)
     texts, spans = [], []
     line_offset = 0
     # Give lines crossing a boundary extra context, then assign each detected line to one section.
@@ -392,7 +398,7 @@ def recognize_screenshot(image):
     for start in range(0, height, section):
         end = min(height, start + section)
         top, bottom = max(0, start - margin), min(height, end + margin)
-        with image.crop((0, top, width, bottom)) as crop, prepare_image(crop) as sample, sample.convert("L") as gray:
+        with image.crop((0, top, width, bottom)) as crop, prepare_image(crop, screenshot_side) as sample, sample.convert("L") as gray:
             pixels = np.asarray(gray)
             # Light text on a uniform dark background can fragment the OCR line boxes.
             # shortcut: decide polarity per OCR section, refine per region if mixed-polarity sections need normalization.

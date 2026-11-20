@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -14,8 +16,46 @@ class ScreenshotTests {
   if(actual!=expected)throw new Exception(message+" expected "+expected+" got "+actual);
  }
  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window,int index);
  static IntPtr At(int x,int y){return (IntPtr)((y<<16)|(x&0xffff));}
  static void Post(IntPtr window,int message,int wparam,IntPtr lparam){SendMessage(window,message,(IntPtr)wparam,lparam);}
+ static Dictionary<string,object> InlineOcrResult(){
+  return new Dictionary<string,object>{
+   {"text","甲乙"},
+   {"spans",new object[]{
+    new Dictionary<string,object>{{"text","甲"},{"line",0},{"box",new object[]{.1,.2,.2,.3}}},
+    new Dictionary<string,object>{{"text","乙"},{"line",0},{"box",new object[]{.3,.2,.2,.3}}}
+   }}
+  };
+ }
+ static void PumpUntil(Func<bool> ready){
+  var time=Stopwatch.StartNew();
+  while(!ready()&&time.ElapsedMilliseconds<3000){
+   Application.DoEvents();
+   System.Threading.Thread.Sleep(10);
+  }
+ }
+ static void CheckInlineOcr(ScreenCaptureOverlay overlay, Button action){
+  var view=(SelectablePictureBox)overlay.Controls.Find("captureText",false)[0];
+  overlay.ScreenshotOcr=(image,token)=>InlineOcrResult();
+  action.PerformClick();
+  PumpUntil(()=>view.Visible);
+  Check(view.Visible&&overlay.Visible&&overlay.OwnedForms.Length==0&&Application.OpenForms.Count==1,
+        "OCR keeps the capture on screen without a second window");
+  Equal(view.Bounds,overlay.CaptureRect,"recognized text stays on the frozen image");
+  Check(view.Image==overlay.CaptureImage&&overlay.CaptureTextToCopy()=="甲乙","the overlay keeps the original image and can copy all text");
+  var first=view.ScreenBox(view.TextLayer[0]);
+  var second=view.ScreenBox(view.TextLayer[1]);
+  int x=(int)Math.Ceiling(first.Left), y=(int)(first.Top+first.Height/2);
+  Post(view.Handle,0x0201,1,At(x,y));
+  Post(view.Handle,0x0200,1,At(x+4,y));
+  Post(view.Handle,0x0202,0,At(x+4,y));
+  Check(overlay.CaptureTextToCopy()=="甲","dragging within one word copies only that word");
+  Post(view.Handle,0x0201,1,At(x,y));
+  Post(view.Handle,0x0200,1,At((int)(second.Left+second.Width/2),y));
+  Post(view.Handle,0x0202,0,At((int)(second.Left+second.Width/2),y));
+  Check(view.HasSelection&&overlay.CaptureTextToCopy()=="甲乙","dragging over both words selects both inside the capture");
+ }
  static Color Pixel(int x,int y){return Color.FromArgb(255,x,(y*7)%256,(x*3+y)%256);}
  // A page pattern that stays valid at any size: Pixel() spans one byte per channel.
  static Color PageColor(int x,int y){return Color.FromArgb(255,(x*3)%256,(y*7)%256,((x+y)*5)%256);}
@@ -93,6 +133,7 @@ class ScreenshotTests {
    Check(overlay.SaveButtonBounds.Width>0&&overlay.SaveButtonBounds.Right<=overlay.ClientSize.Width,"save button stays inside the overlay");
    Check(overlay.DoneButtonBounds.Width>0&&overlay.DoneButtonBounds.Bottom<=overlay.ClientSize.Height,"done button stays inside the overlay");
    Check(overlay.SaveButtonBounds.Top>40&&overlay.DoneButtonBounds.Top>40,"toolbar stays below the frozen selection");
+   CheckInlineOcr(overlay,(Button)recognition[0]);
    Post(hwnd,0x0100,0x0D,IntPtr.Zero); // Enter finishes without saving
    Application.DoEvents();
    Check(!overlay.Visible&&overlay.Result!=null,"Enter finishes the capture");
@@ -116,6 +157,66 @@ class ScreenshotTests {
    Application.DoEvents();
    Check(!overlay.Visible&&overlay.Result!=null,"the done button finishes the capture");
    using(overlay.Result) Check(overlay.Result.Width==71&&overlay.Result.Height==51,"done button crop size");
+  }
+  // The pin opens a separate topmost window that owns the frozen pixels.
+  Bitmap pinnedImage;
+  Point pinnedLocation;
+  using(var frame=Grid(200,150))
+  using(var overlay=new ScreenCaptureOverlay(frame,new Rectangle(0,0,200,150))){
+   overlay.Opacity=0.01; overlay.Show(); Application.DoEvents();
+   Post(overlay.Handle,0x0201,1,At(10,10));
+   Post(overlay.Handle,0x0200,1,At(140,105));
+   Post(overlay.Handle,0x0202,0,At(140,105));
+   var pin=(Button)overlay.Controls["pinCapture"];
+   Check(pin.Visible&&pin.AccessibleName=="置顶截图"&&overlay.ClientRectangle.Contains(pin.Bounds),"ordinary captures have a reachable pin action");
+   var location=overlay.PointToScreen(overlay.CaptureRect.Location);
+   pin.PerformClick();
+   Check(!overlay.Visible&&overlay.PinLocation==location&&overlay.Result!=null,"pin closes the overlay and transfers the capture with its position");
+   pinnedImage=overlay.Result;
+   pinnedLocation=overlay.PinLocation.Value;
+  }
+  using(var pinned=PinnedScreenshotWindow.ShowCapture(pinnedImage,pinnedLocation)){
+   var picture=(SelectablePictureBox)pinned.Controls["pinnedPicture"];
+   var close=(Button)pinned.Controls["closePinnedCapture"];
+   var recognize=(Button)pinned.Controls["recognizePinnedText"];
+   Check(pinned.Visible&&pinned.Owner==null&&(GetWindowLong(pinned.Handle,-20)&8)!=0,"the pin creates an independent native topmost window");
+   Check(pinned.FormBorderStyle==FormBorderStyle.None&&pinned.Size==pinned.ClientSize&&pinned.BackColor.GetBrightness()>.8,
+         "the pin has a light border without a native title bar");
+   Equal(picture.Bounds,Rectangle.Inflate(pinned.ClientRectangle,-1,-1),"the pin keeps a one-pixel border around the image");
+   Check(close.Visible&&close.Text=="×"&&close.Right==pinned.ClientSize.Width-1&&close.Top==1&&recognize.Right<close.Left,
+         "visible recognition and close buttons stay on the top-right inside the border");
+   Check(pinned.GetChildAtPoint(new Point(close.Left+4,close.Top+4))==close&&
+         pinned.GetChildAtPoint(new Point(recognize.Left+4,recognize.Top+4))==recognize,
+         "the picture does not cover the two actions");
+   Check(close.ForeColor.GetBrightness()>.9&&recognize.ForeColor.GetBrightness()>.9&&
+         picture.ContextMenuStrip==null&&pinned.ContextMenuStrip==null,"actions use light text without a context menu");
+   Check(picture.Image==pinnedImage&&pinnedImage.GetPixel(0,0).ToArgb()==Pixel(10,10).ToArgb(),"the pinned window shows the original screenshot after the overlay is disposed");
+   Point beforeMove=pinned.Location;
+   Post(picture.Handle,0x0201,1,At(10,10));
+   Post(picture.Handle,0x0200,1,At(25,20));
+   Post(picture.Handle,0x0202,0,At(10,10));
+   Check(pinned.Location==new Point(beforeMove.X+15,beforeMove.Y+10),"left drag moves the borderless pin before recognition");
+   pinned.ScreenshotOcr=(image,token)=>InlineOcrResult();
+   recognize.PerformClick();
+   PumpUntil(()=>picture.TextLayer.Count!=0);
+   Check(picture.TextLayer.Count==2&&pinned.TextToCopy()=="甲乙","OCR runs in place from the visible recognition button");
+   var word=picture.ScreenBox(picture.TextLayer[0]);
+   int x=(int)Math.Ceiling(word.Left), y=(int)(word.Top+word.Height/2);
+   Post(picture.Handle,0x0201,1,At(x,y));
+   Post(picture.Handle,0x0200,1,At(x+5,y));
+   Post(picture.Handle,0x0202,0,At(x+5,y));
+   Check(pinned.TextToCopy()=="甲","dragging after recognition selects text in the pin");
+   beforeMove=pinned.Location;
+   Post(picture.Handle,0x0207,16,At(10,10));
+   Post(picture.Handle,0x0200,16,At(19,23));
+   Post(picture.Handle,0x0208,0,At(10,10));
+   Check(pinned.Location==new Point(beforeMove.X+9,beforeMove.Y+13)&&pinned.TextToCopy()=="甲","middle drag moves the pin without losing the selection");
+   int beforeZoom=pinned.Width;
+   Point wheelPoint=picture.PointToScreen(new Point(20,40));
+   Post(picture.Handle,0x020A,120<<16,At(wheelPoint.X,wheelPoint.Y));
+   Check(pinned.Width>beforeZoom&&close.Right==pinned.ClientSize.Width-1,"the controls follow the top-right corner while zooming");
+   close.PerformClick();
+   Check(pinned.IsDisposed&&picture.Image==null,"the close button closes the pin and releases its image");
   }
   // The bar's right edge follows the right edge of a wide selection.
   using(var frame=Grid(200,150))
@@ -514,6 +615,8 @@ class ScreenshotTests {
    Check(overlay.LongRegion.Width==71&&overlay.LongRegion.Height==51,"stitching keeps the frozen region");
    var recognition=overlay.Controls.Find("recognizeCaptureText",false);
    Check(recognition.Length==1&&recognition[0] is Button&&!recognition[0].Visible,"the OCR button stays out of live stitching");
+   var pin=(Button)overlay.Controls["pinCapture"];
+   Check(!pin.Visible,"pin stays hidden until stitching finishes");
    // The card beside the frame previews the stitch; a frame with no room beside it gets no card.
    var card=overlay.PreviewBounds;
    Check(card.IsEmpty||(overlay.ClientRectangle.Contains(card)&&!card.IntersectsWith(overlay.LongRegion)&&!card.IntersectsWith(overlay.FinishBarBounds)),"the live preview never covers the capture or the hint bar");
@@ -537,10 +640,17 @@ class ScreenshotTests {
    Check(recognition[0].Visible&&recognition[0].AccessibleName=="识别截图文字"&&
         overlay.SaveButtonBounds.Right<recognition[0].Left&&recognition[0].Right<confirm.Left,
         "the long-result OCR action is reachable without covering the save or confirmation buttons");
-   Post(overlay.Handle,0x0100,0x0D,IntPtr.Zero);
+   CheckInlineOcr(overlay,(Button)recognition[0]);
+   Check(pin.Visible&&pin.Left>recognition[0].Right&&pin.Right<confirm.Left,"pin fits on the final long capture toolbar");
+   var location=overlay.PointToScreen(overlay.CaptureRect.Location);
+   pin.PerformClick();
    Application.DoEvents();
-   Check(!overlay.Visible&&overlay.Result!=null,"the stitched capture still finishes");
-   using(overlay.Result) Check(overlay.Result.Width==71&&overlay.Result.Height==51,"the stitched capture keeps its pixels");
+   Check(!overlay.Visible&&overlay.Result!=null&&overlay.PinLocation==location,"pin finishes and transfers the entire stitched capture");
+   using(var pinned=PinnedScreenshotWindow.ShowCapture(overlay.Result,location,overlay.PinnedRecognition)){
+    var view=(SelectablePictureBox)pinned.Controls["pinnedPicture"];
+    Check(view.Image.Width==71&&view.Image.Height==51,"the stitched capture keeps its pixels");
+    Check(pinned.TextToCopy()=="甲乙","the pin reuses OCR already completed in the overlay");
+   }
   }
 
    // On a full-size overlay the preview sits beside the frame and shows the stitched pixels.
