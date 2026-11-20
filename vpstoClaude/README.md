@@ -50,6 +50,7 @@ v0.1.1 的主窗口新增 **VPS 连接配置**。可填写 VPS IPv4、WireGuard 
 
 直接打开构建产物即可试填。正式保存请在专用测试机打开已安装版本，授权管理员窗口，停止控制服务并确认保护已解除。首次保存通过独立的掩码框输入 Windows 端 WireGuard 私钥，使用 DPAPI 加密存储。已有配置留空可保留私钥。
 
+- [Windows x64 v0.1.1 安装包](release/vpstoClaude-0.1.1.zip?raw=true) · [SHA-256 校验文件](release/vpstoClaude-0.1.1.zip.sha256?raw=true)
 - [v0.1.1 离线安装与配置](client/INSTALL.md) · [构建、打包与恢复](client/README.md)
 - 旧版归档 [Windows x64 v0.1.0](release/vpstoClaude-0.1.0.zip) · [SHA-256](release/vpstoClaude-0.1.0.zip.sha256) · [构建与依赖来源](release/BUILD-INFO-0.1.0.json)
 - [WFP 与抓包原型](m0/README.md) · [客户端系统设计](Windows个人VPS代理客户端设计.md) · [M0 防泄漏测试清单](M0防泄漏测试清单.md)
