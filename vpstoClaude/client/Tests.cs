@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace VpsClient
@@ -172,6 +174,48 @@ namespace VpsClient
             Console.WriteLine("Owned child process stops when its job closes.");
         }
 
+        static void ConfigurationSave(string file)
+        {
+            var profile = new Profile {
+                Version = 1, Endpoint = "203.0.113.5", PeerPublicKey = Convert.ToBase64String(Enumerable.Repeat((byte)1, 32).ToArray()),
+                RemotePort = 65536, LocalPort = 51821, Address4 = "10.66.0.2", Dns = "10.66.0.1",
+                Probe4 = "https://receiver.example/ip", Exit4 = new[] {"203.0.113.6"}, Probe6 = "https://ipv6.receiver.example/ip"
+            };
+            try { profile.Validate(); throw new Exception("invalid port accepted"); }
+            catch (InvalidDataException error) { Require((string)error.Data["Field"] == "RemotePort", "invalid port field"); }
+            profile.RemotePort = 51820;
+            try { profile.Validate(); throw new Exception("partial IPv6 accepted"); }
+            catch (InvalidDataException error) { Require((string)error.Data["Field"] == "Address6", "incomplete IPv6 field"); }
+            profile.Address6 = "2001:db8::2";
+            profile.Exit6 = new[] {"2001:db8::6"};
+            profile.Validate();
+
+            var editor = new Configuration(file);
+            var stale = new Configuration(file);
+            var testKey = Enumerable.Repeat((byte)2, 32).ToArray();
+            using (var empty = new SecureString())
+            using (var secret = new SecureString())
+            {
+                try { editor.Save(profile, empty, () => {}); throw new Exception("missing initial key accepted"); }
+                catch (FormatException) { Require(!File.Exists(file), "missing key wrote configuration"); }
+                foreach (char value in Convert.ToBase64String(testKey)) secret.AppendChar(value);
+                try { editor.Save(profile, secret, () => { throw new InvalidOperationException("unsafe state"); }); throw new Exception("safety gate bypassed"); }
+                catch (InvalidOperationException error) { Require(error.Message == "unsafe state" && !File.Exists(file), "blocked save wrote configuration"); }
+                editor.Save(profile, secret, () => {});
+                var first = Files.Read<StoredProfile>(file);
+                Require(first.Profile.Dual && editor.HasKey, "saved profile missing fields or key");
+                Require(!first.ProtectedKey.SequenceEqual(testKey) && ProtectedData.Unprotect(first.ProtectedKey, null,
+                    DataProtectionScope.LocalMachine).SequenceEqual(testKey), "test key was not stored as DPAPI ciphertext");
+                profile.RemotePort = 51822;
+                editor.Save(profile, empty, () => {});
+                var second = Files.Read<StoredProfile>(file);
+                Require(second.Profile.RemotePort == 51822 && second.ProtectedKey.SequenceEqual(first.ProtectedKey), "existing key was not retained");
+                try { stale.Save(profile, secret, () => {}); throw new Exception("stale editor overwrote configuration"); }
+                catch (InvalidOperationException) {}
+            }
+            Console.WriteLine("Configuration: port and IPv6 validation, save guard, DPAPI, retained key and concurrent edit check OK.");
+        }
+
         public static int Main()
         {
             string directory = Path.Combine(Path.GetTempPath(), "vps-test-" + Id());
@@ -179,6 +223,7 @@ namespace VpsClient
             try
             {
                 ValidateProfile();
+                ConfigurationSave(Path.Combine(directory, "configuration.json"));
                 Lifecycle(Path.Combine(directory, "intent.json"));
                 PipeAndJob(Path.Combine(directory, "pipe.json"));
                 return 0;

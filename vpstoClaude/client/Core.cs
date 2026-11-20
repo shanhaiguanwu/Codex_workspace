@@ -50,25 +50,47 @@ namespace VpsClient
 
         public void Validate()
         {
-            if (Version != 1 || RemotePort < 1 || RemotePort > 65535 || LocalPort < 1 || LocalPort > 65535)
-                throw new InvalidDataException("invalid-profile");
-            Address(Endpoint, AddressFamily.InterNetwork);
-            Address(Address4, AddressFamily.InterNetwork);
-            Address(Dns, AddressFamily.InterNetwork);
-            if (Address4 == Endpoint || Dns == Endpoint || Dns == Address4) throw new InvalidDataException("invalid-tunnel-address");
-            Key(PeerPublicKey);
-            ValidateProbe(Probe4);
-            if (Exit4 == null || Exit4.Length == 0 || Exit4.Length > 16) throw new InvalidDataException("invalid-exits");
-            foreach (string ip in Exit4) Address(ip, AddressFamily.InterNetwork);
+            if (Version != 1) throw new InvalidDataException("invalid-profile");
+            CheckField("RemotePort", () => ValidatePort(RemotePort));
+            CheckField("LocalPort", () => ValidatePort(LocalPort));
+            CheckField("Endpoint", () => Address(Endpoint, AddressFamily.InterNetwork));
+            CheckField("Address4", () => {
+                Address(Address4, AddressFamily.InterNetwork);
+                if (Address4 == Endpoint) throw new InvalidDataException("invalid-tunnel-address");
+            });
+            CheckField("Dns", () => {
+                Address(Dns, AddressFamily.InterNetwork);
+                if (Dns == Endpoint || Dns == Address4) throw new InvalidDataException("invalid-tunnel-address");
+            });
+            CheckField("PeerPublicKey", () => Key(PeerPublicKey ?? ""));
+            CheckField("Probe4", () => ValidateProbe(Probe4));
+            CheckField("Exit4", () => ValidateExits(Exit4, AddressFamily.InterNetwork));
             if (Dual)
             {
-                Address(Address6, AddressFamily.InterNetworkV6);
-                ValidateProbe(Probe6);
-                if (Exit6 == null || Exit6.Length == 0 || Exit6.Length > 16) throw new InvalidDataException("invalid-exits");
-                foreach (string ip in Exit6) Address(ip, AddressFamily.InterNetworkV6);
+                CheckField("Address6", () => Address(Address6, AddressFamily.InterNetworkV6));
+                CheckField("Probe6", () => ValidateProbe(Probe6));
+                CheckField("Exit6", () => ValidateExits(Exit6, AddressFamily.InterNetworkV6));
             }
             else if (!String.IsNullOrEmpty(Probe6) || Exit6 != null && Exit6.Length != 0)
-                throw new InvalidDataException("unexpected-ipv6-configuration");
+                CheckField("Address6", () => { throw new InvalidDataException("unexpected-ipv6-configuration"); });
+        }
+
+        static void CheckField(string name, Action check)
+        {
+            try { check(); }
+            catch (InvalidDataException error) { error.Data["Field"] = name; throw; }
+            catch (FormatException error) { error.Data["Field"] = name; throw; }
+        }
+
+        static void ValidatePort(int port)
+        {
+            if (port < 1 || port > 65535) throw new InvalidDataException("invalid-profile");
+        }
+
+        static void ValidateExits(string[] exits, AddressFamily family)
+        {
+            if (exits == null || exits.Length == 0 || exits.Length > 16) throw new InvalidDataException("invalid-exits");
+            foreach (string ip in exits) Address(ip, family);
         }
     }
 

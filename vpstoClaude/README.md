@@ -46,8 +46,12 @@ node --test tests/claude-environment.test.js tests/claude-terminal.test.js tests
 
 ## Windows 客户端实验包
 
-- [Windows x64 v0.1.0 安装包](release/vpstoClaude-0.1.0.zip) · [SHA-256 校验文件](release/vpstoClaude-0.1.0.zip.sha256)
-- [离线安装步骤](client/INSTALL.md) · [客户端构建、部署及恢复](client/README.md) · [构建与依赖来源](release/BUILD-INFO-0.1.0.json)
+v0.1.1 的主窗口新增 **VPS 连接配置**。可填写 VPS IPv4、WireGuard 端口和公钥、隧道地址、DNS、HTTPS 探针及预期出口，并在连接前校验格式。仅 IPv4 时可将 IPv6 三项留空。
+
+直接打开构建产物即可试填。正式保存请在专用测试机打开已安装版本，授权管理员窗口，停止控制服务并确认保护已解除。首次保存通过独立的掩码框输入 Windows 端 WireGuard 私钥，使用 DPAPI 加密存储。已有配置留空可保留私钥。
+
+- [v0.1.1 离线安装与配置](client/INSTALL.md) · [构建、打包与恢复](client/README.md)
+- 旧版归档 [Windows x64 v0.1.0](release/vpstoClaude-0.1.0.zip) · [SHA-256](release/vpstoClaude-0.1.0.zip.sha256) · [构建与依赖来源](release/BUILD-INFO-0.1.0.json)
 - [WFP 与抓包原型](m0/README.md) · [客户端系统设计](Windows个人VPS代理客户端设计.md) · [M0 防泄漏测试清单](M0防泄漏测试清单.md)
 
 候选包内含经校验的 wireguard-go 0.0.20250522 与签名的 Wintun 0.14.1。x64 编译、模拟状态机、本机命名管道、状态窗口与包内文件哈希已验证。真实 SCM 安装、隧道连接、冷启动和独立网关防泄漏验收仍待专用测试机完成。

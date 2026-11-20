@@ -13,20 +13,22 @@ client\test.cmd
 
 产物在 `client/build`。其中 `vpstoClaude.exe` 是 WPF 客户端，`vps-service.exe` 是控制服务，`m0-lock.exe` 负责 WFP 与本地离线恢复。窗口启动时只查询本机状态管道。没有服务时显示状态未知，并禁用操作。模拟测试不调用 Windows 网络管理入口。
 
+点击 **VPS 连接配置** 可填写并校验 WireGuard 对端、隧道地址、DNS 和出口探针。直接运行构建产物可试填和做格式校验。
+
 ## 专用测试机部署
 
 1. 准备 Windows 11 24H2 x64、.NET Framework 4.8 或更新版本、可观测的有线和 Wi-Fi 静态 IPv4 链路、本地管理员和恢复介质。当前候选面向宿主机和专用 Wintun。DHCP、桥接虚拟机、WSL、Docker 和第三方 VPN 需另外验证。M0 状态服务与本服务共用 WFP 策略归属，验收时只运行当前版本。导出诊断需要 Node.js 22+。
 2. 参照 [M0 构建说明](../m0/README.md) 准备 x64 的 wireguard-go `0.0.20250522` 和 Wintun `0.14.1`。记录源码提交和编译器，核对上游签名和二进制哈希，再按下列命令装配候选包。版本号已存在时，复用该版本原产物。在测试机执行安装脚本前，通过独立渠道核对 ZIP、manifest 和脚本的 SHA-256。当前代码未签名。
 
    ```powershell
-   .\client\pack.ps1 -Version 0.1.0 -WireGuard $wgExe -WireGuardSha256 $wgHash -Wintun $dll -WintunSha256 $dllHash -Notices $licensesDir -BuildInfo $buildInfo
+   .\client\pack.ps1 -Version 0.1.1 -WireGuard $wgExe -WireGuardSha256 $wgHash -Wintun $dll -WintunSha256 $dllHash -Notices $licensesDir -BuildInfo $buildInfo
    ```
 
-3. 复制 [配置模板](./profile.example.json)，填写经独立渠道核对的 VPS 公钥、固定入口、批准出口、隧道地址、隧道 DNS、探针 URL。仅 IPv4 留空 IPv6 字段，双栈填写 `Address6`、`Probe6`、`Exit6`。各 HTTPS URL 由独立接收端提供证书并返回单个纯文本公网 IP。配置录入时通过安全提示输入私钥，保留的只有受访问控制保护的 DPAPI 密文。
+3. 在专用测试机上，从已安装的客户端打开 **VPS 连接配置** 并授权管理员窗口。停止控制服务并确认保护已解除后，再保存配置。填写经独立渠道核对的 VPS 公钥、固定入口、批准出口、隧道地址、隧道 DNS 和探针 URL。仅 IPv4 可将 IPv6 三项留空。独立接收端的 HTTPS 探针应返回单个纯文本公网 IP。首次保存需在独立的掩码输入框录入 Windows 端 WireGuard 私钥。已配置时留空可保留私钥，磁盘只保存受访问控制保护的 DPAPI 密文。也可使用 [配置模板](./profile.example.json) 和下列命令行导入方式。
 
    ```powershell
-   .\deploy.ps1 -Action install -Version 0.1.0 -ManifestSha256 $manifestHash
-   $installed = Join-Path $env:ProgramFiles 'vpstoClaude\0.1.0'
+   .\deploy.ps1 -Action install -Version 0.1.1 -ManifestSha256 $manifestHash
+   $installed = Join-Path $env:ProgramFiles 'vpstoClaude\0.1.1'
    .\deploy.ps1 -Action profile -InstalledDirectory $installed -Profile $profileJson
    Start-Service vpstoClaudeClient
    ```

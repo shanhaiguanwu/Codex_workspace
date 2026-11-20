@@ -15,7 +15,8 @@ namespace VpsClient
         readonly TextBlock details = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 20) };
         readonly Button enable = new Button { Content = "启用保护" }, connect = new Button { Content = "连接" },
                         disconnect = new Button { Content = "断开" }, recover = new Button { Content = "解除保护" },
-                        export = new Button { Content = "导出 MyIP 诊断" };
+                        export = new Button { Content = "导出 MyIP 诊断" },
+                        configuration = new Button { Content = "VPS 连接配置" };
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         Snapshot state;
         bool polling, exporting, closed;
@@ -34,7 +35,7 @@ namespace VpsClient
             panel.Children.Add(heading);
             panel.Children.Add(details);
             var actions = new WrapPanel();
-            foreach (var button in new[] { enable, connect, disconnect, recover, export })
+            foreach (var button in new[] { configuration, enable, connect, disconnect, recover, export })
             {
                 button.Padding = new Thickness(10, 6, 10, 6);
                 button.Margin = new Thickness(0, 0, 8, 8);
@@ -42,6 +43,7 @@ namespace VpsClient
             }
             panel.Children.Add(actions);
             Content = panel;
+            configuration.Click += (_, args) => OpenConfiguration();
             enable.Click += (_, args) => Act("lock", "启用后，普通网络直连会被阻断，远程管理可能中断。继续？");
             connect.Click += (_, args) => Act("connect", null);
             disconnect.Click += (_, args) => Act("disconnect", null);
@@ -149,6 +151,36 @@ namespace VpsClient
             }
         }
 
+        void OpenConfiguration()
+        {
+            string directory = AppDomain.CurrentDomain.BaseDirectory;
+            try
+            {
+                if (ConfigurationWindow.IsInstalledLocation(directory))
+                {
+                    if (ConfigurationWindow.IsAdministrator())
+                    {
+                        var editor = ConfigurationWindow.OpenInstalled(directory);
+                        editor.Owner = this;
+                        editor.ShowDialog();
+                        return;
+                    }
+                    string self = Process.GetCurrentProcess().MainModule.FileName;
+                    using (Process.Start(new ProcessStartInfo(self, "--configure") { UseShellExecute = true, Verb = "runas" })) {}
+                    return;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                if (error.NativeErrorCode != 1223) MessageBox.Show(this, "无法打开管理员配置窗口。", Title);
+            }
+            catch (Exception)
+            {
+                MessageBox.Show(this, "无法读取已安装的配置。请从当前安装版本打开。", Title);
+            }
+            new ConfigurationWindow(null, false, null) { Owner = this }.ShowDialog();
+        }
+
         async Task Export()
         {
             if (!export.IsEnabled || state == null) return;
@@ -199,6 +231,20 @@ namespace VpsClient
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--configure")
+            {
+                try
+                {
+                    var editor = ConfigurationWindow.OpenInstalled(AppDomain.CurrentDomain.BaseDirectory);
+                    editor.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    new Application().Run(editor);
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show("无法打开管理员配置。请从当前安装版本启动，并检查受保护的配置目录。", "vpstoClaude");
+                }
+                return;
+            }
             if (args.Length == 4 && args[0] == "--operation")
             {
                 var reply = Protocol.Send(args[1], args[2], args[3]);

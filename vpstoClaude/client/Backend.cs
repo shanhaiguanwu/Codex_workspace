@@ -116,7 +116,7 @@ namespace VpsClient
 
         public static string Quote(string text) { return "\"" + text + "\""; }
 
-        static string Run(string path, string arguments, string stage, CancellationToken stop, int seconds = 8)
+        internal static string Run(string path, string arguments, string stage, CancellationToken stop, int seconds = 8)
         {
             var start = new ProcessStartInfo(path, arguments) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
