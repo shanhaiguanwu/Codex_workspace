@@ -1,0 +1,469 @@
+"""Compose one Markdown source from recognised layout.
+
+The generator is deliberately conservative: it never invents content, keeps the
+original reading order, and reports anything it could not verify so the caller
+can hold back copying and export instead of shipping a broken document.
+"""
+import io
+import json
+import re
+import sys
+
+MAX_SOURCE = 2_000_000
+UNCLEAR = "[辨认不清]"
+FIGURE_LINK = "![图示](figure-{0:02d}.png)"
+COLUMN_GAP = 1.8
+COLUMN_ALIGN = 1.2
+JOIN_GAP = 1.4
+CJK_GAP_RATIO = .8
+FORMULA_JOIN = .8
+CJK_FIRST, CJK_LAST = chr(0x3400), chr(0x9fff)
+GREEK_FIRST, GREEK_LAST = chr(0x391), chr(0x3c9)
+MATH_MARKS = "=≈≠≤≥±×÷∑∫√∂∞°′″→←↔"
+BT = chr(96)
+MARKDOWN_MARKS = ("\\", "*", "_", BT)
+NUMBER_TAG = re.compile("^[（(]\\s*(\\d+(?:\\s*[-–—.]\\s*\\d+)*)\\s*[)）]$")
+INLINE_FORMULA = re.compile(
+    "(?<![A-Za-z0-9_])"
+    "([A-Za-z" + GREEK_FIRST + "-" + GREEK_LAST + "][A-Za-z0-9_^{}]*\\s*[=<>±×÷≤≥≈]\\s*"
+    "[A-Za-z0-9_^{}.+\\-]*[A-Za-z0-9_}])"
+    "(?![A-Za-z0-9_])")
+HTML_TAG = re.compile("<(?=[A-Za-z/!])")
+
+
+CJK_PUNCT = "，。；、！？：（）《》【】「」『』—…·“”‘’％＆"
+
+def is_cjk(char):
+    """Treat CJK punctuation as CJK, so a line break never inserts a space there."""
+    return bool(char) and (CJK_FIRST <= char <= CJK_LAST or char in CJK_PUNCT)
+
+
+def line_units(spans):
+    """Group spans into visual lines, keeping left-to-right order."""
+    units = []
+    for span in spans:
+        box = span.get("box") or []
+        if len(box) != 4:
+            continue
+        try:
+            x, y, w, h = [float(value) for value in box]
+        except (TypeError, ValueError):
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        center = y + h / 2.0
+        for unit in units:
+            if abs(center - unit["center"]) <= min(h, unit["height"]) * .55:
+                unit["spans"].append(span)
+                unit["x0"], unit["x1"] = min(unit["x0"], x), max(unit["x1"], x + w)
+                unit["y0"], unit["y1"] = min(unit["y0"], y), max(unit["y1"], y + h)
+                break
+        else:
+            units.append({"center": center, "height": h, "spans": [span],
+                          "x0": x, "x1": x + w, "y0": y, "y1": y + h})
+    for unit in units:
+        unit["spans"].sort(key=lambda item: float(item["box"][0]))
+    units.sort(key=lambda item: (round(item["y0"], 4), item["x0"]))
+    return units
+
+
+def em_size(units, height):
+    """Approximate one em in normalised page units from the recognised glyph boxes."""
+    heights = sorted(unit["height"] for unit in units
+                     if any(str(span.get("text", "")).strip() for span in unit["spans"]))
+    if not heights:
+        return 1.0 / max(1, height)
+    return max(1e-4, heights[len(heights) // 2])
+
+
+def cell_groups(unit, em):
+    """Split one visual line at wide horizontal gaps; a gap means separate cells."""
+    groups, current, previous = [], [], None
+    for span in unit["spans"]:
+        x, w = float(span["box"][0]), float(span["box"][2])
+        if previous is not None and x - previous > em * COLUMN_GAP:
+            groups.append(current)
+            current = []
+        current.append(span)
+        previous = x + w
+    if current:
+        groups.append(current)
+    return groups
+
+
+def group_text(spans, em):
+    parts, previous = [], None
+    for span in spans:
+        piece = str(span.get("text", ""))
+        if not piece:
+            continue
+        if previous is not None:
+            gap = float(span["box"][0]) - previous
+            tail = parts[-1][-1:] if parts else ""
+            # A wide gap between CJK spans is a real word gap; a narrow one is letter spacing.
+            if is_cjk(tail) and is_cjk(piece[:1]):
+                if gap > em * CJK_GAP_RATIO:
+                    parts.append(" ")
+            elif gap > em * .3:
+                parts.append(" ")
+        parts.append(piece)
+        previous = float(span["box"][0]) + float(span["box"][2])
+    return "".join(parts).strip()
+
+
+def share_anchors(groups, anchors, em):
+    """A table row must line up with at least two of the columns already found."""
+    matched = 0
+    for anchor in anchors:
+        if any(abs(float(group[0]["box"][0]) - anchor) <= em * COLUMN_ALIGN for group in groups):
+            matched += 1
+    return matched >= 2
+
+
+def build_tables(units, em):
+    """Collect tables: aligned runs of at least two lines that each hold two or more cells.
+
+    A wide gap alone is not enough. Prose with spaced-out columns and a centred
+    formula both look like two cells, so rows must also share column positions.
+    """
+    tables, index = [], 0
+    while index < len(units):
+        first = cell_groups(units[index], em)
+        if len(first) < 2 or formula_like(group_text(units[index]["spans"], em)):
+            index += 1
+            continue
+        anchors = [float(group[0]["box"][0]) for group in first]
+        lines, members = [first], [units[index]]
+        while index + len(lines) < len(units):
+            unit = units[index + len(lines)]
+            groups = cell_groups(unit, em)
+            if (len(groups) < 2 or formula_like(group_text(unit["spans"], em))
+                    or not share_anchors(groups, anchors, em)):
+                break
+            lines.append(groups)
+            members.append(unit)
+            for group in groups:
+                left = float(group[0]["box"][0])
+                if not any(abs(left - anchor) <= em * COLUMN_ALIGN for anchor in anchors):
+                    anchors.append(left)
+            anchors.sort()
+        if len(lines) >= 2:
+            tables.append({"lines": lines, "units": members, "anchors": anchors})
+        index += len(lines)
+    return tables
+
+
+def table_html(table, anchors, em):
+    """Render a table, keeping empty cells, column order and original merges."""
+    output = ["<table>"]
+    for line in table["lines"]:
+        cells = [""] * len(anchors)
+        spans = [1] * len(anchors)
+        for group in line:
+            left = float(group[0]["box"][0])
+            right = float(group[-1]["box"][0]) + float(group[-1]["box"][2])
+            slot = min(range(len(anchors)), key=lambda index: abs(anchors[index] - left))
+            text = group_text(group, em)
+            if cells[slot]:
+                cells[slot] += " " + text
+                continue
+            cells[slot] = text
+            # The box the recogniser reports is the merge evidence, not the last glyph.
+            box = group[0].get("bbox")
+            if isinstance(box, (list, tuple)) and len(box) == 4:
+                right = max(right, float(box[0]) + float(box[2]))
+            span = 1
+            while slot + span < len(anchors) and right > anchors[slot + span] + em * COLUMN_ALIGN:
+                span += 1
+            spans[slot] = span
+        parts = []
+        for slot, text in enumerate(cells):
+            if not text and spans[slot] == 1 and any(spans[earlier] > 1 for earlier in range(slot)):
+                continue
+            merge = "" if spans[slot] == 1 else ' colspan="' + str(spans[slot]) + '"'
+            parts.append("<td" + merge + ">" + escape_html(text) + "</td>")
+        output.append("  <tr>" + "".join(parts) + "</tr>")
+    output.append("</table>")
+    return "\n".join(output)
+
+
+def escape_html(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def escape_text(text):
+    """Escape the Markdown characters that would otherwise change the meaning."""
+    text = HTML_TAG.sub("&lt;", text)
+    output = []
+    for char in text:
+        if char in MARKDOWN_MARKS:
+            output.append("\\" + char)
+        else:
+            output.append(char)
+    return "".join(output)
+
+
+def inline_formulas(text):
+    """Wrap verifiable inline formulas; sample ids such as A_01 stay literal."""
+    pieces, position = [], 0
+    for match in INLINE_FORMULA.finditer(text):
+        pieces.append(escape_text(text[position:match.start()]))
+        pieces.append("$" + match.group(1).strip().replace("$", "\\$") + "$")
+        position = match.end()
+    pieces.append(escape_text(text[position:]))
+    return "".join(pieces)
+
+
+def formula_like(text):
+    """A display formula: operator marks, almost no prose, no Chinese wording."""
+    if not any(mark in text for mark in MATH_MARKS):
+        return False
+    if sum(1 for char in text if CJK_FIRST <= char <= CJK_LAST) > 2:
+        return False
+    letters = sum(1 for char in text if char.isascii() and char.isalpha())
+    return letters <= max(4, len(text) * .6)
+
+
+def split_tag(cells):
+    """Detach a trailing (1-42) equation number from the rightmost cell."""
+    if len(cells) < 2:
+        return cells, None
+    match = NUMBER_TAG.match(cells[-1].strip())
+    if not match:
+        return cells, None
+    return cells[:-1], re.sub("\\s+", "", match.group(1))
+
+
+def formula_block(lines, tag):
+    """One display formula; several recognised lines stay in one block."""
+    body = []
+    for text in lines:
+        escaped = text
+        for mark in "\\{}&%#$":
+            escaped = escaped.replace(mark, "\\" + mark)
+        body.append(escaped)
+    joined = " \\\\\n".join(body)
+    if tag:
+        joined = joined + " \\tag{" + tag + "}"
+    return "$$\n" + joined + "\n$$"
+
+
+def unclear_marks(image, unit, em, width, height):
+    """Mark unread areas: ink inside a text line that no recognised span covers."""
+    try:
+        import numpy as np
+    except ImportError:
+        return []
+    # Unread ink usually sits just past the recognised words, so widen the band.
+    margin = max(em * 2, .02)
+    left = max(0, int((unit["x0"] - margin) * width))
+    right = min(width, int((unit["x1"] + margin) * width) + 1)
+    top = max(0, int(unit["y0"] * height))
+    bottom = min(height, int(unit["y1"] * height) + 1)
+    if right - left < 8 or bottom - top < 4:
+        return []
+    try:
+        with image.crop((left, top, right, bottom)) as window:
+            columns = np.asarray(window.convert("L"))
+    except Exception:
+        return []
+    if columns.size == 0:
+        return []
+    ink = (columns < 200).any(axis=0)
+    covered = np.zeros(ink.shape, dtype=bool)
+    for span in unit["spans"]:
+        start = max(0, int(float(span["box"][0]) * width) - left - 2)
+        stop = min(ink.size, int((float(span["box"][0]) + float(span["box"][2])) * width) - left + 3)
+        covered[start:stop] = True
+    needed = max(4, int(em * width * .6))
+    gaps, run = 0, 0
+    for flagged, inked in zip(covered, ink):
+        if inked and not flagged:
+            run += 1
+        else:
+            if run >= needed:
+                gaps += 1
+            run = 0
+    if run >= needed:
+        gaps += 1
+    return [UNCLEAR] * min(4, gaps)
+
+
+def block_text(unit, em, image, width, height):
+    """Render one non-table line: inline formulas, plus marks for unread areas."""
+    text = inline_formulas(group_text(unit["spans"], em))
+    for mark in unclear_marks(image, unit, em, width, height):
+        text += " " + mark
+    return text
+
+
+def build(image, spans, figures=None, ocr=False):
+    """Compose the Markdown source for one page or image."""
+    width, height = image.size
+    spans = spans or []
+    units = line_units(spans)
+    if figures is None:
+        try:
+            from reflow_preview import detected_figures
+            figures = detected_figures(image, spans)
+        except Exception:
+            figures = []
+    em = em_size(units, height)
+    tables = build_tables(units, em)
+    in_table = set()
+    for table in tables:
+        for unit in table["units"]:
+            in_table.add(id(unit))
+    places = [{"y": float(table["units"][0]["y0"]), "kind": "table", "table": table}
+              for table in tables]
+    for unit in units:
+        if id(unit) not in in_table:
+            places.append({"y": float(unit["y0"]), "kind": "line", "unit": unit})
+    for box in figures or []:
+        places.append({"y": float(box[1]), "kind": "figure"})
+    places.sort(key=lambda place: place["y"])
+
+    blocks, figure_number = [], 0
+    paragraph = None
+    for place in places:
+        if place["kind"] == "figure":
+            if paragraph is not None:
+                blocks.append(paragraph)
+                paragraph = None
+            figure_number += 1
+            blocks.append({"kind": "figure", "text": FIGURE_LINK.format(figure_number)})
+            continue
+        if place["kind"] == "table":
+            if paragraph is not None:
+                blocks.append(paragraph)
+                paragraph = None
+            blocks.append({"kind": "table",
+                           "text": table_html(place["table"], place["table"]["anchors"], em)})
+            continue
+        unit = place["unit"]
+        cells, tag = split_tag([group_text(group, em) for group in cell_groups(unit, em)])
+        joined = " ".join(cell for cell in cells if cell).strip()
+        if not joined:
+            continue
+        if formula_like(joined):
+            if paragraph is not None:
+                blocks.append(paragraph)
+                paragraph = None
+            # Lines of one display formula must stay in a single $$ block.
+            previous = blocks[-1] if blocks else None
+            if (previous is not None and previous["kind"] == "formula"
+                    and not tag and float(unit["y0"]) - previous["bottom"] < em * FORMULA_JOIN):
+                previous["lines"].append(joined)
+                previous["text"] = formula_block(previous["lines"], previous["tag"])
+                previous["bottom"] = float(unit["y1"])
+                continue
+            blocks.append({"kind": "formula", "text": formula_block([joined], tag),
+                           "lines": [joined], "tag": tag, "bottom": float(unit["y1"]),
+                           "tagged": bool(tag)})
+            continue
+        text = block_text(unit, em, image, width, height)
+        if paragraph is not None and float(unit["y0"]) - paragraph["bottom"] < em * JOIN_GAP:
+            separator = "" if (is_cjk(paragraph["text"][-1:]) and is_cjk(text[:1])) else " "
+            paragraph["text"] += separator + text
+            paragraph["bottom"] = float(unit["y1"])
+            continue
+        if paragraph is not None:
+            blocks.append(paragraph)
+        paragraph = {"kind": "paragraph", "text": text,
+                     "y0": float(unit["y0"]), "bottom": float(unit["y1"])}
+    if paragraph is not None:
+        blocks.append(paragraph)
+
+    body = "\n\n".join(block["text"] for block in blocks).strip()
+    blocking = []
+    if len(body) > MAX_SOURCE:
+        body = body[:MAX_SOURCE]
+        blocking.append("转换结果超过 " + str(MAX_SOURCE) + " 字符，已截断，请缩小选区后重试。")
+    source = (body + "\n") if body else ""
+    for problem in validate(source):
+        if problem not in blocking:
+            blocking.append(problem)
+    notes = []
+    if UNCLEAR in source:
+        notes.append(u"源文中有辨认不清的位置，已用 " + UNCLEAR + " 保留，请对照原图校正。")
+    if any(block["kind"] == "formula" for block in blocks):
+        notes.append(u"公式按识别文字原样输出，请对照原图核对结构与编号。")
+    return {"markdown": source, "problems": notes, "blocking": blocking,
+            "complete": not blocking, "figures": source.count("![图示]"),
+            "tables": len(tables), "unclear": source.count(UNCLEAR)}
+
+
+def validate(source):
+    """Check that the source is well formed enough to copy and export."""
+    if not source.strip():
+        return [u"没有可输出的内容。"]
+    problems = []
+    stripped = re.sub("\\$\\$.*?\\$\\$", "", source, flags=re.S)
+    if source.count("$$") % 2:
+        problems.append(u"公式块 $$ 未闭合。")
+    if len(re.findall("(?<!\\\\)\\$", stripped)) % 2:
+        problems.append(u"行内公式 $ 未闭合。")
+    if source.count("<table>") != source.count("</table>"):
+        problems.append(u"表格标签 <table> 与 </table> 数量不一致。")
+    for match in re.finditer("<table>(.*?)</table>", source, flags=re.S):
+        widths = set()
+        for row in re.findall("<tr>(.*?)</tr>", match.group(1), flags=re.S):
+            merged, count = 0, 0
+            for attributes in re.findall("<t[dh]([^>]*)>", row):
+                span = re.search('colspan="(\\d+)"', attributes)
+                merged += int(span.group(1)) if span else 1
+                count += 1
+            widths.add(merged if count else -1)
+        if -1 in widths:
+            problems.append(u"表格存在空行。")
+        elif len(widths) > 1:
+            problems.append(u"表格各行的列数不一致。")
+    numbers = [int(value) for value in re.findall("figure-(\\d+)\\.png", source)]
+    if numbers != list(range(1, len(numbers) + 1)):
+        problems.append(u"插图编号不连续。")
+    return problems
+
+
+def from_blocks(payload):
+    """Build from an already recognised layout; used by tests and by preview tasks."""
+    from PIL import Image
+    width = int(payload.get("width") or 1000)
+    height = int(payload.get("height") or 1000)
+    with Image.new("L", (width, height), 255) as blank:
+        return build(blank, payload.get("spans") or [], payload.get("figures") or [],
+                     bool(payload.get("ocr")))
+
+
+def screenshot_markdown(data):
+    """Recognise a screenshot and compose its Markdown source."""
+    from PIL import Image
+    import ocr_preview
+    with Image.open(io.BytesIO(data), formats=("PNG",)) as image:
+        with image.convert("RGB") as sample:
+            layout = ocr_preview.recognize_screenshot(sample)
+            try:
+                from reflow_preview import detected_figures
+                figures = detected_figures(sample, layout["spans"])
+            except Exception:
+                figures = []
+            return build(sample, layout["spans"], figures)
+
+
+def page_markdown(image, spans, figures=None):
+    """Entry point used by worker.py for a rendered PDF page or an image file."""
+    return build(image, spans, figures)
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["--screenshot"]:
+            limit = 192 * 1024 * 1024
+            raw = sys.stdin.buffer.read(limit + 1)
+            if len(raw) > limit:
+                raise ValueError("screenshot too large")
+            print(json.dumps(screenshot_markdown(raw), ensure_ascii=True))
+        else:
+            print(json.dumps(from_blocks(json.loads(sys.stdin.read().decode("utf-8"))),
+                             ensure_ascii=True))
+    except Exception:
+        sys.exit(1)

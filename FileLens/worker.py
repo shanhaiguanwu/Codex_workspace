@@ -219,7 +219,35 @@ def pdf_text_spans(textpage, page, bitmap):
     return spans
 
 
+def add_markdown(image, result):
+    """Compose the Markdown source from the very layout used by the preview."""
+    try:
+        from markdown_preview import page_markdown
+        # Detector geometry is only valid on the preview-scale image.
+        scale = min(1.0, 1600.0 / max(1, image.size[0], image.size[1]))
+        with image.resize((max(1, int(image.size[0]*scale)), max(1, int(image.size[1]*scale)))) as sample:
+            markdown = page_markdown(sample, result.get("text_spans") or [])
+        result["markdown"] = markdown["markdown"]
+        result["markdown_problems"] = markdown["problems"]
+        result["markdown_blocking"] = markdown["blocking"]
+        result["markdown_complete"] = markdown["complete"]
+        result["markdown_figures"] = markdown["figures"]
+        result["markdown_tables"] = markdown["tables"]
+        result["markdown_unclear"] = markdown["unclear"]
+    except Exception as exc:
+        # The visual preview must still work when only the Markdown step fails.
+        result["markdown"] = ""
+        result["markdown_problems"] = [str(exc)[:300] if isinstance(exc, RuntimeError) else "Markdown 转换暂不可用，请检查本地组件后重试。"]
+        result["markdown_blocking"] = ["Markdown 转换暂不可用，已保留原图和文字预览。"]
+        result["markdown_complete"] = False
+        result["markdown_figures"] = 0
+        result["markdown_tables"] = 0
+        result["markdown_unclear"] = 0
+
+
 def render_pdf(stream, page_number, result):
+    want_markdown = bool(result.get("want_markdown"))
+    result.pop("want_markdown", None)
     import pypdfium2 as pdfium
     # Parsing/rendering only: no form environment, script, external links or attachments.
     doc = pdfium.PdfDocument(stream)
@@ -264,6 +292,8 @@ def render_pdf(stream, page_number, result):
                             ocr_bitmap.close()
                     if result.get("text_spans"):
                         add_reflow(image, result, page, bitmap)
+                    if want_markdown:
+                        add_markdown(image, result)
             finally:
                 bitmap.close()
         finally:
@@ -277,6 +307,8 @@ def run(request):
     path = request["path"]
     page_number = int(request.get("page", 0))
     result = {"engine": "不可用", "preview": "", "page": 0, "pages": 0}
+    if request.get("markdown"):
+        result["want_markdown"] = True
     with open(path, "rb") as stream:
         size = os.fstat(stream.fileno()).st_size
         head = stream.read(16)
@@ -346,6 +378,8 @@ def run(request):
                         result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
                         if result.get("text_spans"):
                             add_reflow(displayed, result)
+                        if request.get("markdown"):
+                            add_markdown(displayed, result)
         elif kind in ("doc", "docx", "xls", "xlsx", "ppt", "pptx"):
             from office_preview import convert_office
             if kind == "docx":
@@ -391,8 +425,20 @@ def error_response(exc):
             "winerror": getattr(exc, "winerror", None) or 0}
 
 
+def read_request():
+    # A redirected pipe may carry a BOM; strip it before parsing.
+    text = sys.stdin.buffer.read().decode("utf-8-sig")
+    return json.loads(text)
+
+
 if __name__ == "__main__":
     try:
-        print(json.dumps(run(json.load(sys.stdin)), ensure_ascii=True))
+        if sys.argv[1:] == ["--markdown"]:
+            # Convert an already rendered page, addressed by file and page number.
+            request = read_request()
+            request["markdown"] = True
+            print(json.dumps(run(request), ensure_ascii=True))
+        else:
+            print(json.dumps(run(read_request()), ensure_ascii=True))
     except Exception as exc:
         print(json.dumps(error_response(exc), ensure_ascii=True))

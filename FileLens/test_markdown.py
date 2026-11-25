@@ -1,0 +1,198 @@
+# -*- coding: utf-8 -*-
+"""Regression for the Markdown source generator."""
+import io
+import json
+import unittest
+
+from PIL import Image
+
+import markdown_preview as markdown
+
+WIDTH, HEIGHT = 1000, 1000
+
+
+def span(text, x, y, w=.04, h=.02, before=""):
+    return {"text": text, "before": before, "line": 0, "box": [x, y, w, h]}
+
+
+def line(pairs, y, width=.04, height=.02):
+    """Lay out one visual line; each entry is (text, left[, width])."""
+    items = []
+    for entry in pairs:
+        text, x = entry[0], entry[1]
+        items.append(span(text, x, y, entry[2] if len(entry) > 2 else width, height))
+    return items
+
+
+def compose(spans, figures=None, image=None):
+    with Image.open(io.BytesIO()) if False else Image.new("L", (WIDTH, HEIGHT), 255) as blank:
+        return markdown.build(image or blank, spans, figures or [])
+
+
+class StructureTests(unittest.TestCase):
+    def test_body_starts_directly_without_fence(self):
+        result = compose(line([("第一章", .05), ("基本关系", .12)], .04))
+        source = result["markdown"]
+        self.assertTrue(source.startswith("第一章"))
+        self.assertNotIn("```", source)
+        self.assertTrue(source.endswith("\n"))
+        self.assertNotIn("\r", source)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["blocking"], [])
+
+    def test_paragraph_lines_join_and_blank_line_separates(self):
+        spans = line([("第一段前半句，", .05)], .10) + line([("后半句结束。", .05)], .13)
+        spans += line([("第二段另起。", .05)], .40)
+        source = compose(spans)["markdown"]
+        self.assertIn("第一段前半句，后半句结束。", source)
+        self.assertIn("\n\n第二段另起。", source)
+
+    def test_underscore_escape_but_latex_keeps_semantics(self):
+        spans = line([("编号", .05), ("A_01", .09), ("，", .13)], .10)
+        spans += line([("公式为", .05), ("x = y_1", .10), ("。", .16)], .13)
+        source = compose(spans)["markdown"]
+        self.assertIn("A\\_01", source)
+        self.assertIn("$x = y_1$", source)
+
+
+class FormulaTests(unittest.TestCase):
+    def test_tagged_display_formula(self):
+        spans = line([("U = 2u + v", .10, .10)], .20) + line([("(1-42)", .62, .05)], .20)
+        spans = pad(spans)
+        source = compose(spans)["markdown"]
+        self.assertIn("$$\nU = 2u + v \\tag{1-42}\n$$", source)
+
+    def test_untagged_formula_has_no_tag(self):
+        spans = pad(line([("x_1 + x_2 = 3", .10, .10)], .20))
+        source = compose(spans)["markdown"]
+        self.assertIn("$$\nx_1 + x_2 = 3\n$$", source)
+        self.assertNotIn("\\tag", source)
+
+    def test_formula_lines_of_one_block_stay_together(self):
+        spans = pad(line([("U = 2u + v", .10, .10)], .20) + line([("V = u + 2v", .10, .10)], .225))
+        source = compose(spans)["markdown"]
+        self.assertIn("U = 2u + v \\\\\nV = u + 2v", source)
+        self.assertEqual(source.count("$$"), 2)
+
+    def test_chinese_prose_with_operator_is_not_a_formula(self):
+        spans = pad(line([("温度为 t = 25 摄氏度时读数稳定", .05, .30)], .20))
+        source = compose(spans)["markdown"]
+        self.assertNotIn("$$", source)
+        self.assertIn("温度为", source)
+
+
+def pad(spans):
+    """Keep a single line from being mistaken for a one-row table."""
+    return spans
+
+
+class TableTests(unittest.TestCase):
+    def rows(self, cells, top=.42, step=.035):
+        spans = []
+        for index, row in enumerate(cells):
+            y = top + index * step
+            for column, text in enumerate(row):
+                if text:
+                    spans.append(span(text, .08 + column * .22, y, .07, .02))
+        return spans
+
+    def test_table_keeps_empty_cells_and_column_order(self):
+        spans = self.rows([["样品", "数值", "备注"], ["A_01", "12", "甲"], ["B_02", "", "乙"]])
+        result = compose(spans)
+        source = result["markdown"]
+        self.assertIn("<table>", source)
+        self.assertIn("<tr><td>样品</td><td>数值</td><td>备注</td></tr>", source)
+        self.assertIn("<tr><td>B_02</td><td></td><td>乙</td></tr>", source)
+        self.assertEqual(result["tables"], 1)
+        self.assertTrue(result["complete"])
+
+    def test_prose_with_wide_gaps_is_not_a_table(self):
+        spans = line([("左栏文字", .05), ("右栏文字", .45, .10)], .40)
+        spans += line([("另一行", .05), ("对齐不同", .60, .10)], .44)
+        source = compose(spans)["markdown"]
+        self.assertNotIn("<table>", source)
+
+    def test_single_row_is_not_a_table(self):
+        spans = line([("甲", .05), ("乙", .45, .10)], .40)
+        self.assertNotIn("<table>", compose(spans)["markdown"])
+
+    def test_cell_content_is_escaped(self):
+        spans = self.rows([["a<b", "1", "x"], ["c&d", "2", "y"], ["e>f", "3", "z"]])
+        source = compose(spans)["markdown"]
+        self.assertIn("a&lt;b", source)
+        self.assertIn("c&amp;d", source)
+        self.assertIn("e&gt;f", source)
+
+    def test_merged_cell_uses_colspan(self):
+        spans = self.rows([["标题", "", "尾"], ["甲", "乙", "丙"], ["丁", "戊", "己"]])
+        # A merged cell reports one box spanning two columns.
+        for item in spans:
+            if item["text"] == "标题":
+                item["bbox"] = [item["box"][0], item["box"][1], .30, item["box"][3]]
+        source = compose(spans)["markdown"]
+        self.assertIn('colspan="2"', source)
+        self.assertTrue(compose(spans)["complete"])
+
+
+class FigureTests(unittest.TestCase):
+    def test_figure_placeholders_are_numbered_in_order(self):
+        spans = line([("正文", .05)], .10) + line([("后文", .05)], .70)
+        result = compose(spans, [[.05, .40, .30, .15], [.05, .85, .30, .10]])
+        source = result["markdown"]
+        self.assertLess(source.index("![图示](figure-01.png)"), source.index("![图示](figure-02.png)"))
+        self.assertEqual(result["figures"], 2)
+        self.assertTrue(result["complete"])
+
+
+class ValidationTests(unittest.TestCase):
+    def test_unclosed_formula_blocks_output(self):
+        self.assertIn("公式块 $$ 未闭合。", markdown.validate("$$\nx = 1\n"))
+
+    def test_unclosed_inline_formula_blocks_output(self):
+        self.assertIn("行内公式 $ 未闭合。", markdown.validate("正文 $x = 1"))
+
+    def test_unbalanced_table_tags_block_output(self):
+        self.assertIn("表格标签 <table> 与 </table> 数量不一致。",
+                      markdown.validate("<table>\n<tr><td>a</td></tr>"))
+
+    def test_ragged_table_blocks_output(self):
+        source = "<table>\n  <tr><td>a</td><td>b</td></tr>\n  <tr><td>c</td></tr>\n</table>\n"
+        self.assertIn("表格各行的列数不一致。", markdown.validate(source))
+
+    def test_colspan_counts_as_columns(self):
+        source = ('<table>\n  <tr><td colspan="2">a</td></tr>\n'
+                  '  <tr><td>b</td><td>c</td></tr>\n</table>\n')
+        self.assertEqual(markdown.validate(source), [])
+
+    def test_figure_numbering_gap_blocks_output(self):
+        self.assertIn("插图编号不连续。", markdown.validate("![图示](figure-02.png)\n"))
+
+    def test_empty_page_reports_no_content(self):
+        result = compose([])
+        self.assertFalse(result["complete"])
+        self.assertIn("没有可输出的内容。", result["blocking"])
+        self.assertEqual(result["markdown"], "")
+
+    def test_unclear_area_is_marked(self):
+        with Image.new("L", (WIDTH, HEIGHT), 255) as image:
+            for x in range(50, 250):
+                for y in range(100, 118):
+                    image.putpixel((x, y), 0)
+            result = markdown.build(image, [span("已知文字", .06, .10, .02, .018)], [])
+        self.assertIn("[辨认不清]", result["markdown"])
+        self.assertTrue(any("辨认不清" in problem for problem in result["problems"]))
+        self.assertTrue(result["complete"])
+
+
+class CommandLineTests(unittest.TestCase):
+    def test_blocks_request_matches_csharp_contract(self):
+        request = {"width": WIDTH, "height": HEIGHT,
+                   "spans": line([("命令行请求", .05)], .10)}
+        result = markdown.from_blocks(request)
+        for key in ("markdown", "problems", "blocking", "complete", "figures", "tables", "unclear"):
+            self.assertIn(key, result)
+        self.assertIn("命令行请求", result["markdown"])
+
+
+if __name__ == "__main__":
+    unittest.main()
