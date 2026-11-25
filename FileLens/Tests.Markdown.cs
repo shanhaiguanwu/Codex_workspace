@@ -121,6 +121,19 @@ class MarkdownTests {
      var editing=(TextBox)Field(window,"editing");
      editing.Text=body.Replace("样品","样本");
      Check(Export(window,Path.Combine(temporary,"校正.md")).Contains("样本编号"),"Edited text is exported");
+     string ion="离子为 $\\mathrm{Fe}^{3+}$。";
+     editing.Text=ion;
+     Check(Export(window,saved)==ion,"CH-12 exports the corrected charge");
+     editing.Text=ion.Replace("3+}","3+");
+     Check(!((Button)Field(window,"copySource")).Enabled&&!((Button)Field(window,"exportSource")).Enabled,
+       "CH-12 blocks copying and saving when a brace is missing");
+     Check(window.StatusText.Contains("第 1 行")&&window.StatusText.Contains("花括号"),"CH-12 identifies the formula line");
+     object[] invalidSave={saved,null};
+     Check(!window.CopySource()&&!(bool)Call(window,"SaveSource",invalidSave)&&File.ReadAllText(saved)==ion,
+       "CH-12 leaves the existing export and clipboard untouched");
+     editing.Text=ion;
+     Check(((Button)Field(window,"copySource")).Enabled&&((Button)Field(window,"exportSource")).Enabled,
+       "CH-12 restores copying and saving after the brace is restored");
      using(var shot=new Bitmap(900,640)){window.DrawToBitmap(shot,new Rectangle(Point.Empty,new Size(900,640)));shot.Save("Assets/ui-markdown.png");}
     }
 

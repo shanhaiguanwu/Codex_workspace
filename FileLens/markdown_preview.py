@@ -23,11 +23,22 @@ MATH_MARKS = "=≈≠≤≥±×÷∑∫√∂∞°′″→←↔"
 BT = chr(96)
 MARKDOWN_MARKS = ("\\", "*", "_", BT)
 NUMBER_TAG = re.compile("^[（(]\\s*(\\d+(?:\\s*[-–—.]\\s*\\d+)*)\\s*[)）]$")
+SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉"
+SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+ION_TRANSLATION = str.maketrans(SUBSCRIPTS + SUPERSCRIPTS + "⁺⁻−", "0123456789" * 2 + "+--")
+ATOM = r"[A-Z][a-z]?"
+ION = (
+    r"(?<![A-Za-z0-9_])(?:(?P<flat_species>[A-Z][a-z])(?P<flat_charge>[0-9]+[⁺⁻+−-])"
+    rf"|(?P<species>(?:{ATOM}[0-9{SUBSCRIPTS}]*)+)"
+    rf"(?P<charge>[{SUPERSCRIPTS}]+[⁺⁻+−-]|[⁺⁻]))"
+    rf"(?![A-Za-z0-9_{SUPERSCRIPTS}{SUBSCRIPTS}⁺⁻+−-])")
 INLINE_FORMULA = re.compile(
+    ION + "|"
     "(?<![A-Za-z0-9_])"
-    "([A-Za-z" + GREEK_FIRST + "-" + GREEK_LAST + "][A-Za-z0-9_^{}]*\\s*[=<>±×÷≤≥≈]\\s*"
+    "(?P<equation>[A-Za-z" + GREEK_FIRST + "-" + GREEK_LAST + "][A-Za-z0-9_^{}]*\\s*[=<>±×÷≤≥≈]\\s*"
     "[A-Za-z0-9_^{}.+\\-]*[A-Za-z0-9_}])"
-    "(?![A-Za-z0-9_])")
+    f"(?![A-Za-z0-9_{SUPERSCRIPTS}{SUBSCRIPTS}⁺⁻])")
+FORMULA_TOKENS = re.compile(r"\\[\\${}]|\$\$|[${}]")
 HTML_TAG = re.compile("<(?=[A-Za-z/!])")
 
 
@@ -208,7 +219,16 @@ def inline_formulas(text):
     pieces, position = [], 0
     for match in INLINE_FORMULA.finditer(text):
         pieces.append(escape_text(text[position:match.start()]))
-        pieces.append("$" + match.group(1).strip().replace("$", "\\$") + "$")
+        equation = match["equation"]
+        if equation is None:
+            species = match["species"] or match["flat_species"]
+            charge = (match["charge"] or match["flat_charge"]).translate(ION_TRANSLATION)
+            # Keep atom counts separate from charge; OCR can return a plain subscript digit.
+            equation = re.sub(r"[0-9]+", lambda count: "_{" + count[0] + "}" if len(count[0]) > 1 else "_" + count[0],
+                              species.translate(ION_TRANSLATION))
+            equation = re.sub(r"[A-Za-z]+", lambda atoms: r"\mathrm{" + atoms[0] + "}", equation)
+            equation += "^{" + charge + "}"
+        pieces.append("$" + equation.strip().replace("$", "\\$") + "$")
         position = match.end()
     pieces.append(escape_text(text[position:]))
     return "".join(pieces)
@@ -393,16 +413,38 @@ def build(image, spans, figures=None, ocr=False):
             "tables": len(tables), "unclear": source.count(UNCLEAR)}
 
 
+def formula_problem(source):
+    delimiter, depth = "", 0
+    for match in FORMULA_TOKENS.finditer(source):
+        token = match[0]
+        if token.startswith("\\"):
+            continue
+        if token.startswith("$"):
+            if not delimiter:
+                delimiter = token
+            elif delimiter != token:
+                break
+            elif depth:
+                return "公式中的花括号不匹配。"
+            else:
+                delimiter = ""
+        elif delimiter:
+            depth += 1 if token == "{" else -1
+            if depth < 0:
+                return "公式中的花括号不匹配。"
+    if delimiter:
+        return "公式块 $$ 未闭合。" if delimiter == "$$" else "行内公式 $ 未闭合。"
+    return None
+
+
 def validate(source):
     """Check that the source is well formed enough to copy and export."""
     if not source.strip():
         return [u"没有可输出的内容。"]
     problems = []
-    stripped = re.sub("\\$\\$.*?\\$\\$", "", source, flags=re.S)
-    if source.count("$$") % 2:
-        problems.append(u"公式块 $$ 未闭合。")
-    if len(re.findall("(?<!\\\\)\\$", stripped)) % 2:
-        problems.append(u"行内公式 $ 未闭合。")
+    problem = formula_problem(source)
+    if problem:
+        problems.append(problem)
     if source.count("<table>") != source.count("</table>"):
         problems.append(u"表格标签 <table> 与 </table> 数量不一致。")
     for match in re.finditer("<table>(.*?)</table>", source, flags=re.S):

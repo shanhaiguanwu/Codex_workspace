@@ -657,6 +657,10 @@ namespace FileLens {
         CancellationTokenSource running;
         bool busy, blocked, closingWindow;
         string lastProblem = "";
+        string conversionStatus = "";
+        int formulaError = -1;
+        static readonly System.Text.RegularExpressions.Regex formulaTokens =
+            new System.Text.RegularExpressions.Regex(@"\\[\\${}]|\$\$|[${}]");
 
         // The same window serves screenshots and file previews: only the converter differs.
         public MarkdownWindow(Image image, string title, string suggestedName, Func<CancellationToken, Task<Dictionary<string, object>>> convert, IDisposable owned = null) {
@@ -688,7 +692,7 @@ namespace FileLens {
 
         internal void StartConversion() {
             if (busy) return;
-            busy = true; blocked = false; lastProblem = "";
+            busy = true; blocked = false; lastProblem = ""; formulaError = -1;
             copySource.Enabled = exportSource.Enabled = retry.Enabled = false;
             status.Text = "正在转换 Markdown…";
             var cancellation = new CancellationTokenSource(); running = cancellation;
@@ -721,14 +725,40 @@ namespace FileLens {
                 if (!String.IsNullOrEmpty(source)) editing.Text = source.Replace("\r\n", "\n");
                 status.Text = Describe(result, source);
             }
+            conversionStatus = status.Text;
             UpdateButtons();
+        }
+
+        // Match the formula tokens understood by markdown_preview.py.
+        static int InvalidFormulaOffset(string source) {
+            string delimiter = "";
+            int start = -1, depth = 0;
+            foreach (System.Text.RegularExpressions.Match match in formulaTokens.Matches(source)) {
+                string token = match.Value;
+                if (token[0] == '\\') continue;
+                if (token[0] == '$') {
+                    if (start < 0) { start = match.Index; delimiter = token; }
+                    else if (delimiter != token || depth != 0) return start;
+                    else start = -1;
+                } else if (start >= 0) {
+                    depth += token[0] == '{' ? 1 : -1;
+                    if (depth < 0) return start;
+                }
+            }
+            return start;
         }
 
         // Copy and export follow the same text, so both unlock together.
         void UpdateButtons() {
             bool ready = !busy && !blocked && !String.IsNullOrWhiteSpace(editing.Text);
-            copySource.Enabled = ready;
-            exportSource.Enabled = ready;
+            int previousError = formulaError;
+            formulaError = ready ? InvalidFormulaOffset(editing.Text) : -1;
+            if (formulaError >= 0)
+                status.Text = "未完成：第 " + (editing.GetLineFromCharIndex(formulaError) + 1) + " 行的公式定界符或花括号不匹配。";
+            else if (previousError >= 0 && !busy && !blocked)
+                status.Text = conversionStatus;
+            copySource.Enabled = ready && formulaError < 0;
+            exportSource.Enabled = copySource.Enabled;
             retry.Enabled = !busy;
         }
 
@@ -751,7 +781,7 @@ namespace FileLens {
             if (busy) { status.Text = "正在转换，请稍候。"; return false; }
             if (String.IsNullOrWhiteSpace(editing.Text)) { status.Text = "还没有可用的 Markdown 源文。"; return false; }
             if (blocked) { status.Text = "转换未完成，请重新转换后再" + report + "。"; return false; }
-            return true;
+            return formulaError < 0;
         }
 
         internal bool CopySource() {
@@ -762,6 +792,7 @@ namespace FileLens {
 
         internal bool SaveSource(string path, out string error) {
             error = null;
+            if (!Ready("导出")) { error = status.Text; return false; }
             if (String.IsNullOrEmpty(path)) { error = "没有选择文件"; return false; }
             try {
                 // UTF-8 without a BOM and LF endings, so the copied and saved sources stay identical.

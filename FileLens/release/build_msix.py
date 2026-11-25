@@ -79,6 +79,7 @@ def main():
     shutil.copy2(ROOT / 'office_preview.py', stage / 'office_preview.py')
     shutil.copy2(ROOT / 'ocr_preview.py', stage / 'ocr_preview.py')
     shutil.copy2(ROOT / 'reflow_preview.py', stage / 'reflow_preview.py')
+    shutil.copy2(ROOT / 'markdown_preview.py', stage / 'markdown_preview.py')
     office = ROOT / 'runtime' / 'office'
     if not (office / 'converter' / 'x2t.exe').is_file():
         raise RuntimeError('Office runtime missing; run tools/setup_office.py first')

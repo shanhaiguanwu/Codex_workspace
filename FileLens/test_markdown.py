@@ -2,6 +2,8 @@
 """Regression for the Markdown source generator."""
 import io
 import json
+from pathlib import Path
+import os
 import unittest
 
 from PIL import Image
@@ -56,6 +58,36 @@ class StructureTests(unittest.TestCase):
 
 
 class FormulaTests(unittest.TestCase):
+    def test_ch03_ion_charges_keep_subscripts_and_superscripts(self):
+        expected = r"三种离子为 $\mathrm{Fe}^{2+}$、$\mathrm{Fe}^{3+}$、$\mathrm{SO}_4^{2-}$。"
+        for text in ("三种离子为 Fe²⁺、Fe³⁺、SO₄²⁻。", "三种离子为 Fe²+、Fe3+、SO4²-。"):
+            with self.subTest(text=text):
+                result = compose([span(text, .05, .1, w=.8)])
+                self.assertEqual(result["markdown"], expected + "\n")
+                self.assertTrue(result["complete"])
+        self.assertEqual(markdown.inline_formulas("样品 Fe2O3、SO42-、A_01。"),
+                         r"样品 Fe2O3、SO42-、A\_01。")
+
+    def test_ch03_from_screenshot(self):
+        from PIL import ImageDraw, ImageFont
+        fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+        chinese_path, formula_path = fonts / "msyh.ttc", fonts / "seguisym.ttf"
+        if not chinese_path.is_file() or not formula_path.is_file():
+            self.skipTest("Requires Microsoft YaHei and Segoe UI Symbol")
+        chinese, formula = ImageFont.truetype(str(chinese_path), 42), ImageFont.truetype(str(formula_path), 42)
+        with Image.new("RGB", (900, 150), "white") as image:
+            draw = ImageDraw.Draw(image)
+            x = 20
+            for text, font in (("三种离子为 ", chinese), ("Fe²⁺", formula), ("、", chinese),
+                               ("Fe³⁺", formula), ("、", chinese), ("SO₄²⁻", formula), ("。", chinese)):
+                draw.text((x, 100), text, font=font, anchor="ls", fill="black")
+                x += draw.textlength(text, font=font)
+            png = io.BytesIO()
+            image.save(png, "PNG")
+        result = markdown.screenshot_markdown(png.getvalue())
+        self.assertEqual(result["markdown"], "三种离子为 $\\mathrm{Fe}^{2+}$、$\\mathrm{Fe}^{3+}$、$\\mathrm{SO}_4^{2-}$。\n")
+        self.assertTrue(result["complete"])
+
     def test_tagged_display_formula(self):
         spans = line([("U = 2u + v", .10, .10)], .20) + line([("(1-42)", .62, .05)], .20)
         spans = pad(spans)
@@ -145,6 +177,13 @@ class FigureTests(unittest.TestCase):
 
 
 class ValidationTests(unittest.TestCase):
+    def test_ch12_checks_braces_only_inside_formulas(self):
+        self.assertEqual(markdown.validate(r"离子为 $\mathrm{Fe}^{3+}$。"), [])
+        self.assertTrue(markdown.validate(r"离子为 $\mathrm{Fe}^{3+$。"))
+        self.assertTrue(markdown.validate("$$\n" + r"\mathrm{Fe}^{3+" + "\n$$"))
+        self.assertTrue(markdown.validate("$x}{$"))
+        self.assertEqual(markdown.validate(r"正文 { 中的字面括号。 $\left\{x^{2}\right\}$"), [])
+
     def test_unclosed_formula_blocks_output(self):
         self.assertIn("公式块 $$ 未闭合。", markdown.validate("$$\nx = 1\n"))
 
