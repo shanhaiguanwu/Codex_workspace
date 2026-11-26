@@ -215,13 +215,19 @@ class FigureTests(unittest.TestCase):
         self.assertTrue(result["complete"])
 
 
-def pdf_page(commands, size, pixels=None):
+def pdf_page(commands, size, pixels=None, forms=()):
     def stream(data, properties=b""):
         return b"<< /Length %d " % len(data) + properties + b">>\nstream\n" + data + b"\nendstream"
 
     resources = b"/Font << /F1 5 0 R >>"
+    xobjects = []
     if pixels is not None:
-        resources += b" /XObject << /Im 6 0 R >>"
+        xobjects.append(b"/Im 6 0 R")
+    first_form = 6 + int(pixels is not None)
+    if forms:
+        xobjects.append(b"/Form1 %d 0 R" % first_form)
+    if xobjects:
+        resources += b" /XObject << " + b" ".join(xobjects) + b" >>"
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -234,6 +240,11 @@ def pdf_page(commands, size, pixels=None):
         objects.append(stream(zlib.compress(pixels),
                               b"/Type /XObject /Subtype /Image /Width %d /Height %d " % size
                               + b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode "))
+    for index, body in enumerate(forms):
+        nested = (b"/XObject << /Form%d %d 0 R >>" % (index + 2, first_form + index + 1)
+                  if index + 1 < len(forms) else b"")
+        objects.append(stream(body, b"/Type /XObject /Subtype /Form /BBox [0 0 %d %d] " % size
+                              + b"/Resources << " + nested + b" >> "))
     pdf = io.BytesIO()
     pdf.write(b"%PDF-1.4\n")
     offsets = []
@@ -279,6 +290,35 @@ class InputTests(unittest.TestCase):
             worker.render_pdf(pdf_page(commands, (1200, 1800)), 0, result)
         ocr.assert_not_called()
         self.assertIn("Sample ID: REF-6", result["markdown"])
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_hollow_border_keeps_native_small_text(self):
+        import worker
+
+        title = b"BT /F1 44 Tf 90 1680 Td (CHEMISTRY REPORT) Tj ET\n"
+        note = b"BT /F1 6 Tf 90 1520 Td (Sample ID: REF-6) Tj ET\n"
+        border = b"0 0 0 rg 75 1490 200 55 re 80 1505 190 34 re f*"
+        result = {"want_markdown": True}
+        with patch.object(worker, "apply_ocr") as ocr:
+            worker.render_pdf(pdf_page(title + note + border, (1200, 1800)), 0, result)
+        ocr.assert_not_called()
+        self.assertIn("Sample ID: REF-6", result["markdown"])
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_nested_form_cover_is_applied_at_translated_position(self):
+        import worker
+
+        # Together the page and Form translations move the white rectangle to (20, 48).
+        commands = (b"BT /F1 44 Tf 30 65 Td (Fe2+) Tj ET\n"
+                    b"q 1 0 0 1 10 15 cm /Form1 Do Q\n"
+                    b"0 0 0 rg BT /F1 44 Tf 30 65 Td (Fe3+) Tj ET\n"
+                    b"BT /F1 6 Tf 30 14 Td (REF-6) Tj ET")
+        forms = (b"q 1 0 0 1 10 33 cm /Form2 Do Q", b"1 1 1 rg 0 0 150 60 re f")
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf_page(commands, (440, 150), forms=forms), 0, result)
+        self.assertIn(r"$\mathrm{Fe}^{3+}$", result["markdown"])
+        self.assertNotIn("23+", result["markdown"])
+        self.assertEqual(result["markdown"].count("REF-6"), 1)
         self.assertTrue(result["markdown_complete"])
 
     def test_pdf_markdown_rechecks_text_covered_by_later_paint(self):
