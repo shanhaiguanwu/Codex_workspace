@@ -23,8 +23,11 @@ MATH_MARKS = "=≈≠≤≥±×÷∑∫√∂∞°′″→←↔"
 BT = chr(96)
 MARKDOWN_MARKS = ("\\", "*", "_", BT, "$")
 TABLE_HEADER_LABELS = frozenset({
-    "样品", "样品编号", "名称", "离子", "化学式", "数值", "单位", "备注",
-    "sample", "sample id", "name", "ion", "formula", "value", "unit", "note", "notes",
+    "序号", "编号", "样品", "样本", "样品编号", "名称", "离子", "化学式",
+    "数值", "单位", "备注", "温度", "压力", "浓度", "质量", "体积", "时间",
+    "no.", "index", "id", "sample", "sample id", "name", "ion", "formula",
+    "value", "unit", "note", "notes", "temperature", "pressure", "concentration",
+    "mass", "volume", "time",
 })
 NUMBER_TAG = re.compile("^[（(]\\s*(\\d+(?:\\s*[-–—.]\\s*\\d+)*)\\s*[)）]$")
 SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉"
@@ -178,7 +181,8 @@ def table_html(table, anchors, em):
     output = ["<table>"]
     lines = table["lines"]
     # shortcut: require recognisable column labels until OCR supplies header semantics.
-    first_row = [group_text(group, em).casefold() for group in lines[0]]
+    first_row = [re.sub(r"\s*[（(][^()（）]+[)）]$", "", group_text(group, em).casefold())
+                 for group in lines[0]]
     has_header = len(first_row) == len(anchors) and all(label in TABLE_HEADER_LABELS for label in first_row)
     for row_index, line in enumerate(lines):
         cells = [""] * len(anchors)

@@ -206,12 +206,34 @@ def pdf_text_is_visible(raw, obj):
     return False
 
 
-def pdf_text_spans(textpage, page, bitmap, visible=None):
+def overlaid_pdf_text(page, raw):
+    """Find text objects that need raster verification because they precede an overlapping paint."""
+    covers = []
+    obscured = set()
+    for obj in reversed(list(page.get_objects(max_depth=1))):
+        if obj.type == raw.FPDF_PAGEOBJ_TEXT and covers:
+            left, bottom, right, top = obj.get_bounds()
+            if any(left < r and right > l and bottom < t and top > b for l, b, r, t in covers):
+                obscured.add(ctypes.cast(obj.raw, ctypes.c_void_p).value)
+        elif obj.type == raw.FPDF_PAGEOBJ_PATH:
+            fill, stroke = ctypes.c_int(), ctypes.c_int()
+            if raw.FPDFPath_GetDrawMode(obj.raw, ctypes.byref(fill), ctypes.byref(stroke)) and fill.value != raw.FPDF_FILLMODE_NONE:
+                red, green, blue, alpha = (ctypes.c_uint() for _ in range(4))
+                if raw.FPDFPageObj_GetFillColor(obj.raw, ctypes.byref(red), ctypes.byref(green),
+                                                ctypes.byref(blue), ctypes.byref(alpha)) and alpha.value == 255:
+                    covers.append(obj.get_bounds())
+        elif obj.type == raw.FPDF_PAGEOBJ_IMAGE and not raw.FPDFPageObj_HasTransparency(obj.raw):
+            covers.append(obj.get_bounds())
+    return obscured
+
+
+def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
     from pypdfium2 import raw
     converter = bitmap.get_posconv(page)
     glyphs = []
     visibility = {}
     get_object = getattr(raw, "FPDFText_GetTextObject", None)
+    obscured = overlaid_pdf_text(page, raw) if visible is not None and get_object is not None else set()
     # shortcut: cap the original-page layer at 20,000 glyphs; the text view retains the larger text limit.
     for index in range(min(textpage.count_chars(), MAX_PDF_TEXT_SPANS)):
         code = raw.FPDFText_GetUnicode(textpage, index)
@@ -228,8 +250,16 @@ def pdf_text_spans(textpage, page, bitmap, visible=None):
             obj = get_object(textpage, index)
             address = ctypes.cast(obj, ctypes.c_void_p).value
             if address not in visibility:
-                visibility[address] = pdf_text_is_visible(raw, obj)
+                visibility[address] = address not in obscured and pdf_text_is_visible(raw, obj)
             painted = visibility[address]
+            if painted and raster is not None:
+                # A painted glyph may still match the background on the final rendered page.
+                with raster.crop((max(0, x0 - 1), max(0, y0 - 1),
+                                  min(bitmap.width, x1 + 1), min(bitmap.height, y1 + 1))) as crop:
+                    extrema = crop.getextrema()
+                    if len(crop.getbands()) == 1:
+                        extrema = (extrema,)
+                    painted = any(low != high for low, high in extrema)
         native = None
         if painted:
             # Use the font bounds vertically so small punctuation stays in its native line.
@@ -350,14 +380,14 @@ def render_pdf(stream, page_number, result):
             try:
                 native_text = bool(result.get("page_text", "").strip())
                 painted = [] if want_markdown else None
-                if native_text:
-                    textpage = page.get_textpage()
-                    try:
-                        result["text_spans"] = pdf_text_spans(textpage, page, bitmap, painted)
-                    finally:
-                        textpage.close()
                 out = io.BytesIO()
                 with bitmap.to_pil() as image:
+                    if native_text:
+                        textpage = page.get_textpage()
+                        try:
+                            result["text_spans"] = pdf_text_spans(textpage, page, bitmap, painted, image)
+                        finally:
+                            textpage.close()
                     image.save(out, format="PNG")
                     result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
                     has_hidden_text = want_markdown and len(painted) != len(result.get("text_spans", []))

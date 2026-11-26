@@ -163,6 +163,14 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("<th>", result["markdown"])
         self.assertTrue(result["complete"])
 
+    def test_common_table_headers_with_and_without_units(self):
+        for labels in (["序号", "温度", "压力"], ["序号", "温度（℃）", "压力 (kPa)"]):
+            with self.subTest(labels=labels):
+                result = compose(self.rows([labels, ["1", "25", "100"], ["2", "30", "110"]]))
+                self.assertIn("<tr>" + "".join(f"<th>{label}</th>" for label in labels) + "</tr>", result["markdown"])
+                self.assertIn("<tr><td>1</td><td>25</td><td>100</td></tr>", result["markdown"])
+                self.assertTrue(result["complete"])
+
     def test_html_table_keeps_literal_dollars_and_backslashes(self):
         result = compose(self.rows([["甲", "$5", r"C:\docs"], ["乙", "$6", r"C:\src"]]))
         self.assertIn(r"<tr><td>甲</td><td>&#36;5</td><td>C:\docs</td></tr>", result["markdown"])
@@ -271,6 +279,43 @@ class InputTests(unittest.TestCase):
             worker.render_pdf(pdf_page(commands, (1200, 1800)), 0, result)
         ocr.assert_not_called()
         self.assertIn("Sample ID: REF-6", result["markdown"])
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_markdown_rechecks_text_covered_by_later_paint(self):
+        import worker
+
+        covered = (b"BT /F1 44 Tf 30 65 Td (Fe2+) Tj ET\n"
+                   b"1 1 1 rg 20 48 150 60 re f\n"
+                   b"0 0 0 rg BT /F1 44 Tf 30 65 Td (Fe3+) Tj ET")
+        white_ink = (b"1 1 1 rg BT /F1 36 Tf 30 100 Td (Fe2+) Tj ET\n"
+                     b"0 0 0 rg BT /F1 36 Tf 30 45 Td (Fe3+) Tj ET")
+        for commands in (covered, white_ink):
+            with self.subTest(commands=commands):
+                result = {"want_markdown": True}
+                worker.render_pdf(pdf_page(commands, (440, 150)), 0, result)
+                self.assertEqual(result["markdown"], r"$\mathrm{Fe}^{3+}$" + "\n")
+                self.assertTrue(result["markdown_complete"])
+
+        mixed = {"want_markdown": True}
+        worker.render_pdf(pdf_page(covered + b"\nBT /F1 6 Tf 30 14 Td (REF-6) Tj ET", (440, 150)), 0, mixed)
+        self.assertIn(r"$\mathrm{Fe}^{3+}$", mixed["markdown"])
+        self.assertEqual(mixed["markdown"].count("REF-6"), 1)
+        self.assertTrue(mixed["markdown_complete"])
+
+    def test_pdf_markdown_does_not_keep_text_beneath_opaque_image(self):
+        from PIL import ImageDraw, ImageFont
+        import worker
+
+        font_path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf"
+        if not font_path.is_file():
+            self.skipTest("Requires Segoe UI Symbol")
+        with Image.new("RGB", (440, 150), "white") as image:
+            ImageDraw.Draw(image).text((30, 36), "Fe³⁺", font=ImageFont.truetype(str(font_path), 44), fill="black")
+            commands = b"BT /F1 44 Tf 30 65 Td (Fe2+) Tj ET\nq 440 0 0 150 0 0 cm /Im Do Q"
+            pdf = pdf_page(commands, image.size, image.tobytes())
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf, 0, result)
+        self.assertEqual(result["markdown"], r"$\mathrm{Fe}^{3+}$" + "\n")
         self.assertTrue(result["markdown_complete"])
 
     def test_pdf_markdown_uses_visible_page_instead_of_hidden_charge(self):
