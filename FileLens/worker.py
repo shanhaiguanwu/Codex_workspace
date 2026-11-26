@@ -1,5 +1,6 @@
 """Local worker: content detection and bounded first-frame/page rendering."""
 import base64
+import ctypes
 import io
 import json
 import math
@@ -15,6 +16,7 @@ MAX_PIXELS = 40_000_000
 MAX_DOCX = 50 * 1024 * 1024
 MAX_DOCX_XML = 8 * 1024 * 1024
 MAX_DOCX_TEXT = 500_000
+MAX_PDF_TEXT_SPANS = 20_000
 WORD_NAMESPACES = {
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "http://purl.oclc.org/ooxml/wordprocessingml/main",
@@ -184,12 +186,34 @@ def apply_ocr(image, result):
         result["text_message"] = str(exc) if isinstance(exc, RuntimeError) else "OCR 暂不可用，仍可查看和复制图片。"
 
 
-def pdf_text_spans(textpage, page, bitmap):
+def pdf_text_is_visible(raw, obj):
+    if not obj:
+        return False
+    mode = raw.FPDFTextObj_GetTextRenderMode(obj)
+    if mode in (raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP,
+                raw.FPDF_TEXTRENDERMODE_UNKNOWN):
+        return False
+    # Fill/stroke clipping modes still paint text. Check the alpha of the channels that paint.
+    channels = []
+    if mode not in (raw.FPDF_TEXTRENDERMODE_STROKE, raw.FPDF_TEXTRENDERMODE_STROKE_CLIP):
+        channels.append(raw.FPDFPageObj_GetFillColor)
+    if mode not in (raw.FPDF_TEXTRENDERMODE_FILL, raw.FPDF_TEXTRENDERMODE_FILL_CLIP):
+        channels.append(raw.FPDFPageObj_GetStrokeColor)
+    red, green, blue, alpha = (ctypes.c_uint() for _ in range(4))
+    for read_color in channels:
+        if read_color(obj, ctypes.byref(red), ctypes.byref(green), ctypes.byref(blue), ctypes.byref(alpha)) and alpha.value:
+            return True
+    return False
+
+
+def pdf_text_spans(textpage, page, bitmap, visible=None):
     from pypdfium2 import raw
     converter = bitmap.get_posconv(page)
     glyphs = []
+    visibility = {}
+    get_object = getattr(raw, "FPDFText_GetTextObject", None)
     # shortcut: cap the original-page layer at 20,000 glyphs; the text view retains the larger text limit.
-    for index in range(min(textpage.count_chars(), 20000)):
+    for index in range(min(textpage.count_chars(), MAX_PDF_TEXT_SPANS)):
         code = raw.FPDFText_GetUnicode(textpage, index)
         if not code or code > 0x10ffff or 0xd800 <= code <= 0xdfff: continue
         char = chr(code)
@@ -198,7 +222,25 @@ def pdf_text_spans(textpage, page, bitmap):
         points = [converter.to_bitmap(x,y) for x,y in ((left,bottom),(left,top),(right,bottom),(right,top))]
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         x0,y0,x1,y1 = max(0,min(xs)),max(0,min(ys)),min(bitmap.width,max(xs)),min(bitmap.height,max(ys))
-        if x1>x0 and y1>y0: glyphs.append((x0,y0,x1,y1,char))
+        if x1 <= x0 or y1 <= y0: continue
+        painted = False
+        if visible is not None and get_object is not None:
+            obj = get_object(textpage, index)
+            address = ctypes.cast(obj, ctypes.c_void_p).value
+            if address not in visibility:
+                visibility[address] = pdf_text_is_visible(raw, obj)
+            painted = visibility[address]
+        native = None
+        if painted:
+            # Use the font bounds vertically so small punctuation stays in its native line.
+            left, bottom, right, top = textpage.get_charbox(index, loose=True)
+            rows = [converter.to_bitmap(x, y)[1] for x, y in ((left, bottom), (right, top), (left, top), (right, bottom))]
+            top = max(0, min(rows)) / bitmap.height
+            bottom = min(bitmap.height, max(rows)) / bitmap.height
+            space = index > 0 and raw.FPDFText_GetUnicode(textpage, index - 1) in (9, 32, 160)
+            native = {"native": True, "before": " " if space else "",
+                      "box": [x0 / bitmap.width, top, (x1 - x0) / bitmap.width, bottom - top]}
+        glyphs.append((x0, y0, x1, y1, char, native))
     glyphs.sort(key=lambda g: ((g[1]+g[3])/2,g[0]))
     lines = []
     for glyph in glyphs:
@@ -211,17 +253,42 @@ def pdf_text_spans(textpage, page, bitmap):
     for line, (_,height,items) in enumerate(lines):
         items.sort(key=lambda g:g[0])
         previous = None
-        for x0,y0,x1,y1,char in items:
+        for x0,y0,x1,y1,char,native in items:
             gap = x0-previous if previous is not None else 0
             before = "\t" if gap>height*2 else " " if gap>height*.3 else ""
             spans.append({"text":char,"before":before,"line":line,
                           "box":[round(x0/bitmap.width,7),round(y0/bitmap.height,7),round((x1-x0)/bitmap.width,7),round((y1-y0)/bitmap.height,7)]})
+            if native is not None:
+                visible.append({**spans[-1], **native})
             previous=x1
     return spans
 
 
+def merge_pdf_ocr(image, native_spans, ocr_spans):
+    """Retain painted text and add OCR spans outside its glyph boxes."""
+    from PIL import Image, ImageDraw
+
+    if not native_spans or not ocr_spans:
+        return native_spans + ocr_spans
+    width, height = image.size
+    with Image.new("1", image.size) as covered:
+        draw = ImageDraw.Draw(covered)
+        for span in native_spans:
+            x, y, w, h = span["box"]
+            draw.rectangle((int(x * width) - 2, int(y * height) - 2,
+                            int((x + w) * width) + 2, int((y + h) * height) + 2), fill=1)
+        unmatched = []
+        for span in ocr_spans:
+            x, y, w, h = span["box"]
+            center = (min(width - 1, int((x + w / 2) * width)),
+                      min(height - 1, int((y + h / 2) * height)))
+            if not covered.getpixel(center):
+                unmatched.append(span)
+    return native_spans + unmatched
+
+
 def add_markdown(image, result, layout=None):
-    """Compose from the visible image's OCR layout."""
+    """Compose from the layout of the painted page."""
     if layout is None:
         layout = result
     try:
@@ -269,7 +336,8 @@ def render_pdf(stream, page_number, result):
                 raise ValueError("PDF 页面尺寸无效")
             textpage = page.get_textpage()
             try:
-                if textpage.count_chars() > MAX_DOCX_TEXT:
+                char_count = textpage.count_chars()
+                if char_count > MAX_DOCX_TEXT:
                     text = textpage.get_text_range(0, MAX_DOCX_TEXT)
                     result["text_message"] = "本页文字已截断：最多 500,000 字符。"
                 else:
@@ -280,28 +348,38 @@ def render_pdf(stream, page_number, result):
             scale = min(2.0, 1600.0 / max(width, height))
             bitmap = page.render(scale=scale, draw_annots=False)
             try:
-                if result.get("page_text", "").strip():
+                native_text = bool(result.get("page_text", "").strip())
+                painted = [] if want_markdown else None
+                if native_text:
                     textpage = page.get_textpage()
                     try:
-                        result["text_spans"] = pdf_text_spans(textpage, page, bitmap)
+                        result["text_spans"] = pdf_text_spans(textpage, page, bitmap, painted)
                     finally:
                         textpage.close()
                 out = io.BytesIO()
                 with bitmap.to_pil() as image:
                     image.save(out, format="PNG")
                     result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
-                    markdown_layout = result
-                    if want_markdown or not result.get("page_text", "").strip():
-                        # A scanned PDF can carry a hidden, inaccurate text layer.
-                        # Preserve that layer for the normal preview, and OCR the visible page for export.
-                        if result.get("page_text", "").strip():
-                            markdown_layout = {}
+                    has_hidden_text = want_markdown and len(painted) != len(result.get("text_spans", []))
+                    needs_visual_ocr = want_markdown and (not painted or has_hidden_text or any(
+                        page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE])))
+                    markdown_layout = {} if native_text else result
+                    if needs_visual_ocr or not native_text:
                         ocr_bitmap = page.render(scale=min(3.0, 2400.0/max(width, height)), draw_annots=False)
                         try:
                             with ocr_bitmap.to_pil() as ocr_image:
                                 apply_ocr(ocr_image, markdown_layout)
                         finally:
                             ocr_bitmap.close()
+                    if want_markdown and native_text:
+                        # Hidden text never becomes a fallback for a failed visual check.
+                        ocr_spans = markdown_layout.get("text_spans", [])
+                        markdown_layout["text_spans"] = merge_pdf_ocr(image, painted, ocr_spans)
+                        if has_hidden_text and not ocr_spans and markdown_layout.get("text_source") != "ocr_failed":
+                            markdown_layout["text_source"] = "ocr_failed"
+                            markdown_layout["text_message"] = "无法核对 PDF 的隐藏文字层，请检查可见页面。"
+                        if char_count > MAX_PDF_TEXT_SPANS:
+                            markdown_layout["ocr_truncated"] = True
                     if result.get("text_spans"):
                         add_reflow(image, result, page, bitmap)
                     if want_markdown:

@@ -22,6 +22,10 @@ GREEK_FIRST, GREEK_LAST = chr(0x391), chr(0x3c9)
 MATH_MARKS = "=≈≠≤≥±×÷∑∫√∂∞°′″→←↔"
 BT = chr(96)
 MARKDOWN_MARKS = ("\\", "*", "_", BT, "$")
+TABLE_HEADER_LABELS = frozenset({
+    "样品", "样品编号", "名称", "离子", "化学式", "数值", "单位", "备注",
+    "sample", "sample id", "name", "ion", "formula", "value", "unit", "note", "notes",
+})
 NUMBER_TAG = re.compile("^[（(]\\s*(\\d+(?:\\s*[-–—.]\\s*\\d+)*)\\s*[)）]$")
 SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉"
 SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
@@ -104,6 +108,7 @@ def cell_groups(unit, em):
 
 def group_text(spans, em):
     parts, previous = [], None
+    previous_native = False
     for span in spans:
         piece = str(span.get("text", ""))
         if not piece:
@@ -112,13 +117,17 @@ def group_text(spans, em):
             gap = float(span["box"][0]) - previous
             tail = parts[-1][-1:] if parts else ""
             # A wide gap between CJK spans is a real word gap; a narrow one is letter spacing.
-            if is_cjk(tail) and is_cjk(piece[:1]):
+            if previous_native and span.get("native"):
+                if span.get("before"):
+                    parts.append(" ")
+            elif is_cjk(tail) and is_cjk(piece[:1]):
                 if gap > em * CJK_GAP_RATIO:
                     parts.append(" ")
             elif gap > em * .3:
                 parts.append(" ")
         parts.append(piece)
         previous = float(span["box"][0]) + float(span["box"][2])
+        previous_native = span.get("native", False)
     return "".join(parts).strip()
 
 
@@ -168,14 +177,9 @@ def table_html(table, anchors, em):
     """Render a table, keeping empty cells, column order and original merges."""
     output = ["<table>"]
     lines = table["lines"]
-    # A complete row of labels above numeric or formula cells is evidence of a header.
-    first_row = [group_text(group, em) for group in lines[0]]
-    data_cell = re.compile(rf"[0-9{SUBSCRIPTS}{SUPERSCRIPTS}⁺⁻]")
-    has_header = (len(first_row) == len(anchors)
-                  and all(label and not data_cell.search(label) and not INLINE_FORMULA.search(label)
-                          for label in first_row)
-                  and any(data_cell.search(text) or INLINE_FORMULA.search(text)
-                          for row in lines[1:] for text in (group_text(group, em) for group in row)))
+    # shortcut: require recognisable column labels until OCR supplies header semantics.
+    first_row = [group_text(group, em).casefold() for group in lines[0]]
+    has_header = len(first_row) == len(anchors) and all(label in TABLE_HEADER_LABELS for label in first_row)
     for row_index, line in enumerate(lines):
         cells = [""] * len(anchors)
         spans = [1] * len(anchors)
@@ -216,11 +220,12 @@ def escape_html(text):
 
 def escape_text(text, html=False):
     """Escape the Markdown characters that would otherwise change the meaning."""
-    text = escape_html(text) if html else HTML_TAG.sub("&lt;", text)
-    marks = ("\\", "$") if html else MARKDOWN_MARKS
+    if html:
+        return escape_html(text).replace("$", "&#36;")
+    text = HTML_TAG.sub("&lt;", text)
     output = []
     for char in text:
-        if char in marks:
+        if char in MARKDOWN_MARKS:
             output.append("\\" + char)
         else:
             output.append(char)

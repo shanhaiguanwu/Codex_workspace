@@ -157,6 +157,18 @@ class TableTests(unittest.TestCase):
                          "</table>\n")
         self.assertTrue(result["complete"])
 
+    def test_text_only_first_data_row_does_not_become_a_header(self):
+        result = compose(self.rows([["甲", "待定", "待查"], ["乙", "Fe³⁺", "有"]]))
+        self.assertIn("<tr><td>甲</td><td>待定</td><td>待查</td></tr>", result["markdown"])
+        self.assertNotIn("<th>", result["markdown"])
+        self.assertTrue(result["complete"])
+
+    def test_html_table_keeps_literal_dollars_and_backslashes(self):
+        result = compose(self.rows([["甲", "$5", r"C:\docs"], ["乙", "$6", r"C:\src"]]))
+        self.assertIn(r"<tr><td>甲</td><td>&#36;5</td><td>C:\docs</td></tr>", result["markdown"])
+        self.assertIn(r"<tr><td>乙</td><td>&#36;6</td><td>C:\src</td></tr>", result["markdown"])
+        self.assertTrue(result["complete"])
+
     def test_prose_with_wide_gaps_is_not_a_table(self):
         spans = line([("左栏文字", .05), ("右栏文字", .45, .10)], .40)
         spans += line([("另一行", .05), ("对齐不同", .60, .10)], .44)
@@ -195,6 +207,41 @@ class FigureTests(unittest.TestCase):
         self.assertTrue(result["complete"])
 
 
+def pdf_page(commands, size, pixels=None):
+    def stream(data, properties=b""):
+        return b"<< /Length %d " % len(data) + properties + b">>\nstream\n" + data + b"\nendstream"
+
+    resources = b"/Font << /F1 5 0 R >>"
+    if pixels is not None:
+        resources += b" /XObject << /Im 6 0 R >>"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents 4 0 R " % size
+        + b"/Resources << " + resources + b" >> >>",
+        stream(commands),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    if pixels is not None:
+        objects.append(stream(zlib.compress(pixels),
+                              b"/Type /XObject /Subtype /Image /Width %d /Height %d " % size
+                              + b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode "))
+    pdf = io.BytesIO()
+    pdf.write(b"%PDF-1.4\n")
+    offsets = []
+    for index, body in enumerate(objects, 1):
+        offsets.append(pdf.tell())
+        pdf.write(b"%d 0 obj\n" % index + body + b"\nendobj\n")
+    xref = pdf.tell()
+    count = len(objects) + 1
+    pdf.write(b"xref\n0 %d\n0000000000 65535 f \n" % count)
+    for offset in offsets:
+        pdf.write(b"%010d 00000 n \n" % offset)
+    pdf.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (count, xref))
+    pdf.seek(0)
+    return pdf
+
+
 class InputTests(unittest.TestCase):
     def test_long_screenshot_with_truncated_spans_blocks_export(self):
         import ocr_preview
@@ -214,6 +261,18 @@ class InputTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertTrue(any("截断" in error for error in result["blocking"]))
 
+    def test_native_pdf_markdown_keeps_six_point_reference(self):
+        import worker
+
+        commands = (b"BT /F1 44 Tf 90 1680 Td (CHEMISTRY REPORT) Tj ET\n"
+                    b"BT /F1 6 Tf 90 1520 Td (Sample ID: REF-6) Tj ET")
+        result = {"want_markdown": True}
+        with patch.object(worker, "apply_ocr") as ocr:
+            worker.render_pdf(pdf_page(commands, (1200, 1800)), 0, result)
+        ocr.assert_not_called()
+        self.assertIn("Sample ID: REF-6", result["markdown"])
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_markdown_uses_visible_page_instead_of_hidden_charge(self):
         from PIL import ImageDraw, ImageFont
         import worker
@@ -223,39 +282,23 @@ class InputTests(unittest.TestCase):
             self.skipTest("Requires Segoe UI Symbol")
         with Image.new("RGB", (440, 150), "white") as image:
             ImageDraw.Draw(image).text((30, 36), "Fe³⁺", font=ImageFont.truetype(str(font_path), 44), fill="black")
-            pixels = zlib.compress(image.tobytes())
+            pixels = image.tobytes()
         # Paint a scanned image and add an invisible (render mode 3), wrong OCR layer.
-        def stream(data, properties=b""):
-            return b"<< /Length %d " % len(data) + properties + b">>\nstream\n" + data + b"\nendstream"
-
-        objects = [
-            b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 440 150] /Contents 4 0 R "
-            b"/Resources << /Font << /F1 5 0 R >> /XObject << /Im 6 0 R >> >> >>",
-            stream(b"q 440 0 0 150 0 0 cm /Im Do Q\nBT /F1 44 Tf 3 Tr 30 65 Td (Fe2+) Tj ET"),
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            stream(pixels, b"/Type /XObject /Subtype /Image /Width 440 /Height 150 "
-                   b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode "),
-        ]
-        pdf = io.BytesIO(b"%PDF-1.4\n")
-        pdf.seek(0, io.SEEK_END)
-        offsets = []
-        for index, body in enumerate(objects, 1):
-            offsets.append(pdf.tell())
-            pdf.write(b"%d 0 obj\n" % index + body + b"\nendobj\n")
-        xref = pdf.tell()
-        pdf.write(b"xref\n0 7\n0000000000 65535 f \n")
-        for offset in offsets:
-            pdf.write(b"%010d 00000 n \n" % offset)
-        pdf.write(b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref)
-        pdf.seek(0)
-
+        commands = b"q 440 0 0 150 0 0 cm /Im Do Q\nBT /F1 44 Tf 3 Tr 30 65 Td (Fe2+) Tj ET"
         result = {"want_markdown": True}
-        worker.render_pdf(pdf, 0, result)
+        worker.render_pdf(pdf_page(commands, (440, 150), pixels), 0, result)
         self.assertEqual(result["page_text"], "Fe2+")
         self.assertEqual(result["markdown"], r"$\mathrm{Fe}^{3+}$" + "\n")
         self.assertTrue(result["markdown_complete"])
+
+        # A mixed page must keep its painted native note and still replace the hidden charge.
+        mixed = {"want_markdown": True}
+        note = b"\nBT /F1 6 Tf 0 Tr 30 14 Td (REF-6) Tj ET"
+        worker.render_pdf(pdf_page(commands + note, (440, 150), pixels), 0, mixed)
+        self.assertIn(r"$\mathrm{Fe}^{3+}$", mixed["markdown"])
+        self.assertNotIn("Fe2+", mixed["markdown"])
+        self.assertEqual(mixed["markdown"].count("REF-6"), 1)
+        self.assertTrue(mixed["markdown_complete"])
 
 
 class ValidationTests(unittest.TestCase):
