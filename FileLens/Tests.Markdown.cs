@@ -29,8 +29,18 @@ class MarkdownTests {
   using(var output=Console.OpenStandardOutput()){output.Write(bytes,0,bytes.Length);output.Flush();}
  }
 
- static int WorkerMode(){
+ static int WorkerMode(bool screenshot){
   var serializer=new JavaScriptSerializer();serializer.MaxJsonLength=32*1024*1024;
+  if(screenshot){
+   using(var bytes=new MemoryStream()){
+    Console.OpenStandardInput().CopyTo(bytes);
+    bytes.Position=0;
+    using(var image=Image.FromStream(bytes))
+     Check(image.Width==120&&image.Height==80,"The clipboard bitmap reached the screenshot worker");
+   }
+   Emit("{\"markdown\":\"剪贴板图片\\n\",\"markdown_complete\":true}");
+   return 0;
+  }
   string body;
   using(var input=new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false)))body=input.ReadToEnd();
   var request=serializer.Deserialize<Dictionary<string,object>>(body);
@@ -73,7 +83,8 @@ class MarkdownTests {
   try{
    Control.CheckForIllegalCrossThreadCalls=true;
    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-   if(args.Length>0&&(Path.GetFileName(args[0])=="worker.py"||Path.GetFileName(args[0])=="markdown_preview.py"))return WorkerMode();
+   if(args.Length>0&&(Path.GetFileName(args[0])=="worker.py"||Path.GetFileName(args[0])=="markdown_preview.py"))
+    return WorkerMode(args.Length>1&&args[1]=="--screenshot");
    Application.EnableVisualStyles();
    // The app resolves its worker beside the executable, so put the modules there.
    string here=Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
@@ -168,6 +179,27 @@ class MarkdownTests {
      Check(button.Text=="转为 Markdown","Button label stays short in a narrow toolbar, was: "+button.Text);
      Check(!String.IsNullOrEmpty(Convert.ToString(Call(main,"MarkdownFileName",fixture,0))),"Default file name is produced");
      Check(Convert.ToString(Call(main,"MarkdownFileName",fixture,1)).Contains("第2页"),"Default file name carries the page number");
+
+     Call(main,"AddClipImage",new Bitmap(120,80),"粘贴");
+     Check(button.Enabled&&(string)Field(main,"currentPath")=="","The pasted bitmap has an enabled action and no file path");
+     Environment.SetEnvironmentVariable("FILELENS_PYTHON",Process.GetCurrentProcess().MainModule.FileName);
+     string pastedSource=null;
+     using(var timer=new System.Windows.Forms.Timer{Interval=20}){
+      var watch=Stopwatch.StartNew();
+      timer.Tick+=delegate{
+       foreach(Form form in Application.OpenForms){
+        var conversion=form as MarkdownWindow;
+        if(conversion==null||(conversion.Busy&&watch.ElapsedMilliseconds<10000))continue;
+        pastedSource=conversion.SourceText;
+        conversion.Close();
+        break;
+       }
+      };
+      timer.Start();
+      button.PerformClick();
+     }
+     Check(pastedSource=="剪贴板图片\n","The main toolbar converts the pasted bitmap through the screenshot worker");
+     Environment.SetEnvironmentVariable("FILELENS_PYTHON",python);
      main.Close();
     }
 

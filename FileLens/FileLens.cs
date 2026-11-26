@@ -1539,17 +1539,21 @@ namespace FileLens {
         // The conversion always asks the worker for the page it shows now, so switching pages
         // or files cannot attach a result to the wrong page.
         void OpenMarkdownConversion() {
-            if (closing || picture.Image == null || String.IsNullOrEmpty(currentPath)) return;
+            if (closing || picture.Image == null || loadingPage) return;
             string file = currentPath;
             int page = currentPage;
+            bool memoryImage = String.IsNullOrEmpty(file);
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            if (!File.Exists(LocalPreviewWorker.PythonPath(baseDir)) || !File.Exists(Path.Combine(baseDir, "worker.py"))) {
+            if (!File.Exists(LocalPreviewWorker.PythonPath(baseDir)) ||
+                !File.Exists(Path.Combine(baseDir, memoryImage ? "markdown_preview.py" : "worker.py"))) {
                 documentMeta.Text = "缺少本地预览组件，请先运行 setup.ps1。";
                 return;
             }
             Bitmap pixels = new Bitmap(picture.Image);
-            using (var window = new MarkdownWindow(pixels, pageCount > 1 ? "第 " + (page + 1) + " 页" : Path.GetFileName(file),
-                MarkdownFileName(file, page), delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertPage(file, page, token)); }, pixels)) {
+            string title = memoryImage ? documentTitle.Text : pageCount > 1 ? "第 " + (page + 1) + " 页" : Path.GetFileName(file);
+            using (var window = new MarkdownWindow(pixels, title, memoryImage ? "图片.md" : MarkdownFileName(file, page),
+                token => Task.Run(() => memoryImage ? LocalPreviewWorker.ConvertScreenshot(pixels, token) :
+                    LocalPreviewWorker.ConvertPage(file, page, token)), pixels)) {
                 window.Icon = Icon;
                 window.ShowDialog(this);
             }

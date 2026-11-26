@@ -21,7 +21,7 @@ CJK_FIRST, CJK_LAST = chr(0x3400), chr(0x9fff)
 GREEK_FIRST, GREEK_LAST = chr(0x391), chr(0x3c9)
 MATH_MARKS = "=≈≠≤≥±×÷∑∫√∂∞°′″→←↔"
 BT = chr(96)
-MARKDOWN_MARKS = ("\\", "*", "_", BT)
+MARKDOWN_MARKS = ("\\", "*", "_", BT, "$")
 NUMBER_TAG = re.compile("^[（(]\\s*(\\d+(?:\\s*[-–—.]\\s*\\d+)*)\\s*[)）]$")
 SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉"
 SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
@@ -167,7 +167,16 @@ def build_tables(units, em):
 def table_html(table, anchors, em):
     """Render a table, keeping empty cells, column order and original merges."""
     output = ["<table>"]
-    for line in table["lines"]:
+    lines = table["lines"]
+    # A complete row of labels above numeric or formula cells is evidence of a header.
+    first_row = [group_text(group, em) for group in lines[0]]
+    data_cell = re.compile(rf"[0-9{SUBSCRIPTS}{SUPERSCRIPTS}⁺⁻]")
+    has_header = (len(first_row) == len(anchors)
+                  and all(label and not data_cell.search(label) and not INLINE_FORMULA.search(label)
+                          for label in first_row)
+                  and any(data_cell.search(text) or INLINE_FORMULA.search(text)
+                          for row in lines[1:] for text in (group_text(group, em) for group in row)))
+    for row_index, line in enumerate(lines):
         cells = [""] * len(anchors)
         spans = [1] * len(anchors)
         for group in line:
@@ -188,11 +197,14 @@ def table_html(table, anchors, em):
                 span += 1
             spans[slot] = span
         parts = []
+        covered_until = 0
+        tag = "th" if row_index == 0 and has_header else "td"
         for slot, text in enumerate(cells):
-            if not text and spans[slot] == 1 and any(spans[earlier] > 1 for earlier in range(slot)):
+            if not text and spans[slot] == 1 and slot < covered_until:
                 continue
             merge = "" if spans[slot] == 1 else ' colspan="' + str(spans[slot]) + '"'
-            parts.append("<td" + merge + ">" + escape_html(text) + "</td>")
+            parts.append(f"<{tag}{merge}>" + inline_formulas(text, html=True) + f"</{tag}>")
+            covered_until = max(covered_until, slot + spans[slot])
         output.append("  <tr>" + "".join(parts) + "</tr>")
     output.append("</table>")
     return "\n".join(output)
@@ -202,23 +214,24 @@ def escape_html(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def escape_text(text):
+def escape_text(text, html=False):
     """Escape the Markdown characters that would otherwise change the meaning."""
-    text = HTML_TAG.sub("&lt;", text)
+    text = escape_html(text) if html else HTML_TAG.sub("&lt;", text)
+    marks = ("\\", "$") if html else MARKDOWN_MARKS
     output = []
     for char in text:
-        if char in MARKDOWN_MARKS:
+        if char in marks:
             output.append("\\" + char)
         else:
             output.append(char)
     return "".join(output)
 
 
-def inline_formulas(text):
+def inline_formulas(text, html=False):
     """Wrap verifiable inline formulas; sample ids such as A_01 stay literal."""
     pieces, position = [], 0
     for match in INLINE_FORMULA.finditer(text):
-        pieces.append(escape_text(text[position:match.start()]))
+        pieces.append(escape_text(text[position:match.start()], html))
         equation = match["equation"]
         if equation is None:
             species = match["species"] or match["flat_species"]
@@ -228,9 +241,10 @@ def inline_formulas(text):
                               species.translate(ION_TRANSLATION))
             equation = re.sub(r"[A-Za-z]+", lambda atoms: r"\mathrm{" + atoms[0] + "}", equation)
             equation += "^{" + charge + "}"
-        pieces.append("$" + equation.strip().replace("$", "\\$") + "$")
+        equation = equation.strip().replace("$", "\\$")
+        pieces.append("$" + (escape_html(equation) if html else equation) + "$")
         position = match.end()
-    pieces.append(escape_text(text[position:]))
+    pieces.append(escape_text(text[position:], html))
     return "".join(pieces)
 
 
@@ -317,7 +331,7 @@ def block_text(unit, em, image, width, height):
     return text
 
 
-def build(image, spans, figures=None, ocr=False):
+def build(image, spans, figures=None, ocr=False, truncated=False):
     """Compose the Markdown source for one page or image."""
     width, height = image.size
     spans = spans or []
@@ -396,6 +410,8 @@ def build(image, spans, figures=None, ocr=False):
 
     body = "\n\n".join(block["text"] for block in blocks).strip()
     blocking = []
+    if truncated:
+        blocking.append("OCR 结果已截断，请缩小选区后重试。")
     if len(body) > MAX_SOURCE:
         body = body[:MAX_SOURCE]
         blocking.append("转换结果超过 " + str(MAX_SOURCE) + " 字符，已截断，请缩小选区后重试。")
@@ -488,12 +504,12 @@ def screenshot_markdown(data):
                 figures = detected_figures(sample, layout["spans"])
             except Exception:
                 figures = []
-            return build(sample, layout["spans"], figures)
+            return build(sample, layout["spans"], figures, truncated=layout.get("truncated", False))
 
 
-def page_markdown(image, spans, figures=None):
+def page_markdown(image, spans, figures=None, truncated=False):
     """Entry point used by worker.py for a rendered PDF page or an image file."""
-    return build(image, spans, figures)
+    return build(image, spans, figures, truncated=truncated)
 
 
 if __name__ == "__main__":

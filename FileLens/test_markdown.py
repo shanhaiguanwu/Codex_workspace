@@ -2,9 +2,11 @@
 """Regression for the Markdown source generator."""
 import io
 import json
-from pathlib import Path
 import os
+from pathlib import Path
 import unittest
+from unittest.mock import patch
+import zlib
 
 from PIL import Image
 
@@ -32,6 +34,13 @@ def compose(spans, figures=None, image=None):
 
 
 class StructureTests(unittest.TestCase):
+    def test_literal_dollar_does_not_block_output(self):
+        result = compose(line([("Price: $5.", .06)], .10))
+        self.assertEqual(result["markdown"], r"Price: \$5." + "\n")
+        self.assertTrue(result["complete"])
+        self.assertEqual(markdown.inline_formulas("价格为 $5，公式为 x = 1。"),
+                         r"价格为 \$5，公式为 $x = 1$。")
+
     def test_body_starts_directly_without_fence(self):
         result = compose(line([("第一章", .05), ("基本关系", .12)], .04))
         source = result["markdown"]
@@ -133,9 +142,19 @@ class TableTests(unittest.TestCase):
         result = compose(spans)
         source = result["markdown"]
         self.assertIn("<table>", source)
-        self.assertIn("<tr><td>样品</td><td>数值</td><td>备注</td></tr>", source)
+        self.assertIn("<tr><th>样品</th><th>数值</th><th>备注</th></tr>", source)
         self.assertIn("<tr><td>B_02</td><td></td><td>乙</td></tr>", source)
         self.assertEqual(result["tables"], 1)
+        self.assertTrue(result["complete"])
+
+    def test_ch09_keeps_table_headers_formula_cells_and_empty_cell(self):
+        result = compose(self.rows([["样品", "离子", "备注"], ["甲", "Fe²⁺", ""], ["乙", "Fe³⁺", "记录"]]))
+        self.assertEqual(result["markdown"],
+                         "<table>\n"
+                         "  <tr><th>样品</th><th>离子</th><th>备注</th></tr>\n"
+                         r"  <tr><td>甲</td><td>$\mathrm{Fe}^{2+}$</td><td></td></tr>" "\n"
+                         r"  <tr><td>乙</td><td>$\mathrm{Fe}^{3+}$</td><td>记录</td></tr>" "\n"
+                         "</table>\n")
         self.assertTrue(result["complete"])
 
     def test_prose_with_wide_gaps_is_not_a_table(self):
@@ -174,6 +193,69 @@ class FigureTests(unittest.TestCase):
         self.assertLess(source.index("![图示](figure-01.png)"), source.index("![图示](figure-02.png)"))
         self.assertEqual(result["figures"], 2)
         self.assertTrue(result["complete"])
+
+
+class InputTests(unittest.TestCase):
+    def test_long_screenshot_with_truncated_spans_blocks_export(self):
+        import ocr_preview
+
+        def row(text, y):
+            return (((12, y), (108, y), (108, y + 24), (12, y + 24)), text, .99)
+
+        with Image.new("RGB", (128, 1700), "white") as image:
+            png = io.BytesIO()
+            image.save(png, "PNG")
+        with patch.object(ocr_preview, "MAX_SPANS", 1), patch.object(ocr_preview, "create_engine") as engine:
+            engine.return_value.side_effect = [([row("First line", 40)], None),
+                                               ([row("Last line", 150)], None)]
+            result = markdown.screenshot_markdown(png.getvalue())
+        self.assertEqual(engine.return_value.call_count, 2)
+        self.assertEqual(result["markdown"], "First line\n")
+        self.assertFalse(result["complete"])
+        self.assertTrue(any("截断" in error for error in result["blocking"]))
+
+    def test_pdf_markdown_uses_visible_page_instead_of_hidden_charge(self):
+        from PIL import ImageDraw, ImageFont
+        import worker
+
+        font_path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf"
+        if not font_path.is_file():
+            self.skipTest("Requires Segoe UI Symbol")
+        with Image.new("RGB", (440, 150), "white") as image:
+            ImageDraw.Draw(image).text((30, 36), "Fe³⁺", font=ImageFont.truetype(str(font_path), 44), fill="black")
+            pixels = zlib.compress(image.tobytes())
+        # Paint a scanned image and add an invisible (render mode 3), wrong OCR layer.
+        def stream(data, properties=b""):
+            return b"<< /Length %d " % len(data) + properties + b">>\nstream\n" + data + b"\nendstream"
+
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 440 150] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> /XObject << /Im 6 0 R >> >> >>",
+            stream(b"q 440 0 0 150 0 0 cm /Im Do Q\nBT /F1 44 Tf 3 Tr 30 65 Td (Fe2+) Tj ET"),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            stream(pixels, b"/Type /XObject /Subtype /Image /Width 440 /Height 150 "
+                   b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode "),
+        ]
+        pdf = io.BytesIO(b"%PDF-1.4\n")
+        pdf.seek(0, io.SEEK_END)
+        offsets = []
+        for index, body in enumerate(objects, 1):
+            offsets.append(pdf.tell())
+            pdf.write(b"%d 0 obj\n" % index + body + b"\nendobj\n")
+        xref = pdf.tell()
+        pdf.write(b"xref\n0 7\n0000000000 65535 f \n")
+        for offset in offsets:
+            pdf.write(b"%010d 00000 n \n" % offset)
+        pdf.write(b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref)
+        pdf.seek(0)
+
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf, 0, result)
+        self.assertEqual(result["page_text"], "Fe2+")
+        self.assertEqual(result["markdown"], r"$\mathrm{Fe}^{3+}$" + "\n")
+        self.assertTrue(result["markdown_complete"])
 
 
 class ValidationTests(unittest.TestCase):

@@ -12,9 +12,10 @@ import tempfile
 import time
 
 MAX_TEXT = 500_000
+MAX_SPANS = 20_000
 OCR_TIMEOUT = 25
 CACHE = Path(tempfile.gettempdir()) / "FileLensOCRPreview"
-CACHE_TAG = b"rapidocr-onnxruntime-1.4.4-max2400-det1600-charboxes-v2"
+CACHE_TAG = b"rapidocr-onnxruntime-1.4.4-max2400-det1600-charboxes-v3"
 
 class OCRUnavailable(RuntimeError):
     pass
@@ -87,7 +88,10 @@ def recognize(image, with_layout=False):
         if not isinstance(result.get("text"), str):
             raise OCRUnavailable("OCR 结果无效；仍可复制图片。")
         text = result["text"].replace("\x00", "")[:MAX_TEXT]
-        result = {"text": text, "spans": result.get("spans", [])[:20000]}
+        spans = result.get("spans", [])
+        result = {"text": text, "spans": spans[:MAX_SPANS],
+                  "truncated": (result.get("truncated", False) or len(spans) > MAX_SPANS
+                                or len(result["text"]) > MAX_TEXT)}
     pending = None
     try:
         with tempfile.NamedTemporaryFile(dir=CACHE, suffix=".pending", mode="w", encoding="utf-8", delete=False) as stream:
@@ -333,6 +337,7 @@ def glyph_edits(pixels, line_box, text, words):
 
 def format_rows(rows, width, height, screenshot_pixels=None):
     lines, spans = [], []
+    truncated = False
     for row in rows or []:
         if not str(row[1]).strip() or float(row[2]) < .5: continue
         text = str(row[1])
@@ -348,7 +353,9 @@ def format_rows(rows, width, height, screenshot_pixels=None):
         lines.append("".join(parts))
         offset = 0
         for quad, token, position in words:
-            if len(spans) >= 20000: break
+            if len(spans) >= MAX_SPANS:
+                truncated = True
+                break
             before = ""
             expanded_right = 0
             if position >= 0:
@@ -363,7 +370,9 @@ def format_rows(rows, width, height, screenshot_pixels=None):
             if token and right > left and bottom > top:
                 spans.append({"text": token, "before": before, "line": line,
                               "box": [round(left,7), round(top,7), round(right-left,7), round(bottom-top,7)]})
-    return {"text": "\n".join(lines)[:MAX_TEXT], "spans": spans}
+    text = "\n".join(lines)
+    return {"text": text[:MAX_TEXT], "spans": spans,
+            "truncated": truncated or len(text) > MAX_TEXT}
 
 
 def run_engine(source):
@@ -392,6 +401,7 @@ def recognize_screenshot(image):
     screenshot_side = 4096
     engine = create_engine(screenshot_side)
     texts, spans = [], []
+    truncated = False
     line_offset = 0
     # Give lines crossing a boundary extra context, then assign each detected line to one section.
     section, margin = 1400, 100
@@ -414,14 +424,18 @@ def recognize_screenshot(image):
         if not result["text"]:
             continue
         texts.append(result["text"])
-        for span in result["spans"][:20000 - len(spans)]:
+        available = MAX_SPANS - len(spans)
+        truncated |= result["truncated"] or len(result["spans"]) > available
+        for span in result["spans"][:available]:
             x, y, w, h = span["box"]
             span["box"] = [x, round((top + y * (bottom - top)) / height, 7), w,
                            round(h * (bottom - top) / height, 7)]
             span["line"] += line_offset
             spans.append(span)
         line_offset += result["text"].count("\n") + 1
-    return {"text": "\n".join(texts)[:MAX_TEXT], "spans": spans}
+    text = "\n".join(texts)
+    return {"text": text[:MAX_TEXT], "spans": spans,
+            "truncated": truncated or len(text) > MAX_TEXT}
 
 
 if __name__ == "__main__":

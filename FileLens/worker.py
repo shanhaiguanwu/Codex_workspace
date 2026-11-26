@@ -175,6 +175,7 @@ def apply_ocr(image, result):
         text = layout["text"]
         result["page_text"] = text[:MAX_DOCX_TEXT]
         result["text_spans"] = layout["spans"]
+        result["ocr_truncated"] = layout.get("truncated", False)
         result["text_source"] = "ocr"
         result["text_message"] = "OCR 文字已就绪，可在原图拖选复制；识别结果可能有误，请核对。" if text.strip() else "OCR 未识别到文字，可复制图片。"
     except Exception as exc:
@@ -219,14 +220,20 @@ def pdf_text_spans(textpage, page, bitmap):
     return spans
 
 
-def add_markdown(image, result):
-    """Compose the Markdown source from the very layout used by the preview."""
+def add_markdown(image, result, layout=None):
+    """Compose from the visible image's OCR layout."""
+    if layout is None:
+        layout = result
     try:
         from markdown_preview import page_markdown
         # Detector geometry is only valid on the preview-scale image.
         scale = min(1.0, 1600.0 / max(1, image.size[0], image.size[1]))
         with image.resize((max(1, int(image.size[0]*scale)), max(1, int(image.size[1]*scale)))) as sample:
-            markdown = page_markdown(sample, result.get("text_spans") or [])
+            markdown = page_markdown(sample, layout.get("text_spans") or [],
+                                     truncated=layout.get("ocr_truncated", False))
+        if layout.get("text_source") == "ocr_failed":
+            markdown["blocking"].append(layout["text_message"])
+            markdown["complete"] = False
         result["markdown"] = markdown["markdown"]
         result["markdown_problems"] = markdown["problems"]
         result["markdown_blocking"] = markdown["blocking"]
@@ -283,17 +290,22 @@ def render_pdf(stream, page_number, result):
                 with bitmap.to_pil() as image:
                     image.save(out, format="PNG")
                     result["preview"] = base64.b64encode(out.getvalue()).decode("ascii")
-                    if not result.get("page_text", "").strip():
+                    markdown_layout = result
+                    if want_markdown or not result.get("page_text", "").strip():
+                        # A scanned PDF can carry a hidden, inaccurate text layer.
+                        # Preserve that layer for the normal preview, and OCR the visible page for export.
+                        if result.get("page_text", "").strip():
+                            markdown_layout = {}
                         ocr_bitmap = page.render(scale=min(3.0, 2400.0/max(width, height)), draw_annots=False)
                         try:
                             with ocr_bitmap.to_pil() as ocr_image:
-                                apply_ocr(ocr_image, result)
+                                apply_ocr(ocr_image, markdown_layout)
                         finally:
                             ocr_bitmap.close()
                     if result.get("text_spans"):
                         add_reflow(image, result, page, bitmap)
                     if want_markdown:
-                        add_markdown(image, result)
+                        add_markdown(image, result, markdown_layout)
             finally:
                 bitmap.close()
         finally:
