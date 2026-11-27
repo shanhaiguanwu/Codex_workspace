@@ -358,7 +358,7 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
     converter = bitmap.get_posconv(page)
     positioned = []
     visibility = {}
-    painted_indices = set()
+    painted_objects = {}
     glyphs_by_object = {}
     get_object = getattr(raw, "FPDFText_GetTextObject", None)
     # shortcut: cap the original-page layer at 20,000 glyphs; the text view retains the larger text limit.
@@ -379,13 +379,13 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
             if address not in visibility:
                 visibility[address] = pdf_text_is_visible(raw, obj)
             if visibility[address]:
-                painted_indices.add(index)
+                painted_objects[index] = address
                 glyphs_by_object.setdefault(address, []).append((index, (x0, y0, x1, y1)))
 
     obscured = overlaid_pdf_glyphs(page, bitmap, raw, raster, glyphs_by_object) if raster is not None and glyphs_by_object else set()
     glyphs = []
     for x0, y0, x1, y1, char, index in positioned:
-        painted = index in painted_indices and index not in obscured
+        painted = index in painted_objects and index not in obscured
         if painted and raster is not None:
             # A painted glyph may still match the background on the final rendered page.
             with raster.crop((max(0, x0 - 1), max(0, y0 - 1),
@@ -409,7 +409,7 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
                       "box": [x0 / bitmap.width, top, (x1 - x0) / bitmap.width, bottom - top]}
             if char == ".":
                 native["font_x_bounds"] = (min(columns) / bitmap.width, max(columns) / bitmap.width)
-                native["period_size"] = (round(font_right - font_left, 2), round(font_top - font_bottom, 2))
+                native["period_run"] = painted_objects[index]
         glyphs.append((x0, y0, x1, y1, char, native, index in obscured))
     glyphs.sort(key=lambda g: ((g[1]+g[3])/2,g[0]))
     lines = []

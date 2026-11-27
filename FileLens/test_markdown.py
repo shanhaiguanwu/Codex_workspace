@@ -511,6 +511,21 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "1. .5 mol\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_space_when_another_text_run_widens_period_spacing(self):
+        import worker
+
+        # Both text objects use the same font size, with independent character spacing.
+        right = b"\n0 0 0 rg BT /F1 44 Tf 4 Tc 320 65 Td (END...) Tj ET"
+        commands = (b"BT /F1 44 Tf -8 Tw 30 65 Td [(1.) 90.90909 (.) 90.90909 (.5 mol)] TJ ET\n"
+                    b"1 1 1 rg 66.250 63 5.300 8 re f" + right)
+        clean = b"BT /F1 44 Tf -8 Tw 30 65 Td (1. .5 mol) Tj ET" + right
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (540, 180)), 0, result)
+        worker.render_pdf(pdf_page(clean, (540, 180)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "1. .5 mol END...\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_keeps_space_before_separate_ellipsis(self):
         import worker
 

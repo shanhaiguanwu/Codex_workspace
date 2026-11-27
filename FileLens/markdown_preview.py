@@ -57,14 +57,14 @@ def is_cjk(char):
 
 
 def period_tracking(row):
-    """Measure same-size period spacing from intact pairs with no source space."""
+    """Measure period spacing within each PDF text object on the line."""
     tracking = {}
     for left, right in zip(row, row[1:]):
-        size = right.get("period_size")
-        if size is None or size != left.get("period_size") or right.get("after_cover") or right.get("before"):
+        run = right.get("period_run")
+        if run is None or run != left.get("period_run") or right.get("after_cover") or right.get("before"):
             continue
         gap = right["font_x_bounds"][0] - left["font_x_bounds"][1]
-        tracking[size] = min(tracking.get(size, gap), gap)
+        tracking[run] = min(tracking.get(run, gap), gap)
     return tracking
 
 
@@ -101,9 +101,9 @@ def line_units(spans, width, height):
             if span.get("after_cover") and previous.get("native"):
                 if previous["text"] == span["text"] == ".":
                     gap = (span["font_x_bounds"][0] - previous["font_x_bounds"][1]) * width
-                    size = span["period_size"]
-                    line_gap = tracking.get(size, 0) if size == previous["period_size"] else 0
-                    min_gap = max(0, line_gap) * width + 2  # Allow for rounding in the PDF projection.
+                    run = span["period_run"]
+                    run_gap = tracking.get(run, 0) if run == previous["period_run"] else 0
+                    min_gap = max(0, run_gap) * width + 2  # Allow for rounding in the PDF projection.
                 else:
                     left, _, glyph_width, _ = previous["box"]
                     gap = (span["box"][0] - left - glyph_width) * width
