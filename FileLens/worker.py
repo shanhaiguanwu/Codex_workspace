@@ -417,7 +417,6 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
     for line, (_,height,items) in enumerate(lines):
         items.sort(key=lambda g:g[0])
         previous = None
-        previous_visible = None
         skipped_covered = False
         for x0,y0,x1,y1,char,native,covered in items:
             gap = x0-previous if previous is not None else 0
@@ -425,10 +424,9 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
             spans.append({"text":char,"before":before,"line":line,
                           "box":[round(x0/bitmap.width,7),round(y0/bitmap.height,7),round((x1-x0)/bitmap.width,7),round((y1-y0)/bitmap.height,7)]})
             if native is not None:
-                if skipped_covered and previous_visible is not None and x0 - previous_visible > height * .3:
-                    native["before"] = " "
+                if skipped_covered:
+                    native["after_cover"] = True
                 visible.append({**spans[-1], **native})
-                previous_visible = x1
                 skipped_covered = False
             elif covered:
                 skipped_covered = True

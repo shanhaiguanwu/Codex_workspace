@@ -56,7 +56,7 @@ def is_cjk(char):
     return bool(char) and (CJK_FIRST <= char <= CJK_LAST or char in CJK_PUNCT)
 
 
-def line_units(spans):
+def line_units(spans, width, height):
     """Group spans into visual lines, keeping left-to-right order."""
     units = []
     for span in spans:
@@ -80,7 +80,16 @@ def line_units(spans):
             units.append({"center": center, "height": h, "spans": [span],
                           "x0": x, "x1": x + w, "y0": y, "y1": y + h})
     for unit in units:
-        unit["spans"].sort(key=lambda item: float(item["box"][0]))
+        row = unit["spans"]
+        row.sort(key=lambda item: float(item["box"][0]))
+        # Native punctuation can join this line even when it fell outside the PDF glyph row.
+        for index, span in enumerate(row[1:], start=1):
+            previous = row[index - 1]
+            if span.get("after_cover") and previous.get("native"):
+                left, _, glyph_width, glyph_height = previous["box"]
+                gap = (span["box"][0] - left - glyph_width) * width
+                if gap > max(glyph_height, span["box"][3]) * height * .3:
+                    row[index] = {**span, "before": " "}
     units.sort(key=lambda item: (round(item["y0"], 4), item["x0"]))
     return units
 
@@ -344,7 +353,7 @@ def build(image, spans, figures=None, ocr=False, truncated=False):
     """Compose the Markdown source for one page or image."""
     width, height = image.size
     spans = spans or []
-    units = line_units(spans)
+    units = line_units(spans, width, height)
     if figures is None:
         try:
             from reflow_preview import detected_figures

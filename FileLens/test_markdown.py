@@ -429,6 +429,33 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "KEEP PUBLIC\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_decimal_digits_together(self):
+        import worker
+
+        # The spacing adjustments keep the decimal point and digits in their original positions.
+        commands = (b"BT /F1 44 Tf 30 65 Td [(12) 88 (i) 134 (.34)] TJ ET\n"
+                    b"1 1 1 rg 77.3 51 5.2 63 re f")
+        clean = b"BT /F1 44 Tf 30 65 Td (12.34) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "12.34\n")
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_cover_keeps_decimal_inside_display_formula(self):
+        import worker
+
+        commands = (b"BT /F1 44 Tf 30 65 Td [(C=2) 88 (i) 134 (.7)] TJ ET\n"
+                    b"1 1 1 rg 110.3 51 5.2 63 re f")
+        clean = b"BT /F1 44 Tf 30 65 Td (C=2.7) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "$$\nC=2.7\n$$\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_does_not_export_identically_shaped_old_glyphs(self):
         import worker
 
