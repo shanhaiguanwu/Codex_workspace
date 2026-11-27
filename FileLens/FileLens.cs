@@ -526,6 +526,7 @@ namespace FileLens {
         readonly Button copyText = new MonochromeButton { Text = "复制全部文字", AccessibleName = "复制图片文字", Width = 124, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button dragToggle = new MonochromeButton { Text = "拖动图片", AccessibleName = "切换拖动图片或选择文字", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button toMarkdown = new MonochromeButton { Text = "转为 Markdown", AccessibleName = "把当前图片转为 Markdown 源文", Width = 118, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
+        // Set by the main window for PDF pages so the export name carries the page number.
         internal string markdownName = "图片.md";
         string fullText;
         double zoom = 1;
@@ -543,6 +544,7 @@ namespace FileLens {
             var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, BackColor = Color.White };
             var footer = new Panel { Dock = DockStyle.Bottom, Height = 86 };
             copyText.FlatAppearance.BorderSize = dragToggle.FlatAppearance.BorderSize = toMarkdown.FlatAppearance.BorderSize = 0;
+            toMarkdown.Click += delegate { ConvertToMarkdown(); };
             tools.Controls.AddRange(new Control[] { copyText, dragToggle, toMarkdown });
             footer.Controls.Add(hint); footer.Controls.Add(tools);
             Controls.Add(viewport); Controls.Add(footer);
@@ -552,7 +554,6 @@ namespace FileLens {
             imageView.AccessibleName = "图片预览，可拖选文字后 Ctrl+C；滚轮缩放；中键或空格加左键拖动";
             copyText.Click += delegate { CopyText(); };
             dragToggle.Click += delegate { SetDragMode(!imageView.PanMode); imageView.Focus(); };
-            toMarkdown.Click += delegate { ConvertToMarkdown(); };
             imageView.SelectionChanged += delegate { copyText.Text = imageView.HasSelection ? "复制选中" : "复制全部文字"; };
             imageView.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Space) { imageView.SetPanKey(true); e.SuppressKeyPress = true; } };
             imageView.KeyUp += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Space) { imageView.SetPanKey(false); e.SuppressKeyPress = true; } };
@@ -575,6 +576,17 @@ namespace FileLens {
             dragToggle.Enabled = imageView.TextLayer.Count > 0;
             SetDragMode(!dragToggle.Enabled);
         }
+        internal void ConvertToMarkdown() {
+            if (imageView.Image == null) return;
+            Bitmap pixels;
+            try { pixels = new Bitmap(imageView.Image); }
+            catch (Exception) { hint.Text = "原图暂时无法读取，请重新打开预览后重试。"; return; }
+            using (pixels)
+            using (var window = new MarkdownWindow(pixels, Text.Replace(" · 图片预览", ""), markdownName,
+                delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertScreenshot(pixels, token)); })) {
+                window.ShowDialog(this);
+            }
+        }
         void SetDragMode(bool enabled) {
             imageView.CancelPan(); imageView.PanMode = enabled;
             dragToggle.BackColor = enabled ? Color.Black : Color.White;
@@ -588,15 +600,6 @@ namespace FileLens {
             catch (System.Runtime.InteropServices.ExternalException) { hint.Text = "剪贴板暂时无法访问，请重试。"; }
         }
         void FitImage() { imageView.CancelPan(); fit = true; LayoutImage(); }
-        internal void ConvertToMarkdown() {
-            if (imageView.Image == null) return;
-            // Recognising the page again keeps this entry working for captures and files alike.
-            using (var pixels = new Bitmap(imageView.Image))
-            using (var window = new MarkdownWindow(pixels, Text.Replace(" · 图片预览", ""), markdownName,
-                delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertScreenshot(pixels, token)); })) {
-                window.ShowDialog(this);
-            }
-        }
         void LayoutImage() {
             if (layingOut || IsDisposed || imageView.Image == null) return;
             layingOut = true;
@@ -2848,7 +2851,10 @@ namespace FileLens {
         // last tick first keeps a look alike block from being read as a jump, which would otherwise
         // stitch the same rows twice or in the wrong order.
         public static int Locate(uint[] canvas, int filled, uint[] frame, int top, int maxShift, int prior) {
-            if (canvas == null || frame == null || frame.Length < 12) return top;
+            return FindPosition(canvas, filled, frame, top, maxShift, prior) ?? top;
+        }
+        internal static int? FindPosition(uint[] canvas, int filled, uint[] frame, int top, int maxShift, int prior) {
+            if (canvas == null || frame == null || frame.Length < 12) return null;
             if (prior > maxShift) prior = maxShift;
             if (prior < -top) prior = -top;
             // The window has to reach the canvas top and the farthest shift the other way, not just
@@ -2876,9 +2882,9 @@ namespace FileLens {
                 }
             }
             // A wheel tick can skip past the starting crop. Match the visible suffix and keep the crop.
-            for (int above = 1; above <= maxShift; above++)
+            for (int above = 1; above <= Math.Min(maxShift, frame.Length - Math.Max(24, frame.Length / 4)); above++)
                 if (Fits(canvas, filled, frame, -above)) return 0;
-            return top;
+            return null;
         }
         // A frame fits when every row it can be checked against matches; rows past the end of the
         // stitch are the ones that would be appended, so they are simply not verified yet.
@@ -3015,7 +3021,7 @@ namespace FileLens {
         Bitmap longImage;
         internal System.Func<Bitmap> FrameSource = null;   // tests feed frames instead of the screen.
         Rectangle longRegion, captureDisplay;
-        int longTicks, longFilled, longLimit;
+        int longTicks, longFilled, longStored, longLimit;
         // One hash per stitched row, so a new frame can be placed against the whole stitch.
         uint[] longCanvas;
         uint[] longSignature;
@@ -3319,7 +3325,7 @@ namespace FileLens {
             longImage = new Bitmap(capture.Width, longLimit, PixelFormat.Format32bppPArgb);
             using (var canvas = Graphics.FromImage(longImage)) canvas.DrawImage(capture, new Rectangle(0, 0, capture.Width, capture.Height));
             longCanvas = new uint[longLimit];
-            longFilled = capture.Height;
+            longFilled = longStored = capture.Height;
             longMoved = false;
             longResult = false;
             longMotion = 0;
@@ -3355,6 +3361,10 @@ namespace FileLens {
         }
         internal void TickLongCapture() {
             if (!longMode) return;
+            CaptureLongFrame();
+            if (longFilled >= longLimit || longTicks >= LongMaxTicks) FinishLongCapture(false);
+        }
+        void CaptureLongFrame() {
             Bitmap frame = FrameSource != null ? FrameSource() : GrabRegion();
             if (frame == null) {
                 if (!longFrameUnavailable) {
@@ -3368,23 +3378,27 @@ namespace FileLens {
             longTicks++;
             uint[] signature = LongCaptureStitcher.RowSignature(frame);
             if (longCanvas != null && longImage != null && longSignature != null && !longSignature.SequenceEqual(signature)) {
-                int top = longFilled - longRegion.Height;
-                int located = LongCaptureStitcher.Locate(longCanvas, longFilled, signature, top, longRegion.Height - 12, longMotion);
-                if (located != top) longMotion = located - top;
-                if (located > top) {
-                    int fresh = Math.Min(located - top, longLimit - longFilled);
-                    if (fresh > 0) {
-                        int source = longFilled - located;
+                int height = longRegion.Height, top = longFilled - height;
+                // Keep confirmed rows available for matching after the visible preview shrinks.
+                int matchedRows = longStored;
+                int? located = LongCaptureStitcher.FindPosition(longCanvas, matchedRows, signature, top, matchedRows - top - 12, longMotion);
+                if (!located.HasValue && longFilled < longStored) {
+                    // A page may repaint below the current position after a rollback.
+                    matchedRows = longFilled;
+                    located = LongCaptureStitcher.FindPosition(longCanvas, matchedRows, signature, top, height - 12, longMotion);
+                }
+                if (located.HasValue && located.Value != top) {
+                    int bottom = Math.Min(located.Value + height, longLimit);
+                    if (bottom > matchedRows) {
+                        int source = matchedRows - located.Value, fresh = bottom - matchedRows;
                         using (var canvas = Graphics.FromImage(longImage))
-                            canvas.DrawImage(frame, new Rectangle(0, longFilled, longRegion.Width, fresh),
+                            canvas.DrawImage(frame, new Rectangle(0, matchedRows, longRegion.Width, fresh),
                                 new Rectangle(0, source, longRegion.Width, fresh), GraphicsUnit.Pixel);
-                        Array.Copy(signature, source, longCanvas, longFilled, fresh);
-                        longFilled += fresh;
+                        Array.Copy(signature, source, longCanvas, matchedRows, fresh);
+                        longStored = bottom;
                     }
-                    longMoved = true;
-                } else if (located < top) {
-                    // Scrolling back takes rows away again, so the stitch gets shorter instead of padded.
-                    longFilled = located + longRegion.Height;
+                    longMotion = located.Value - top;
+                    longFilled = bottom;
                     longMoved = true;
                 }
             }
@@ -3392,8 +3406,6 @@ namespace FileLens {
             longSignature = signature;
             LayoutLongBar();
             Invalidate();
-            // A pause is not an ending: stitching stops when the user says so.
-            if (longFilled >= longLimit || longTicks >= LongMaxTicks) FinishLongCapture();
         }
         void PaintLongCapture(Graphics g) {
             // Everything but the frame is keyed out, so the page stays live and keeps scrolling.
@@ -3527,13 +3539,14 @@ namespace FileLens {
             finishHover = 0;
             finishPressed = false;
             previewBox = Rectangle.Empty;
-            longFilled = 0;
+            longFilled = longStored = 0;
             longCanvas = null;
             longTicks = 0;
         }
-        void FinishLongCapture() {
+        void FinishLongCapture(bool sampleLatest = true) {
             if (!longMode) return;
             StopLongTimer();
+            if (sampleLatest) CaptureLongFrame();
             Bitmap tall = null;
             try {
                 int height = Math.Min(longFilled, longImage.Height);
@@ -3594,7 +3607,7 @@ namespace FileLens {
         void SetOcrAction(string text, string compactText, string help) {
             captureOcrAction.Text = captureOcrAction.Width >= TextRenderer.MeasureText(text, labelFont).Width + 16 ? text : compactText;
             captureOcrAction.AccessibleName = text;
-            captureTip.SetToolTip(captureOcrAction, help);
+            captureTip.SetToolTip(captureOcrAction, help + "，右键可转为 Markdown");
         }
         async void RecognizeOrCopyCaptureText(object sender, EventArgs e) {
             if (capture == null || longMode || pendingCaptureOcr != null) return;
@@ -3623,6 +3636,14 @@ namespace FileLens {
                 }
             }
         }
+        void OpenCaptureMarkdown() {
+            if (capture == null || longMode) return;
+            using (var pixels = new Bitmap(capture))
+            using (var window = new MarkdownWindow(pixels, "截图", "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".md",
+                delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertScreenshot(pixels, token)); })) {
+                window.ShowDialog(this);
+            }
+        }
         void ShowCaptureText(object spans, string text) {
             captureTextView.Bounds = captureRect;
             captureTextView.Image = capture;
@@ -3643,14 +3664,6 @@ namespace FileLens {
             captureTextView.Visible = captureTextView.TextLayer.Count > 0;
             if (captureTextView.Visible) captureTextView.Focus();
             ShowCopyCaptureText();
-        }
-        void OpenCaptureMarkdown() {
-            if (capture == null || longMode) return;
-            using (var pixels = new Bitmap(capture))
-            using (var window = new MarkdownWindow(pixels, "截图", "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".md",
-                delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertScreenshot(pixels, token)); })) {
-                window.ShowDialog(this);
-            }
         }
         void ShowCopyCaptureText() {
             if (captureTextView.HasSelection)
@@ -3891,6 +3904,7 @@ namespace FileLens {
         protected override void Dispose(bool disposing) {
             if (disposing && !IsDisposed) {
                 ClearCaptureRecognition();
+                captureOcrAction.ContextMenuStrip.Dispose();
                 captureTip.Dispose();
                 labelFont.Dispose();
                 if (snapshot != null) snapshot.Dispose();
