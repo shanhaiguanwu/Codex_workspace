@@ -484,6 +484,32 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "WAIT...\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_space_before_leading_decimal_point(self):
+        import worker
+
+        commands = (b"BT /F1 44 Tf -8 Tw 30 65 Td [(1.) 90.90909 (.) 90.90909 (.5 mol)] TJ ET\n"
+                    b"1 1 1 rg 66.250 63 5.300 8 re f")
+        clean = b"BT /F1 44 Tf -8 Tw 30 65 Td (1. .5 mol) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "1. .5 mol\n")
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_cover_keeps_space_before_separate_ellipsis(self):
+        import worker
+
+        commands = (b"BT /F1 44 Tf -8 Tw 30 65 Td [(READY.) 90.90909 (.) 90.90909 (...)] TJ ET\n"
+                    b"1 1 1 rg 193.366 63 5.300 8 re f")
+        clean = b"BT /F1 44 Tf -8 Tw 30 65 Td (READY. ...) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "READY. ...\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_does_not_export_identically_shaped_old_glyphs(self):
         import worker
 

@@ -86,13 +86,15 @@ def line_units(spans, width, height):
         for index, span in enumerate(row[1:], start=1):
             previous = row[index - 1]
             if span.get("after_cover") and previous.get("native"):
-                left, _, glyph_width, _ = previous["box"]
-                gap = (span["box"][0] - left - glyph_width) * width
-                spacing_height = max(previous["ink_height"], span["ink_height"])
-                # Periods have a short ink box even at normal ellipsis spacing.
                 if previous["text"] == span["text"] == ".":
-                    spacing_height = max(previous["box"][3], span["box"][3])
-                if gap > spacing_height * height * .3:
+                    # Adjacent font bounds already account for normal period spacing.
+                    gap = (span["font_x_bounds"][0] - previous["font_x_bounds"][1]) * width
+                    min_gap = 2  # Allow for rounding the projected PDF coordinates.
+                else:
+                    left, _, glyph_width, _ = previous["box"]
+                    gap = (span["box"][0] - left - glyph_width) * width
+                    min_gap = max(previous["ink_height"], span["ink_height"]) * height * .3
+                if gap > min_gap:
                     row[index] = {**span, "before": " "}
     units.sort(key=lambda item: (round(item["y0"], 4), item["x0"]))
     return units
