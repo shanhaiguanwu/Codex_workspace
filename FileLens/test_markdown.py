@@ -678,6 +678,57 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(any("辨认不清" in problem for problem in result["problems"]))
         self.assertTrue(result["complete"])
 
+    def test_unclear_scan_respects_known_text_in_other_lines(self):
+        from PIL import ImageDraw
+
+        body = span("Body text", .08, .110, .07, .024)
+        citation = span("[58]", .155, .095, .025, .022)
+        with Image.new("L", (WIDTH, HEIGHT), 255) as image:
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((83, 111, 145, 132), fill=0)
+            draw.rectangle((156, 97, 176, 115), fill=0)
+            result = compose([body, citation], image=image)
+        self.assertIn("Body text", result["markdown"])
+        self.assertIn("[58]", result["markdown"])
+        self.assertEqual(result["unclear"], 0)
+
+    def test_unclear_scan_ignores_graphics_and_fraction_rules(self):
+        from PIL import ImageDraw
+
+        known = [span("Known label", .08, .10, .10, .024)]
+        graphics = {
+            "arrow": [(188, 111), (216, 111)],
+            "graph": [(184, 88), (190, 108), (214, 113), (226, 122), (233, 148)],
+            "fraction": [(189, 109), (225, 109)],
+        }
+        for name, points in graphics.items():
+            with self.subTest(graphic=name), Image.new("L", (WIDTH, HEIGHT), 255) as image:
+                draw = ImageDraw.Draw(image)
+                draw.line(points, fill=0, width=2)
+                if name == "arrow":
+                    draw.polygon([(216, 107), (227, 112), (216, 117)], fill=0)
+                result = compose(known, image=image)
+                self.assertEqual(result["markdown"], "Known label\n")
+
+    def test_unclear_scan_marks_missing_digits_next_to_graphics(self):
+        from PIL import ImageDraw, ImageFont
+
+        with Image.new("L", (WIDTH, HEIGHT), 255) as image:
+            draw = ImageDraw.Draw(image)
+            draw.line([(188, 77), (188, 153)], fill=0, width=2)
+            draw.text((195, 99), "50", fill=0, font=ImageFont.load_default(size=22))
+            result = compose([span("Known label", .08, .10, .10, .024)], image=image)
+        self.assertEqual(result["markdown"], "Known label [辨认不清]\n")
+
+    def test_unclear_scan_keeps_a_missing_equation_number_dash(self):
+        from PIL import ImageDraw
+
+        recognized = [span("(2", .08, .10, .022, .016), span("58)", .125, .10, .028, .016, " ")]
+        with Image.new("L", (WIDTH, HEIGHT), 255) as image:
+            ImageDraw.Draw(image).line([(107, 108), (120, 108)], fill=0, width=1)
+            result = compose(recognized, image=image)
+        self.assertEqual(result["markdown"], "(2 58) [辨认不清]\n")
+
 
 class CommandLineTests(unittest.TestCase):
     def test_blocks_request_matches_csharp_contract(self):

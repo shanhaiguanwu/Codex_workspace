@@ -320,12 +320,57 @@ def formula_block(lines, tag):
     return "$$\n" + joined + "\n$$"
 
 
-def unclear_marks(image, unit, em, width, height):
-    """Mark unread areas: ink inside a text line that no recognised span covers."""
+def unrecognized_ink(image, units, em, figures):
+    """Mask recognized glyphs and page graphics before looking for missing text."""
     try:
         import numpy as np
     except ImportError:
+        return None
+    with image.convert("L") as gray:
+        ink = np.asarray(gray) < 200
+    width, height = image.size
+    try:
+        import cv2
+    except ImportError:
+        pass
+    else:
+        # Classify whole strokes before glyph boxes can cut them into letter-sized pieces.
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+        w, h, area = stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT], stats[:, cv2.CC_STAT_AREA]
+        text_height = max(8, em * height)
+        thin = max(2, text_height * .22)
+        # A short dash can be a missing character, for example in an equation number.
+        horizontal = (w >= text_height * 1.5) & (w >= h * 3.5) & (area <= w * thin)
+        vertical = (h >= text_height * 1.25) & (h >= w * 3.5) & (area <= h * thin)
+        graphic = horizontal | vertical | ((w > text_height * 1.4) & (h > text_height * 2.4))
+        # A dark figure panel is background for reversed text, even if it is only one line tall.
+        panels = (w >= text_height * 2) & (h >= text_height * .8) & (area > w.astype(np.float64) * h * .6)
+        x, y = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP]
+        for left, top, figure_width, figure_height in figures:
+            inside = ((x >= left * width) & (y >= top * height)
+                      & (x + w <= (left + figure_width) * width) & (y + h <= (top + figure_height) * height))
+            graphic |= panels & inside
+        graphic[0] = True
+        ink = ~graphic[labels]
+
+    for unit in units:
+        for span in unit["spans"]:
+            x, y, w, h = map(float, span["box"])
+            y = span.get("ink_top", y)
+            h = span.get("ink_height", h)
+            left, top = max(0, int(x * width) - 2), max(0, int(y * height) - 1)
+            right, bottom = min(width, int((x + w) * width) + 3), min(height, int((y + h) * height) + 2)
+            if right > left and bottom > top:
+                ink[top:bottom, left:right] = False
+    return ink
+
+
+def unclear_marks(ink, unit, em, width, height):
+    """Mark groups of remaining ink near a text line."""
+    if ink is None:
         return []
+    import numpy as np
+
     # Unread ink usually sits just past the recognised words, so widen the band.
     margin = max(em * 2, .02)
     left = max(0, int((unit["x0"] - margin) * width))
@@ -334,37 +379,17 @@ def unclear_marks(image, unit, em, width, height):
     bottom = min(height, int(unit["y1"] * height) + 1)
     if right - left < 8 or bottom - top < 4:
         return []
-    try:
-        with image.crop((left, top, right, bottom)) as window:
-            columns = np.asarray(window.convert("L"))
-    except Exception:
-        return []
-    if columns.size == 0:
-        return []
-    ink = (columns < 200).any(axis=0)
-    covered = np.zeros(ink.shape, dtype=bool)
-    for span in unit["spans"]:
-        start = max(0, int(float(span["box"][0]) * width) - left - 2)
-        stop = min(ink.size, int((float(span["box"][0]) + float(span["box"][2])) * width) - left + 3)
-        covered[start:stop] = True
+    columns = np.flatnonzero(ink[top:bottom, left:right].any(axis=0))
     needed = max(4, int(em * width * .6))
-    gaps, run = 0, 0
-    for flagged, inked in zip(covered, ink):
-        if inked and not flagged:
-            run += 1
-        else:
-            if run >= needed:
-                gaps += 1
-            run = 0
-    if run >= needed:
-        gaps += 1
+    splits = np.flatnonzero(np.diff(columns) > max(2, needed // 3)) + 1
+    gaps = sum(len(run) >= needed for run in np.split(columns, splits))
     return [UNCLEAR] * min(4, gaps)
 
 
-def block_text(unit, em, image, width, height):
+def block_text(unit, em, ink, width, height):
     """Render one non-table line: inline formulas, plus marks for unread areas."""
     text = inline_formulas(group_text(unit["spans"], em))
-    for mark in unclear_marks(image, unit, em, width, height):
+    for mark in unclear_marks(ink, unit, em, width, height):
         text += " " + mark
     return text
 
@@ -380,7 +405,9 @@ def build(image, spans, figures=None, ocr=False, truncated=False):
             figures = detected_figures(image, spans)
         except Exception:
             figures = []
+    figures = list(figures or ())
     em = em_size(units, height)
+    ink = unrecognized_ink(image, units, em, figures) if units else None
     tables = build_tables(units, em)
     in_table = set()
     for table in tables:
@@ -391,7 +418,7 @@ def build(image, spans, figures=None, ocr=False, truncated=False):
     for unit in units:
         if id(unit) not in in_table:
             places.append({"y": float(unit["y0"]), "kind": "line", "unit": unit})
-    for box in figures or []:
+    for box in figures:
         places.append({"y": float(box[1]), "kind": "figure"})
     places.sort(key=lambda place: place["y"])
 
@@ -433,7 +460,7 @@ def build(image, spans, figures=None, ocr=False, truncated=False):
                            "lines": [joined], "tag": tag, "bottom": float(unit["y1"]),
                            "tagged": bool(tag)})
             continue
-        text = block_text(unit, em, image, width, height)
+        text = block_text(unit, em, ink, width, height)
         if paragraph is not None and float(unit["y0"]) - paragraph["bottom"] < em * JOIN_GAP:
             separator = "" if (is_cjk(paragraph["text"][-1:]) and is_cjk(text[:1])) else " "
             paragraph["text"] += separator + text
