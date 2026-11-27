@@ -320,6 +320,62 @@ def formula_block(lines, tag):
     return "$$\n" + joined + "\n$$"
 
 
+def component_text_heights(stats, units, width, height, em):
+    """Use the height of the nearby text line when judging a component."""
+    import numpy as np
+
+    x, y, w, h, _ = stats.T
+    sizes = np.zeros(len(stats))
+    margin = max(em * 2, .02)
+    for unit in units:
+        near = ((x < (unit["x1"] + margin) * width) & (x + w > (unit["x0"] - margin) * width)
+                & (y < unit["y1"] * height) & (y + h > unit["y0"] * height))
+        sizes[near] = np.maximum(sizes[near], unit["height"] * height)
+    return np.maximum(8, np.where(sizes > 0, sizes, em * height))
+
+
+def without_graphics(ink, units, em, figures):
+    import cv2
+    import numpy as np
+
+    height, width = ink.shape
+    pixels = ink.astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(pixels, connectivity=8)
+    x, y, w, h, area = stats.T
+    size = component_text_heights(stats, units, width, height, em)
+    thin = np.maximum(2, size * .22)
+    # A short dash can be a missing character, for example in an equation number.
+    horizontal = (w >= size * 1.5) & (w >= h * 3.5) & (area <= w * thin)
+    vertical = (h >= size * 1.25) & (h >= w * 3.5) & (area <= h * thin)
+    box_area = w.astype(float) * h
+    large = (w > size * 1.4) & (h > size * 2.4)
+    run = max(12, round(em * height * 2))
+    rules = (cv2.morphologyEx(pixels, cv2.MORPH_OPEN, np.ones((1, run), dtype=np.uint8))
+             | cv2.morphologyEx(pixels, cv2.MORPH_OPEN, np.ones((run, 1), dtype=np.uint8))).astype(bool)
+    has_rule = np.zeros(len(stats), dtype=bool)
+    has_rule[labels[rules]] = True
+    graphic = horizontal | vertical | (large & (has_rule | (area <= box_area * .3) | (area >= box_area * .7)))
+    # A dark figure panel is background for reversed text, even if it is only one line tall.
+    panels = (w >= size * 2) & (h >= size * .8) & (area > box_area * .6)
+    for left, top, figure_width, figure_height in figures:
+        inside = ((x >= left * width) & (y >= top * height)
+                  & (x + w <= (left + figure_width) * width) & (y + h <= (top + figure_height) * height))
+        graphic |= inside & panels
+    graphic[0] = False
+    graphics = graphic[labels] & ink
+
+    # Cut long straight strokes so glyphs that touch an axis can be considered separately.
+    residual = graphics & ~rules & has_rule[labels]
+    _, fragments, boxes, _ = cv2.connectedComponentsWithStats(residual.astype(np.uint8), connectivity=8)
+    _, _, w, h, area = boxes.T
+    size = component_text_heights(boxes, units, width, height, em)
+    box_area = w.astype(float) * h
+    glyph = ((h >= size * .5) & (h <= size * 1.35) & (w >= np.maximum(3, size * .2)) & (w <= size * 1.4)
+             & (area >= box_area * .22) & (area <= box_area * .78))
+    glyph[0] = False
+    return (ink & ~graphics) | glyph[fragments]
+
+
 def unrecognized_ink(image, units, em, figures):
     """Mask recognized glyphs and page graphics before looking for missing text."""
     try:
@@ -330,28 +386,9 @@ def unrecognized_ink(image, units, em, figures):
         ink = np.asarray(gray) < 200
     width, height = image.size
     try:
-        import cv2
+        ink = without_graphics(ink, units, em, figures)
     except ImportError:
         pass
-    else:
-        # Classify whole strokes before glyph boxes can cut them into letter-sized pieces.
-        _, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
-        w, h, area = stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT], stats[:, cv2.CC_STAT_AREA]
-        text_height = max(8, em * height)
-        thin = max(2, text_height * .22)
-        # A short dash can be a missing character, for example in an equation number.
-        horizontal = (w >= text_height * 1.5) & (w >= h * 3.5) & (area <= w * thin)
-        vertical = (h >= text_height * 1.25) & (h >= w * 3.5) & (area <= h * thin)
-        graphic = horizontal | vertical | ((w > text_height * 1.4) & (h > text_height * 2.4))
-        # A dark figure panel is background for reversed text, even if it is only one line tall.
-        panels = (w >= text_height * 2) & (h >= text_height * .8) & (area > w.astype(np.float64) * h * .6)
-        x, y = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP]
-        for left, top, figure_width, figure_height in figures:
-            inside = ((x >= left * width) & (y >= top * height)
-                      & (x + w <= (left + figure_width) * width) & (y + h <= (top + figure_height) * height))
-            graphic |= panels & inside
-        graphic[0] = True
-        ink = ~graphic[labels]
 
     for unit in units:
         for span in unit["spans"]:

@@ -729,6 +729,47 @@ class ValidationTests(unittest.TestCase):
             result = compose(recognized, image=image)
         self.assertEqual(result["markdown"], "(2 58) [辨认不清]\n")
 
+    def draw_text_span(self, draw, text, position, size, bold=False):
+        from PIL import ImageFont
+
+        font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / ("arialbd.ttf" if bold else "arial.ttf")
+        if not font.is_file():
+            self.skipTest("Requires Arial")
+        face = ImageFont.truetype(str(font), size)
+        draw.text(position, text, font=face, fill=0)
+        left, top, right, bottom = draw.textbbox(position, text, font=face)
+        return span(text, left / WIDTH, top / HEIGHT, (right - left) / WIDTH, (bottom - top) / HEIGHT, " ")
+
+    def test_unclear_scan_uses_title_height_for_missing_large_digit(self):
+        from PIL import ImageDraw
+
+        with Image.new("L", (WIDTH, HEIGHT), 255) as image:
+            draw = ImageDraw.Draw(image)
+            recognized = [self.draw_text_span(draw, "AMOUNT", (45, 64), 62),
+                          self.draw_text_span(draw, "mol", (416, 64), 62)]
+            self.draw_text_span(draw, "8", (370, 61), 72, bold=True)
+            for i in range(1, 4):
+                recognized.append(self.draw_text_span(draw, f"Body line {i}", (53, 191 + i * 27), 20))
+            result = compose(recognized, image=image)
+        self.assertIn("AMOUNT mol [辨认不清]", result["markdown"])
+        self.assertEqual(result["unclear"], 1)
+
+    def test_unclear_scan_keeps_missing_digits_touching_an_axis(self):
+        from PIL import ImageDraw
+
+        with Image.new("L", (WIDTH, HEIGHT), 255) as image:
+            draw = ImageDraw.Draw(image)
+            recognized = [self.draw_text_span(draw, "Value", (80, 93), 31),
+                          self.draw_text_span(draw, "mol", (237, 93), 31)]
+            digits = self.draw_text_span(draw, "50", (197, 93), 31)
+            top = round(digits["box"][1] * HEIGHT)
+            draw.line([(196, top), (288, top), (288, 63)], fill=0, width=2)
+            result = compose(recognized, image=image)
+            self.assertEqual(result["markdown"], "Value mol [辨认不清]\n")
+            draw.rectangle((196, top + 2, 231, 124), fill=255)
+            result = compose(recognized, image=image)
+        self.assertEqual(result["markdown"], "Value mol\n")
+
 
 class CommandLineTests(unittest.TestCase):
     def test_blocks_request_matches_csharp_contract(self):
