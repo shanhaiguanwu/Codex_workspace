@@ -404,7 +404,7 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
             space = index > 0 and raw.FPDFText_GetUnicode(textpage, index - 1) in (9, 32, 160)
             native = {"native": True, "before": " " if space else "",
                       "box": [x0 / bitmap.width, top, (x1 - x0) / bitmap.width, bottom - top]}
-        glyphs.append((x0, y0, x1, y1, char, native))
+        glyphs.append((x0, y0, x1, y1, char, native, index in obscured))
     glyphs.sort(key=lambda g: ((g[1]+g[3])/2,g[0]))
     lines = []
     for glyph in glyphs:
@@ -417,13 +417,21 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
     for line, (_,height,items) in enumerate(lines):
         items.sort(key=lambda g:g[0])
         previous = None
-        for x0,y0,x1,y1,char,native in items:
+        previous_visible = None
+        skipped_covered = False
+        for x0,y0,x1,y1,char,native,covered in items:
             gap = x0-previous if previous is not None else 0
             before = "\t" if gap>height*2 else " " if gap>height*.3 else ""
             spans.append({"text":char,"before":before,"line":line,
                           "box":[round(x0/bitmap.width,7),round(y0/bitmap.height,7),round((x1-x0)/bitmap.width,7),round((y1-y0)/bitmap.height,7)]})
             if native is not None:
+                if skipped_covered and previous_visible is not None and x0 - previous_visible > height * .3:
+                    native["before"] = " "
                 visible.append({**spans[-1], **native})
+                previous_visible = x1
+                skipped_covered = False
+            elif covered:
+                skipped_covered = True
             previous=x1
     return spans
 

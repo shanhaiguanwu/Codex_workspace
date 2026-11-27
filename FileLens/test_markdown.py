@@ -417,6 +417,18 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "![图示](figure-01.png)\n\nKEEP PUBLIC\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_visible_word_gap_after_hidden_glyphs(self):
+        import worker
+
+        # The white rectangle covers only the two x glyphs and leaves a visible word gap.
+        commands = (b"BT /F1 44 Tf 30 65 Td (KEEPxxPUBLIC) Tj ET\n"
+                    b"1 1 1 rg 146.5 50 45.784 65 re f")
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        self.assertEqual(result["page_text"], "KEEPxxPUBLIC")
+        self.assertEqual(result["markdown"], "KEEP PUBLIC\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_does_not_export_identically_shaped_old_glyphs(self):
         import worker
 
