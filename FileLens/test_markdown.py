@@ -392,6 +392,31 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "PUBLIC\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_only_removes_covered_glyphs_from_shared_text_object(self):
+        from PIL import ImageDraw, ImageFont
+        import worker
+
+        font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf"
+        if not font.is_file():
+            self.skipTest("Requires Segoe UI Symbol")
+        with Image.new("RGB", (530, 150), "white") as image:
+            draw = ImageDraw.Draw(image)
+            for y in range(34, 100, 4):
+                for x in range(182, 520, 4):
+                    if (x // 4 + y // 4) % 2 == 0:
+                        draw.rectangle((x, y, x + 3, y + 3), fill=(242, 242, 242))
+            draw.text((287, 35), "PUBLIC", font=ImageFont.truetype(str(font), 44), fill="black")
+            # KEEP is white on the black panel. SECRET is white on white behind the clipped image.
+            commands = (b"0 0 0 rg 12 49 154 61 re f\n"
+                        b"1 1 1 rg BT /F1 44 Tf 30 65 Td (KEEP             SECRET) Tj ET\n"
+                        b"q 182 18 340 114 re W n 530 0 0 150 0 0 cm /Im Do Q")
+            pdf = pdf_page(commands, image.size, image.tobytes())
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf, 0, result)
+        self.assertEqual(result["page_text"], "KEEP SECRET")
+        self.assertEqual(result["markdown"], "![图示](figure-01.png)\n\nKEEP PUBLIC\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_does_not_export_identically_shaped_old_glyphs(self):
         import worker
 

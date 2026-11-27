@@ -245,8 +245,8 @@ def pdf_object_state(set_active, objects, active):
             raise RuntimeError("无法恢复 PDF 页面对象。")
 
 
-def pdf_paint_covers_text(page, bitmap, raw, raster, text, bounds, covers, leaves):
-    """Check whether covering paint hides the text's contribution to the composited page."""
+def covered_pdf_glyphs(page, bitmap, raw, raster, text, bounds, covers, leaves, glyphs):
+    """Find the glyphs whose contribution to the composited page is covered."""
     import numpy as np
     from pypdfium2 import PdfBitmap
 
@@ -257,7 +257,14 @@ def pdf_paint_covers_text(page, bitmap, raw, raster, text, bounds, covers, leave
     x0, y0 = max(0, min(columns)), max(0, min(rows))
     x1, y1 = min(bitmap.width, max(columns) + 1), min(bitmap.height, max(rows) + 1)
     if x1 <= x0 or y1 <= y0:
-        return False
+        return set()
+
+    regions = {}
+    for index, (left, top, right, bottom) in glyphs:
+        left, top = max(left, x0), max(top, y0)
+        right, bottom = min(right, x1), min(bottom, y1)
+        if left < right and top < bottom:
+            regions[index] = (slice(top - y0, bottom - y0), slice(left - x0, right - x0))
 
     set_active = raw.FPDFPageObj_SetIsActive
 
@@ -273,6 +280,8 @@ def pdf_paint_covers_text(page, bitmap, raw, raster, text, bounds, covers, leave
             changed = composite != render_region(area, 0xFFFFFFFF)
         return changed.any(axis=2) if changed.ndim == 3 else changed
 
+    obscured = set()
+    unverified = regions
     area = PdfBitmap.new_native(x1 - x0, y1 - y0, bitmap.format, rev_byteorder=bitmap.rev_byteorder)
     try:
         # Test the text itself in both paint stacks. Comparing only a cover's color or alpha
@@ -282,10 +291,14 @@ def pdf_paint_covers_text(page, bitmap, raw, raster, text, bounds, covers, leave
         if exposed_ink.any():
             with raster.crop((x0, y0, x1, y1)) as original:
                 visible_ink = text_contribution(np.asarray(original))
-            return bool(np.any(exposed_ink & ~visible_ink))
+            lost_ink = exposed_ink & ~visible_ink
+            obscured = {index for index, region in regions.items() if lost_ink[region].any()}
+            unverified = {index: region for index, region in regions.items() if not exposed_ink[region].any()}
     finally:
         area.close()
 
+    if not unverified:
+        return obscured
     # A glyph can have no visible contribution even after removing the cover, for example
     # when its color matches the background or a replacement glyph already hides it.
     # Keep Form containers active so their transforms and clipping apply to both masks.
@@ -294,26 +307,30 @@ def pdf_paint_covers_text(page, bitmap, raw, raster, text, bounds, covers, leave
         with pdf_object_state(set_active, leaves, False):
             with pdf_object_state(set_active, covers, True):
                 covered = render_region(area, 0)[:, :, 3] != 0
-            if not covered.any():
-                return False
-            with pdf_object_state(set_active, [text], True):
-                return bool(np.any(covered & (render_region(area, 0)[:, :, 3] != 0)))
+            if covered.any():
+                with pdf_object_state(set_active, [text], True):
+                    covered_ink = covered & (render_region(area, 0)[:, :, 3] != 0)
+                obscured.update(index for index, region in unverified.items() if covered_ink[region].any())
     finally:
         area.close()
+    return obscured
 
 
-def overlaid_pdf_text(page, bitmap, raw, raster):
+def overlaid_pdf_glyphs(page, bitmap, raw, raster, glyphs_by_object):
     """Raster-check native text that precedes potentially overlapping paint."""
     leaves = [(obj, bounds) for obj, bounds in pdf_paint_objects(page, raw) if pdf_object_active(raw, obj)]
     covers = []
     candidates = []
     for obj, bounds in reversed(leaves):
         if obj.type == raw.FPDF_PAGEOBJ_TEXT and covers:
+            glyphs = glyphs_by_object.get(ctypes.cast(obj.raw, ctypes.c_void_p).value)
+            if not glyphs:
+                continue
             left, bottom, right, top = bounds
             overlapping = [cover for cover, (l, b, r, t) in covers
                            if left < r and right > l and bottom < t and top > b]
             if overlapping:
-                candidates.append((obj, bounds, overlapping))
+                candidates.append((obj, bounds, overlapping, glyphs))
         elif obj.type == raw.FPDF_PAGEOBJ_PATH:
             fill, stroke = ctypes.c_int(), ctypes.c_int()
             if raw.FPDFPath_GetDrawMode(obj.raw, ctypes.byref(fill), ctypes.byref(stroke)) and fill.value != raw.FPDF_FILLMODE_NONE:
@@ -327,19 +344,23 @@ def overlaid_pdf_text(page, bitmap, raw, raster):
         return set()
     set_active = getattr(raw, "FPDFPageObj_SetIsActive", None)
     if set_active is None:
-        return {ctypes.cast(obj.raw, ctypes.c_void_p).value for obj, _, _ in candidates}
+        return {index for _, _, _, glyphs in candidates for index, _ in glyphs}
     active_objects = [obj for obj, _ in leaves]
-    return {ctypes.cast(obj.raw, ctypes.c_void_p).value for obj, bounds, overlapping in candidates
-            if pdf_paint_covers_text(page, bitmap, raw, raster, obj, bounds, overlapping, active_objects)}
+    obscured = set()
+    for obj, bounds, overlapping, glyphs in candidates:
+        obscured.update(covered_pdf_glyphs(page, bitmap, raw, raster, obj, bounds, overlapping,
+                                           active_objects, glyphs))
+    return obscured
 
 
 def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
     from pypdfium2 import raw
     converter = bitmap.get_posconv(page)
-    glyphs = []
+    positioned = []
     visibility = {}
+    painted_indices = set()
+    glyphs_by_object = {}
     get_object = getattr(raw, "FPDFText_GetTextObject", None)
-    obscured = overlaid_pdf_text(page, bitmap, raw, raster) if raster is not None and visible is not None and get_object is not None else set()
     # shortcut: cap the original-page layer at 20,000 glyphs; the text view retains the larger text limit.
     for index in range(min(textpage.count_chars(), MAX_PDF_TEXT_SPANS)):
         code = raw.FPDFText_GetUnicode(textpage, index)
@@ -351,21 +372,28 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         x0,y0,x1,y1 = max(0,min(xs)),max(0,min(ys)),min(bitmap.width,max(xs)),min(bitmap.height,max(ys))
         if x1 <= x0 or y1 <= y0: continue
-        painted = False
+        positioned.append((x0, y0, x1, y1, char, index))
         if visible is not None and get_object is not None:
             obj = get_object(textpage, index)
             address = ctypes.cast(obj, ctypes.c_void_p).value
             if address not in visibility:
-                visibility[address] = address not in obscured and pdf_text_is_visible(raw, obj)
-            painted = visibility[address]
-            if painted and raster is not None:
-                # A painted glyph may still match the background on the final rendered page.
-                with raster.crop((max(0, x0 - 1), max(0, y0 - 1),
-                                  min(bitmap.width, x1 + 1), min(bitmap.height, y1 + 1))) as crop:
-                    extrema = crop.getextrema()
-                    if len(crop.getbands()) == 1:
-                        extrema = (extrema,)
-                    painted = any(low != high for low, high in extrema)
+                visibility[address] = pdf_text_is_visible(raw, obj)
+            if visibility[address]:
+                painted_indices.add(index)
+                glyphs_by_object.setdefault(address, []).append((index, (x0, y0, x1, y1)))
+
+    obscured = overlaid_pdf_glyphs(page, bitmap, raw, raster, glyphs_by_object) if raster is not None and glyphs_by_object else set()
+    glyphs = []
+    for x0, y0, x1, y1, char, index in positioned:
+        painted = index in painted_indices and index not in obscured
+        if painted and raster is not None:
+            # A painted glyph may still match the background on the final rendered page.
+            with raster.crop((max(0, x0 - 1), max(0, y0 - 1),
+                              min(bitmap.width, x1 + 1), min(bitmap.height, y1 + 1))) as crop:
+                extrema = crop.getextrema()
+                if len(crop.getbands()) == 1:
+                    extrema = (extrema,)
+                painted = any(low != high for low, high in extrema)
         native = None
         if painted:
             # Use the font bounds vertically so small punctuation stays in its native line.
