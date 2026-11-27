@@ -245,6 +245,10 @@ def pdf_page(commands, size, pixels=None, forms=()):
                   if index + 1 < len(forms) else b"")
         objects.append(stream(body, b"/Type /XObject /Subtype /Form /BBox [0 0 %d %d] " % size
                               + b"/Resources << " + nested + b" >> "))
+    return pdf_objects(objects)
+
+
+def pdf_objects(objects):
     pdf = io.BytesIO()
     pdf.write(b"%PDF-1.4\n")
     offsets = []
@@ -320,6 +324,32 @@ class InputTests(unittest.TestCase):
         self.assertNotIn("23+", result["markdown"])
         self.assertEqual(result["markdown"].count("REF-6"), 1)
         self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_same_color_cover_never_exports_covered_text(self):
+        import worker
+
+        # The Type 3 glyphs are solid black rectangles. Covering them with black
+        # leaves the pixels at the glyph coordinates unchanged.
+        commands = (b"0 0 0 rg BT /F1 40 Tf 60 75 Td (SECRET) Tj ET\n"
+                    b"0 0 0 rg 60 75 120 20 re f")
+        glyph = b"500 0 0 0 500 500 d1\n0 0 500 500 re f"
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 450 220] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(commands) + commands + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type3 /Name /F1 /FontBBox [0 0 500 500] "
+            b"/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /C 6 0 R /E 6 0 R /R 6 0 R /S 6 0 R /T 6 0 R >> "
+            b"/Encoding << /Type /Encoding /Differences [67 /C 69 /E 82 /R /S /T] >> "
+            b"/FirstChar 67 /LastChar 84 /Widths [" + b"500 " * 18 + b"] /Resources << >> >>",
+            b"<< /Length %d >>\nstream\n" % len(glyph) + glyph + b"\nendstream",
+        ]
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf_objects(objects), 0, result)
+        self.assertEqual(result["page_text"], "SECRET")
+        self.assertNotIn("SECRET", result["markdown"])
+        self.assertFalse(result["markdown_complete"])
 
     def test_pdf_markdown_rechecks_text_covered_by_later_paint(self):
         import worker
