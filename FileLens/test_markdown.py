@@ -484,6 +484,20 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "WAIT...\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_ellipsis_with_uniform_character_spacing(self):
+        import worker
+
+        # Tc adds two points of tracking to every glyph, including all three visible dots.
+        commands = (b"BT /F1 44 Tf 2 Tc 30 65 Td [(WAIT.) 161.727273 (.) 161.727273 (..)] TJ ET\n"
+                    b"1 1 1 rg 158.670 64.350 5.300 5.700 re f")
+        clean = b"BT /F1 44 Tf 2 Tc 30 65 Td (WAIT...) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "WAIT...\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_keeps_space_before_leading_decimal_point(self):
         import worker
 

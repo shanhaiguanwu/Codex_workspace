@@ -56,6 +56,18 @@ def is_cjk(char):
     return bool(char) and (CJK_FIRST <= char <= CJK_LAST or char in CJK_PUNCT)
 
 
+def period_tracking(row):
+    """Measure same-size period spacing from intact pairs with no source space."""
+    tracking = {}
+    for left, right in zip(row, row[1:]):
+        size = right.get("period_size")
+        if size is None or size != left.get("period_size") or right.get("after_cover") or right.get("before"):
+            continue
+        gap = right["font_x_bounds"][0] - left["font_x_bounds"][1]
+        tracking[size] = min(tracking.get(size, gap), gap)
+    return tracking
+
+
 def line_units(spans, width, height):
     """Group spans into visual lines, keeping left-to-right order."""
     units = []
@@ -82,14 +94,16 @@ def line_units(spans, width, height):
     for unit in units:
         row = unit["spans"]
         row.sort(key=lambda item: float(item["box"][0]))
+        tracking = period_tracking(row)
         # Native punctuation can join this line even when it fell outside the PDF glyph row.
         for index, span in enumerate(row[1:], start=1):
             previous = row[index - 1]
             if span.get("after_cover") and previous.get("native"):
                 if previous["text"] == span["text"] == ".":
-                    # Adjacent font bounds already account for normal period spacing.
                     gap = (span["font_x_bounds"][0] - previous["font_x_bounds"][1]) * width
-                    min_gap = 2  # Allow for rounding the projected PDF coordinates.
+                    size = span["period_size"]
+                    line_gap = tracking.get(size, 0) if size == previous["period_size"] else 0
+                    min_gap = max(0, line_gap) * width + 2  # Allow for rounding in the PDF projection.
                 else:
                     left, _, glyph_width, _ = previous["box"]
                     gap = (span["box"][0] - left - glyph_width) * width

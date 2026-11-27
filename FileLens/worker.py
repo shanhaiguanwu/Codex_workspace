@@ -397,8 +397,9 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
         native = None
         if painted:
             # Use the font bounds vertically so small punctuation stays in its native line.
-            left, bottom, right, top = textpage.get_charbox(index, loose=True)
-            points = [converter.to_bitmap(x, y) for x, y in ((left, bottom), (right, top), (left, top), (right, bottom))]
+            font_left, font_bottom, font_right, font_top = textpage.get_charbox(index, loose=True)
+            points = [converter.to_bitmap(x, y) for x, y in
+                      ((font_left, font_bottom), (font_right, font_top), (font_left, font_top), (font_right, font_bottom))]
             columns, rows = zip(*points)
             top = max(0, min(rows)) / bitmap.height
             bottom = min(bitmap.height, max(rows)) / bitmap.height
@@ -408,6 +409,7 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
                       "box": [x0 / bitmap.width, top, (x1 - x0) / bitmap.width, bottom - top]}
             if char == ".":
                 native["font_x_bounds"] = (min(columns) / bitmap.width, max(columns) / bitmap.width)
+                native["period_size"] = (round(font_right - font_left, 2), round(font_top - font_bottom, 2))
         glyphs.append((x0, y0, x1, y1, char, native, index in obscured))
     glyphs.sort(key=lambda g: ((g[1]+g[3])/2,g[0]))
     lines = []
