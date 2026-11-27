@@ -215,11 +215,11 @@ class FigureTests(unittest.TestCase):
         self.assertTrue(result["complete"])
 
 
-def pdf_page(commands, size, pixels=None, forms=()):
+def pdf_page(commands, size, pixels=None, forms=(), extra_resources=b""):
     def stream(data, properties=b""):
         return b"<< /Length %d " % len(data) + properties + b">>\nstream\n" + data + b"\nendstream"
 
-    resources = b"/Font << /F1 5 0 R >>"
+    resources = b"/Font << /F1 5 0 R >> " + extra_resources
     xobjects = []
     if pixels is not None:
         xobjects.append(b"/Im 6 0 R")
@@ -306,6 +306,24 @@ class InputTests(unittest.TestCase):
         with patch.object(worker, "apply_ocr") as ocr:
             worker.render_pdf(pdf_page(title + note + border, (1200, 1800)), 0, result)
         ocr.assert_not_called()
+        self.assertIn("Sample ID: REF-6", result["markdown"])
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_neutral_multiply_paint_keeps_native_small_text(self):
+        import worker
+
+        text = (b"BT /F1 44 Tf 90 1680 Td (CHEMISTRY REPORT) Tj ET\n"
+                b"BT /F1 6 Tf 90 1520 Td (Sample ID: REF-6) Tj ET\n")
+        white_multiply = b"q /Blend gs 1 1 1 rg 75 1510 200 32 re f Q"
+        resources = b"/ExtGState << /Blend << /BM /Multiply >> >>"
+        baseline, result = {"want_markdown": True}, {"want_markdown": True}
+        with patch.object(worker, "apply_ocr") as ocr:
+            worker.render_pdf(pdf_page(text, (1200, 1800)), 0, baseline)
+            worker.render_pdf(pdf_page(text + white_multiply, (1200, 1800),
+                                       extra_resources=resources), 0, result)
+        ocr.assert_not_called()
+        self.assertEqual(result["preview"], baseline["preview"])
+        self.assertEqual(result["markdown"], baseline["markdown"])
         self.assertIn("Sample ID: REF-6", result["markdown"])
         self.assertTrue(result["markdown_complete"])
 

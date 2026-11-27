@@ -218,8 +218,6 @@ def pdf_paint_objects(page, raw):
         elif obj.type in (raw.FPDF_PAGEOBJ_TEXT, raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_IMAGE):
             bounds = obj.get_bounds()
             yield obj, parent.on_rect(*bounds) if parent else bounds
-        else:
-            yield obj, None
 
 
 def pdf_object_active(raw, obj):
@@ -231,22 +229,22 @@ def pdf_object_active(raw, obj):
 
 
 @contextmanager
-def pdf_object_state(set_active, objects, active):
+def suspend_pdf_objects(set_active, objects):
     changed = []
     try:
         for obj in objects:
-            if not set_active(obj.raw, active):
+            if not set_active(obj.raw, False):
                 raise RuntimeError("无法切换 PDF 页面对象的绘制状态。")
             changed.append(obj)
         yield
     finally:
-        restored = [set_active(obj.raw, not active) for obj in reversed(changed)]
+        restored = [set_active(obj.raw, True) for obj in reversed(changed)]
         if not all(restored):
             raise RuntimeError("无法恢复 PDF 页面对象。")
 
 
-def pdf_paint_covers_text(page, bitmap, raw, text, bounds, covers):
-    """Compare independently rendered alpha masks, even when the paint colors match."""
+def pdf_paint_covers_text(page, bitmap, raw, raster, text, bounds, covers):
+    """Check whether covering paint hides the text's contribution to the composited page."""
     import numpy as np
     from pypdfium2 import PdfBitmap
 
@@ -259,22 +257,34 @@ def pdf_paint_covers_text(page, bitmap, raw, text, bounds, covers):
     if x1 <= x0 or y1 <= y0:
         return False
 
-    def render_mask(area, objects):
-        with pdf_object_state(raw.FPDFPageObj_SetIsActive, objects, True):
-            raw.FPDFBitmap_FillRect(area.raw, 0, 0, area.width, area.height, 0)
-            raw.FPDF_RenderPageBitmap(area.raw, page.raw, -x0, -y0, bitmap.width, bitmap.height, 0, 0)
-            with area.to_pil() as rendered:
-                return np.asarray(rendered)[:, :, 3] != 0
+    def render_region():
+        raw.FPDFBitmap_FillRect(area.raw, 0, 0, area.width, area.height, 0xFFFFFFFF)
+        flags = raw.FPDF_REVERSE_BYTE_ORDER if bitmap.rev_byteorder else 0
+        raw.FPDF_RenderPageBitmap(area.raw, page.raw, -x0, -y0, bitmap.width, bitmap.height, 0, flags)
+        with area.to_pil() as rendered:
+            return np.array(rendered)
 
-    area = PdfBitmap.new_native(x1 - x0, y1 - y0, raw.FPDFBitmap_BGRA)
+    def text_contribution(composite):
+        with suspend_pdf_objects(raw.FPDFPageObj_SetIsActive, [text]):
+            changed = composite != render_region()
+        return changed.any(axis=2) if changed.ndim == 3 else changed
+
+    area = PdfBitmap.new_native(x1 - x0, y1 - y0, bitmap.format, rev_byteorder=bitmap.rev_byteorder)
     try:
-        covered = render_mask(area, covers)
-        return bool(covered.any() and np.any(covered & render_mask(area, [text])))
+        # Test the text itself in both paint stacks. Comparing only a cover's color or alpha
+        # misses same-color redaction and treats visually neutral blend modes as opaque.
+        with suspend_pdf_objects(raw.FPDFPageObj_SetIsActive, covers):
+            exposed_ink = text_contribution(render_region())
+        if not exposed_ink.any():
+            return False
+        with raster.crop((x0, y0, x1, y1)) as original:
+            visible_ink = text_contribution(np.asarray(original))
+        return bool(np.any(exposed_ink & ~visible_ink))
     finally:
         area.close()
 
 
-def overlaid_pdf_text(page, bitmap, raw):
+def overlaid_pdf_text(page, bitmap, raw, raster):
     """Raster-check native text that precedes potentially overlapping paint."""
     leaves = [(obj, bounds) for obj, bounds in pdf_paint_objects(page, raw) if pdf_object_active(raw, obj)]
     covers = []
@@ -300,13 +310,8 @@ def overlaid_pdf_text(page, bitmap, raw):
     set_active = getattr(raw, "FPDFPageObj_SetIsActive", None)
     if set_active is None:
         return {ctypes.cast(obj.raw, ctypes.c_void_p).value for obj, _, _ in candidates}
-    # Leave Form containers active for their transforms and clipping, and isolate their leaf paint.
-    obscured = set()
-    with pdf_object_state(set_active, (obj for obj, _ in leaves), False):
-        for obj, bounds, overlapping in candidates:
-            if pdf_paint_covers_text(page, bitmap, raw, obj, bounds, overlapping):
-                obscured.add(ctypes.cast(obj.raw, ctypes.c_void_p).value)
-    return obscured
+    return {ctypes.cast(obj.raw, ctypes.c_void_p).value for obj, bounds, overlapping in candidates
+            if pdf_paint_covers_text(page, bitmap, raw, raster, obj, bounds, overlapping)}
 
 
 def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
@@ -315,7 +320,7 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
     glyphs = []
     visibility = {}
     get_object = getattr(raw, "FPDFText_GetTextObject", None)
-    obscured = overlaid_pdf_text(page, bitmap, raw) if raster is not None and visible is not None and get_object is not None else set()
+    obscured = overlaid_pdf_text(page, bitmap, raw, raster) if raster is not None and visible is not None and get_object is not None else set()
     # shortcut: cap the original-page layer at 20,000 glyphs; the text view retains the larger text limit.
     for index in range(min(textpage.count_chars(), MAX_PDF_TEXT_SPANS)):
         code = raw.FPDFText_GetUnicode(textpage, index)
