@@ -525,6 +525,8 @@ namespace FileLens {
         readonly Label hint = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button copyText = new MonochromeButton { Text = "复制全部文字", AccessibleName = "复制图片文字", Width = 124, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
         readonly Button dragToggle = new MonochromeButton { Text = "拖动图片", AccessibleName = "切换拖动图片或选择文字", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
+        readonly Button toMarkdown = new MonochromeButton { Text = "转为 Markdown", AccessibleName = "把当前图片转为 Markdown 源文", Width = 118, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.Black };
+        internal string markdownName = "图片.md";
         string fullText;
         double zoom = 1;
         bool fit = true, layingOut;
@@ -540,8 +542,8 @@ namespace FileLens {
             viewport.Controls.Add(imageView);
             var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, BackColor = Color.White };
             var footer = new Panel { Dock = DockStyle.Bottom, Height = 86 };
-            copyText.FlatAppearance.BorderSize = dragToggle.FlatAppearance.BorderSize = 0;
-            tools.Controls.AddRange(new Control[] { copyText, dragToggle });
+            copyText.FlatAppearance.BorderSize = dragToggle.FlatAppearance.BorderSize = toMarkdown.FlatAppearance.BorderSize = 0;
+            tools.Controls.AddRange(new Control[] { copyText, dragToggle, toMarkdown });
             footer.Controls.Add(hint); footer.Controls.Add(tools);
             Controls.Add(viewport); Controls.Add(footer);
             // Own the pixels so switching files or closing the source cannot invalidate this window.
@@ -550,6 +552,7 @@ namespace FileLens {
             imageView.AccessibleName = "图片预览，可拖选文字后 Ctrl+C；滚轮缩放；中键或空格加左键拖动";
             copyText.Click += delegate { CopyText(); };
             dragToggle.Click += delegate { SetDragMode(!imageView.PanMode); imageView.Focus(); };
+            toMarkdown.Click += delegate { ConvertToMarkdown(); };
             imageView.SelectionChanged += delegate { copyText.Text = imageView.HasSelection ? "复制选中" : "复制全部文字"; };
             imageView.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Space) { imageView.SetPanKey(true); e.SuppressKeyPress = true; } };
             imageView.KeyUp += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Space) { imageView.SetPanKey(false); e.SuppressKeyPress = true; } };
@@ -585,6 +588,15 @@ namespace FileLens {
             catch (System.Runtime.InteropServices.ExternalException) { hint.Text = "剪贴板暂时无法访问，请重试。"; }
         }
         void FitImage() { imageView.CancelPan(); fit = true; LayoutImage(); }
+        internal void ConvertToMarkdown() {
+            if (imageView.Image == null) return;
+            // Recognising the page again keeps this entry working for captures and files alike.
+            using (var pixels = new Bitmap(imageView.Image))
+            using (var window = new MarkdownWindow(pixels, Text.Replace(" · 图片预览", ""), markdownName,
+                delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertScreenshot(pixels, token)); })) {
+                window.ShowDialog(this);
+            }
+        }
         void LayoutImage() {
             if (layingOut || IsDisposed || imageView.Image == null) return;
             layingOut = true;
@@ -631,6 +643,207 @@ namespace FileLens {
             base.Dispose(disposing);
         }
     }
+    public class MarkdownWindow : Form {
+        readonly SelectablePictureBox preview = new SelectablePictureBox { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, AccessibleName = "转换原图" };
+        readonly Panel imageHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, AutoScroll = true };
+        readonly TextBox editing = new TextBox { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = false, AcceptsReturn = true, AcceptsTab = true, BackColor = Color.White, ForeColor = Color.Black, BorderStyle = BorderStyle.None };
+        readonly Label status = new Label { Dock = DockStyle.Bottom, Height = 46, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.White, ForeColor = Color.Black };
+        readonly Button copySource = new MonochromeButton { Text = "复制 Markdown", Width = 120, Height = 32, FlatStyle = FlatStyle.Flat, FlatAppearance = { BorderSize = 0 } };
+        readonly Button exportSource = new MonochromeButton { Text = "导出 .md", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, FlatAppearance = { BorderSize = 0 } };
+        readonly Button retry = new MonochromeButton { Text = "重新转换", Width = 96, Height = 32, FlatStyle = FlatStyle.Flat, FlatAppearance = { BorderSize = 0 } };
+        readonly string defaultName;
+        readonly Func<CancellationToken, Task<Dictionary<string, object>>> converter;
+        readonly IDisposable ownedSource;
+        CancellationTokenSource running;
+        bool busy, blocked, closingWindow;
+        string lastProblem = "";
+        string conversionStatus = "";
+        int formulaError = -1;
+        static readonly System.Text.RegularExpressions.Regex formulaTokens =
+            new System.Text.RegularExpressions.Regex(@"\\[\\${}]|\$\$|[${}]");
+
+        // The same window serves screenshots and file previews: only the converter differs.
+        public MarkdownWindow(Image image, string title, string suggestedName, Func<CancellationToken, Task<Dictionary<string, object>>> convert, IDisposable owned = null) {
+            defaultName = suggestedName; converter = convert; ownedSource = owned;
+            Text = title + " · 转为 Markdown";
+            BackColor = Color.White; ForeColor = Color.Black;
+            Font = new Font("Microsoft YaHei UI", 9);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterParent;
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Size = new Size(Math.Min(1180, area.Width), Math.Min(860, area.Height));
+            MinimumSize = new Size(420, 320);
+            imageHost.Controls.Add(preview);
+            var tools = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, BackColor = Color.White, Padding = new Padding(4, 4, 4, 4) };
+            tools.Controls.AddRange(new Control[] { copySource, exportSource, retry });
+            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = Math.Max(160, Width / 2), BackColor = Color.White };
+            editing.BackColor = Color.White; editing.ForeColor = Color.Black;
+            try { editing.Font = new Font("Consolas", 10); } catch (ArgumentException) { }
+            split.Panel1.Controls.Add(imageHost);
+            split.Panel2.Controls.Add(editing);
+            Controls.Add(split); Controls.Add(tools); Controls.Add(status);
+            copySource.Click += delegate { CopySource(); };
+            exportSource.Click += delegate { ExportSource(); };
+            retry.Click += delegate { StartConversion(); };
+            preview.Image = new Bitmap(image);
+            editing.TextChanged += delegate { UpdateButtons(); };
+            Shown += delegate { StartConversion(); };
+        }
+
+        internal void StartConversion() {
+            if (busy) return;
+            busy = true; blocked = false; lastProblem = ""; formulaError = -1;
+            copySource.Enabled = exportSource.Enabled = retry.Enabled = false;
+            status.Text = "正在转换 Markdown…";
+            var cancellation = new CancellationTokenSource(); running = cancellation;
+            Task<Dictionary<string, object>> work;
+            try { work = converter(cancellation.Token); }
+            catch (Exception error) { Finish(null, error); return; }
+            work.ContinueWith(delegate(Task<Dictionary<string, object>> task) {
+                if (closingWindow || IsDisposed) return;
+                try {
+                    BeginInvoke(new MethodInvoker(delegate {
+                        if (closingWindow || IsDisposed) return;
+                        Finish(task.IsFaulted || task.IsCanceled ? null : task.Result, task.IsFaulted ? task.Exception.GetBaseException() : null);
+                    }));
+                } catch (InvalidOperationException) { }
+            }, TaskScheduler.Default);
+        }
+
+        void Finish(Dictionary<string, object> result, Exception error) {
+            busy = false;
+            if (running != null) { running.Dispose(); running = null; }
+            if (error != null) {
+                blocked = true;
+                status.Text = (error is TimeoutException ? "转换超时，请缩小范围后重试。" : "转换失败，请检查本地组件后重试。") + " 可继续查看原图。";
+            } else if (result == null || result.ContainsKey("error")) {
+                blocked = true;
+                status.Text = result != null && result.ContainsKey("error") ? Convert.ToString(result["error"]) : "转换没有返回结果，请重试。";
+            } else {
+                string source = result.ContainsKey("markdown") ? Convert.ToString(result["markdown"]) : "";
+                blocked = result.ContainsKey("markdown_complete") && !Convert.ToBoolean(result["markdown_complete"]);
+                if (!String.IsNullOrEmpty(source)) editing.Text = source.Replace("\r\n", "\n");
+                status.Text = Describe(result, source);
+            }
+            conversionStatus = status.Text;
+            UpdateButtons();
+        }
+
+        // Match the formula tokens understood by markdown_preview.py.
+        static int InvalidFormulaOffset(string source) {
+            string delimiter = "";
+            int start = -1, depth = 0;
+            foreach (System.Text.RegularExpressions.Match match in formulaTokens.Matches(source)) {
+                string token = match.Value;
+                if (token[0] == '\\') continue;
+                if (token[0] == '$') {
+                    if (start < 0) { start = match.Index; delimiter = token; }
+                    else if (delimiter != token || depth != 0) return start;
+                    else start = -1;
+                } else if (start >= 0) {
+                    depth += token[0] == '{' ? 1 : -1;
+                    if (depth < 0) return start;
+                }
+            }
+            return start;
+        }
+
+        // Copy and export follow the same text, so both unlock together.
+        void UpdateButtons() {
+            bool ready = !busy && !blocked && !String.IsNullOrWhiteSpace(editing.Text);
+            int previousError = formulaError;
+            formulaError = ready ? InvalidFormulaOffset(editing.Text) : -1;
+            if (formulaError >= 0)
+                status.Text = "未完成：第 " + (editing.GetLineFromCharIndex(formulaError) + 1) + " 行的公式定界符或花括号不匹配。";
+            else if (previousError >= 0 && !busy && !blocked)
+                status.Text = conversionStatus;
+            copySource.Enabled = ready && formulaError < 0;
+            exportSource.Enabled = copySource.Enabled;
+            retry.Enabled = !busy;
+        }
+
+        string Describe(Dictionary<string, object> result, string source) {
+            var problems = new List<string>();
+            if (result.ContainsKey("markdown_blocking")) foreach (object item in (System.Collections.IEnumerable)result["markdown_blocking"]) problems.Add(Convert.ToString(item));
+            if (result.ContainsKey("markdown_problems")) foreach (object item in (System.Collections.IEnumerable)result["markdown_problems"]) problems.Add(Convert.ToString(item));
+            lastProblem = problems.Count == 0 ? "" : String.Join(" ", problems.ToArray());
+            string shape = "";
+            try {
+                int figures = Convert.ToInt32(result["markdown_figures"]), tables = Convert.ToInt32(result["markdown_tables"]);
+                if (figures > 0 || tables > 0) shape = "（" + tables + " 个表格，" + figures + " 处插图占位）";
+            } catch (Exception) { }
+            if (String.IsNullOrWhiteSpace(source)) return "没有可输出的内容。" + (lastProblem.Length > 0 ? " " + lastProblem : "");
+            if (blocked) return "转换未完成，已保留可审阅的源文，补齐后才能复制和导出。" + (lastProblem.Length > 0 ? " " + lastProblem : "");
+            return (lastProblem.Length > 0 ? lastProblem : "转换完成，可对照原图校正后复制或导出。") + shape;
+        }
+
+        bool Ready(string report) {
+            if (busy) { status.Text = "正在转换，请稍候。"; return false; }
+            if (String.IsNullOrWhiteSpace(editing.Text)) { status.Text = "还没有可用的 Markdown 源文。"; return false; }
+            if (blocked) { status.Text = "转换未完成，请重新转换后再" + report + "。"; return false; }
+            return formulaError < 0;
+        }
+
+        internal bool CopySource() {
+            if (!Ready("复制")) return false;
+            try { Clipboard.SetText(editing.Text); status.Text = "Markdown 已复制到剪贴板。"; return true; }
+            catch (System.Runtime.InteropServices.ExternalException) { status.Text = "剪贴板暂时无法访问，请重试。"; return false; }
+        }
+
+        internal bool SaveSource(string path, out string error) {
+            error = null;
+            if (!Ready("导出")) { error = status.Text; return false; }
+            if (String.IsNullOrEmpty(path)) { error = "没有选择文件"; return false; }
+            try {
+                // UTF-8 without a BOM and LF endings, so the copied and saved sources stay identical.
+                string source = editing.Text.Replace("\r\n", "\n");
+                File.WriteAllText(path, source, new UTF8Encoding(false));
+                return true;
+            } catch (Exception e) { error = e.Message; return false; }
+        }
+
+        void ExportSource() {
+            if (!Ready("导出")) return;
+            using (var dialog = new SaveFileDialog()) {
+                dialog.Title = "导出 Markdown";
+                dialog.Filter = "Markdown 源文 (*.md)|*.md|所有文件 (*.*)|*.*";
+                dialog.DefaultExt = "md";
+                dialog.AddExtension = true;
+                dialog.OverwritePrompt = true;
+                dialog.FileName = defaultName;
+                if (dialog.ShowDialog(this) != DialogResult.OK) { status.Text = "已取消导出，源文和编辑内容仍然保留。"; return; }
+                string error;
+                if (SaveSource(dialog.FileName, out error)) status.Text = "已导出：" + Path.GetFileName(dialog.FileName);
+                else status.Text = "导出失败：" + error + "，可以重新导出。";
+            }
+        }
+
+        internal string SourceText { get { return editing.Text; } }
+        internal bool Busy { get { return busy; } }
+        internal string StatusText { get { return status.Text; } }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData) {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            if (keyData == (Keys.Control | Keys.S)) { ExportSource(); return true; }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e) {
+            closingWindow = true;
+            if (running != null) { try { running.Cancel(); } catch (ObjectDisposedException) { } }
+            base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                if (preview.Image != null) { Image image = preview.Image; preview.Image = null; image.Dispose(); }
+                // The conversion reads this copy, so it must outlive the window.
+                if (ownedSource != null) ownedSource.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     sealed class PinnedScreenshotWindow : Form {
         const int BorderWidth = 1, ActionHeight = 24, CloseWidth = 24, MinOcrWidth = 32, MaxOcrWidth = 84;
         readonly SelectablePictureBox picture = new PinPicture {
@@ -1036,7 +1249,7 @@ namespace FileLens {
         ReflowDocument currentFlow;
         int flowWidth = -1;
         Timer flowResize = new Timer { Interval = 150 };
-        Button copyContent, selectText, copyImage, screenshot;
+        Button copyContent, selectText, copyImage, screenshot, toMarkdown;
         bool capturing;
         // Clipboard images are pinned in memory under the recent files list.
         Panel clipPanel;
@@ -1244,7 +1457,10 @@ namespace FileLens {
             hexToggle=ActionButton("查看十六进制");hexToggle.Size=new Size(112,32);hexToggle.Visible=false;
             hexToggle.Click+=delegate{hexExpanded=!hexExpanded;SetPreviewText(hexExpanded?fallbackText:previewNotice,hexExpanded);UpdateCopyTools();};
             var findButton = ActionButton("查找 Ctrl+F"); findButton.Name = "findButton"; findButton.Size = new Size(106,32); findButton.Click += delegate { ShowFind(); };
-            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,findButton,hexToggle});
+            toMarkdown = ActionButton("转为 Markdown"); toMarkdown.Size = new Size(118,32); toMarkdown.Enabled = false;
+            toMarkdown.AccessibleName = "把当前图片或 PDF 页面转为 Markdown 源文";
+            toMarkdown.Click += delegate { OpenMarkdownConversion(); };
+            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,toMarkdown,findButton,hexToggle});
             sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(findBar); sheet.Controls.Add(cacheBanner);
             workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(imageTabs);
             Controls.Add(workspace); Controls.Add(sidebar);
@@ -1320,6 +1536,33 @@ namespace FileLens {
             if(String.IsNullOrEmpty(currentPath)||!IsSourceFile(currentPath))throw new IOException("源文件不存在或无法访问，请重新选择文件。");
             return locate ? new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+currentPath+"\""){UseShellExecute=true} : new ProcessStartInfo(currentPath){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(currentPath)};
         }
+        // The conversion always asks the worker for the page it shows now, so switching pages
+        // or files cannot attach a result to the wrong page.
+        void OpenMarkdownConversion() {
+            if (closing || picture.Image == null || loadingPage) return;
+            string file = currentPath;
+            int page = currentPage;
+            bool memoryImage = String.IsNullOrEmpty(file);
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            if (!File.Exists(LocalPreviewWorker.PythonPath(baseDir)) ||
+                !File.Exists(Path.Combine(baseDir, memoryImage ? "markdown_preview.py" : "worker.py"))) {
+                documentMeta.Text = "缺少本地预览组件，请先运行 setup.ps1。";
+                return;
+            }
+            Bitmap pixels = new Bitmap(picture.Image);
+            string title = memoryImage ? documentTitle.Text : pageCount > 1 ? "第 " + (page + 1) + " 页" : Path.GetFileName(file);
+            using (var window = new MarkdownWindow(pixels, title, memoryImage ? "图片.md" : MarkdownFileName(file, page),
+                token => Task.Run(() => memoryImage ? LocalPreviewWorker.ConvertScreenshot(pixels, token) :
+                    LocalPreviewWorker.ConvertPage(file, page, token)), pixels)) {
+                window.Icon = Icon;
+                window.ShowDialog(this);
+            }
+        }
+        static string MarkdownFileName(string file, int page) {
+            string stem = Path.GetFileNameWithoutExtension(file);
+            if (String.IsNullOrEmpty(stem)) stem = "预览";
+            return page > 0 ? stem + "_第" + (page + 1) + "页.md" : stem + ".md";
+        }
         void OpenImagePreview() {
             if (closing || !picture.Visible || picture.Image == null) return;
             picture.CancelPan();
@@ -1327,6 +1570,7 @@ namespace FileLens {
             try {
                 window = new ImagePreviewWindow(picture.Image, documentTitle.Text, currentPageResult != null && currentPageResult.ContainsKey("text_spans") ? currentPageResult["text_spans"] : null, pageText);
                 window.Icon = Icon;
+                window.markdownName = String.IsNullOrEmpty(currentPath) ? "图片.md" : MarkdownFileName(currentPath, currentPage);
                 window.Show(this);
             } catch (OutOfMemoryException) {
                 if (window != null) window.Dispose();
@@ -1474,6 +1718,15 @@ namespace FileLens {
             if(hexToggle!=null){hexToggle.Visible=hexAvailable&&!loadingPage&&!sourceIsText&&picture.Image==null;hexToggle.Text=hexExpanded?"隐藏十六进制":"查看十六进制";}
             selectText.Enabled = picture.Image != null && !String.IsNullOrWhiteSpace(pageText);
             copyImage.Enabled = picture.Image != null;
+            if (toMarkdown != null) {
+                toMarkdown.Enabled = picture.Image != null && !loadingPage;
+                // A multi-page PDF names the concrete page in the hint, not in the label.
+                string hint = pageCount > 0 && currentPage >= 0
+                    ? "转为 Markdown（第 " + (currentPage + 1) + " / " + pageCount + " 页）" : "转为 Markdown";
+                toMarkdown.Text = "转为 Markdown";
+                toMarkdown.AccessibleName = hint;
+                imageTip.SetToolTip(toMarkdown, hint);
+            }
             copyContent.Enabled = !String.IsNullOrEmpty(ContentToCopy());
             copyContent.Text = (picture.Visible && picture.HasSelection) || (preview.Visible && preview.SelectionLength>0) ? "复制选中" : picture.Image != null ? (pageCount > 0 ? "复制本页" : "复制图片文字") : "复制内容";
         }
@@ -2280,6 +2533,32 @@ namespace FileLens {
                 input.Write(data, 0, data.Length);
             }, CancellationToken.None);
         }
+        internal static Dictionary<string, object> ConvertScreenshot(Image image, CancellationToken cancellation) {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            using (var png = new MemoryStream()) {
+                cancellation.ThrowIfCancellationRequested();
+                image.Save(png, ImageFormat.Png);
+                return Run(PythonPath(baseDir), Path.Combine(baseDir, "markdown_preview.py"), " --screenshot", png.WriteTo, cancellation);
+            }
+        }
+        internal static Dictionary<string, object> ConvertPage(string file, int page, CancellationToken cancellation) {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            return Run(PythonPath(baseDir), Path.Combine(baseDir, "worker.py"), " --markdown", delegate(Stream input) {
+                var request = new Dictionary<string, object> { { "path", file }, { "page", page }, { "markdown", true } };
+                byte[] data = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(request));
+                input.Write(data, 0, data.Length);
+            }, cancellation);
+        }
+        internal static Dictionary<string, object> ConvertBlocks(int width, int height, object spans, object figures, CancellationToken cancellation) {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            var request = new Dictionary<string, object> { { "width", width }, { "height", height } };
+            if (spans != null) request["spans"] = spans;
+            if (figures != null) request["figures"] = figures;
+            return Run(PythonPath(baseDir), Path.Combine(baseDir, "markdown_preview.py"), "", delegate(Stream input) {
+                byte[] data = Encoding.UTF8.GetBytes(new JavaScriptSerializer { MaxJsonLength = 20 * 1024 * 1024 }.Serialize(request));
+                input.Write(data, 0, data.Length);
+            }, cancellation);
+        }
         internal static Dictionary<string, object> ReadScreenshot(Image image, CancellationToken cancellation) {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             using (var png = new MemoryStream()) {
@@ -2797,6 +3076,8 @@ namespace FileLens {
                 if (!String.IsNullOrWhiteSpace(captureOcrText)) ShowCopyCaptureText();
             };
             captureOcrAction.Click += RecognizeOrCopyCaptureText;
+            captureOcrAction.ContextMenuStrip = new ContextMenuStrip();
+            captureOcrAction.ContextMenuStrip.Items.Add("转为 Markdown", null, delegate { OpenCaptureMarkdown(); });
             pinAction.Click += delegate {
                 if (capture == null || longMode) return;
                 PinLocation = PointToScreen(captureRect.Location);
@@ -3327,8 +3608,10 @@ namespace FileLens {
                     using (var pixels = new Bitmap(capture))
                         result = await Task.Run(() => ScreenshotOcr(pixels, request.Token));
                     if (pendingCaptureOcr != request) return;
-                    ShowCaptureText(result["spans"], Convert.ToString(result["text"]));
+                    // Publish the full result before the text view is shown: laying it out
+                    // pumps messages, so a reader during that window must not see stale data.
                     captureRecognition = result;
+                    ShowCaptureText(result["spans"], Convert.ToString(result["text"]));
                 } catch (Exception error) {
                     if (pendingCaptureOcr == request)
                         SetOcrAction(error is TimeoutException ? "识别超时" : "识别失败", "重试", "点击重新识别文字");
@@ -3360,6 +3643,14 @@ namespace FileLens {
             captureTextView.Visible = captureTextView.TextLayer.Count > 0;
             if (captureTextView.Visible) captureTextView.Focus();
             ShowCopyCaptureText();
+        }
+        void OpenCaptureMarkdown() {
+            if (capture == null || longMode) return;
+            using (var pixels = new Bitmap(capture))
+            using (var window = new MarkdownWindow(pixels, "截图", "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".md",
+                delegate(CancellationToken token) { return Task.Run(() => LocalPreviewWorker.ConvertScreenshot(pixels, token)); })) {
+                window.ShowDialog(this);
+            }
         }
         void ShowCopyCaptureText() {
             if (captureTextView.HasSelection)

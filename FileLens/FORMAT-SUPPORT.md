@@ -21,7 +21,7 @@ Excel 预览尊重原文件打印范围与分页，因此可能无法展示打�
 
 ## 复验
 
-- 后端：`.\.venv\Scripts\python.exe -m unittest -v test_worker test_real_model test_formats test_office test_ocr`
+- 后端：`.\.venv\Scripts\python.exe -m unittest -v test_worker test_real_model test_formats test_office test_ocr test_text_layer test_markdown`
 - 界面：生成 Assets/test-fixtures/office 中的六种样本，再将 FileLens.cs 和 Tests.UI.cs 编译为 /main:UIReview 运行。
 - 运行时：`tools/setup_office.py --vc-redist <CRT目录> --font-source <兼容字体目录>`，详见 README
 - 样本生成：用内置文档 Python 运行 tools/make_office_fixtures.py。
