@@ -470,6 +470,20 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "$$\nC=2.7\n$$\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_ellipsis_together(self):
+        import worker
+
+        # Cover the extra dot while keeping the three visible dots at their original positions.
+        commands = (b"BT /F1 44 Tf 30 65 Td [(WAIT.) 139 (.) 139 (..)] TJ ET\n"
+                    b"1 1 1 rg 149.670 63 5.300 8 re f")
+        clean = b"BT /F1 44 Tf 30 65 Td (WAIT...) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "WAIT...\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_does_not_export_identically_shaped_old_glyphs(self):
         import worker
 

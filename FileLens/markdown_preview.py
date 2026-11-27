@@ -88,8 +88,11 @@ def line_units(spans, width, height):
             if span.get("after_cover") and previous.get("native"):
                 left, _, glyph_width, _ = previous["box"]
                 gap = (span["box"][0] - left - glyph_width) * width
-                ink_height = max(previous["ink_height"], span["ink_height"]) * height
-                if gap > ink_height * .3:
+                spacing_height = max(previous["ink_height"], span["ink_height"])
+                # Periods have a short ink box even at normal ellipsis spacing.
+                if previous["text"] == span["text"] == ".":
+                    spacing_height = max(previous["box"][3], span["box"][3])
+                if gap > spacing_height * height * .3:
                     row[index] = {**span, "before": " "}
     units.sort(key=lambda item: (round(item["y0"], 4), item["x0"]))
     return units
