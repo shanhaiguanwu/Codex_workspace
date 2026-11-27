@@ -429,6 +429,20 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result["markdown"], "KEEP PUBLIC\n")
         self.assertTrue(result["markdown_complete"])
 
+    def test_pdf_cover_keeps_narrow_word_gap_after_hidden_glyph(self):
+        import worker
+
+        # The hidden i occupies the same narrow word gap as the adjusted space in the reference.
+        commands = (b"BT /F1 44 Tf -8 Tw 30 65 Td [(KEEP) (i) 125.818 (PUBLIC)] TJ ET\n"
+                    b"1 1 1 rg 149.696 49 5.072 67 re f")
+        clean = b"BT /F1 44 Tf -8 Tw 30 65 Td (KEEP PUBLIC) Tj ET"
+        result, reference = {"want_markdown": True}, {}
+        worker.render_pdf(pdf_page(commands, (530, 150)), 0, result)
+        worker.render_pdf(pdf_page(clean, (530, 150)), 0, reference)
+        self.assertEqual(result["preview"], reference["preview"])
+        self.assertEqual(result["markdown"], "KEEP PUBLIC\n")
+        self.assertTrue(result["markdown_complete"])
+
     def test_pdf_cover_keeps_decimal_digits_together(self):
         import worker
 

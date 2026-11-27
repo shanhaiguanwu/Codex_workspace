@@ -403,6 +403,7 @@ def pdf_text_spans(textpage, page, bitmap, visible=None, raster=None):
             bottom = min(bitmap.height, max(rows)) / bitmap.height
             space = index > 0 and raw.FPDFText_GetUnicode(textpage, index - 1) in (9, 32, 160)
             native = {"native": True, "before": " " if space else "",
+                      "ink_height": (y1 - y0) / bitmap.height,
                       "box": [x0 / bitmap.width, top, (x1 - x0) / bitmap.width, bottom - top]}
         glyphs.append((x0, y0, x1, y1, char, native, index in obscured))
     glyphs.sort(key=lambda g: ((g[1]+g[3])/2,g[0]))

@@ -86,9 +86,10 @@ def line_units(spans, width, height):
         for index, span in enumerate(row[1:], start=1):
             previous = row[index - 1]
             if span.get("after_cover") and previous.get("native"):
-                left, _, glyph_width, glyph_height = previous["box"]
+                left, _, glyph_width, _ = previous["box"]
                 gap = (span["box"][0] - left - glyph_width) * width
-                if gap > max(glyph_height, span["box"][3]) * height * .3:
+                ink_height = max(previous["ink_height"], span["ink_height"]) * height
+                if gap > ink_height * .3:
                     row[index] = {**span, "before": " "}
     units.sort(key=lambda item: (round(item["y0"], 4), item["x0"]))
     return units
