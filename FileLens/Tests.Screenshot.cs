@@ -414,12 +414,16 @@ class ScreenshotTests {
   using(var overlay=new ScreenCaptureOverlay(frame,new Rectangle(0,0,120,120))){
    overlay.Opacity=0.01; overlay.Show(); Application.DoEvents();
    int scroll=0;
-   bool frameUnavailable=false;
+   bool frameUnavailable=false,repaintTail=false;
    overlay.FrameSource=delegate{
     if(frameUnavailable)return null;
     // The live page is the page the drag froze: the selection starts at row 5 of a 120 tall page.
     var shot=new Bitmap(40,40,PixelFormat.Format32bppArgb);
-    for(int y=0;y<40;y++)for(int x=0;x<40;x++){int row=5+y+scroll;if(row<0)row+=4096;shot.SetPixel(x,y,Pixel(5+x,row));}
+    for(int y=0;y<40;y++)for(int x=0;x<40;x++){
+     int row=5+y+scroll;
+     if(row<0)row+=4096;
+     shot.SetPixel(x,y,Pixel(5+x+(repaintTail&&row>=45?64:0),row));
+    }
     return shot;
    };
    Post(overlay.Handle,0x0201,1,At(5,5));
@@ -473,18 +477,36 @@ class ScreenshotTests {
    Application.DoEvents();
    Check(overlay.IsLongMode,"a paused page keeps stitching open");
    Check(overlay.LongHeight==55,"a paused page appends nothing");
+   scroll=0; overlay.TickLongCapture();
+   repaintTail=true; scroll=15; overlay.TickLongCapture();
+   Check(overlay.LongHeight==55&&overlay.PreviewSource.GetPixel(3,44).ToArgb()==Pixel(72,49).ToArgb(),
+        "content that repainted below the rollback is captured again");
+   scroll=0; overlay.TickLongCapture();
+   repaintTail=false; scroll=15; overlay.TickLongCapture();
+   scroll=30; overlay.TickLongCapture();
+   scroll=45; overlay.TickLongCapture();
+   Check(overlay.LongHeight==85,"the first pass records the full 85 rows");
+   for(int reverse=0;reverse<2;reverse++){
+    scroll=0; overlay.TickLongCapture();
+    Check(overlay.LongHeight==40,"a fast rollback returns to the starting crop");
+    scroll=45; overlay.TickLongCapture();
+    Check(overlay.LongHeight==85,"a fast return can match rows already seen before the rollback");
+   }
+   scroll=140; overlay.TickLongCapture();
+   Check(overlay.LongHeight==85,"a jump past all confirmed rows leaves the stitch intact");
+   scroll=60; overlay.TickLongCapture();
+   Check(overlay.LongHeight==100,"the stitch appends new rows after revisiting a confirmed span");
+   scroll=15; overlay.TickLongCapture();
+   scroll=70; // Finish before the next timer tick has captured this last wheel movement.
    Post(overlay.Handle,0x0100,0x20,IntPtr.Zero);   // Space ends it
    Application.DoEvents();
    Check(!overlay.IsLongMode,"space finishes the stitch");
    Check(overlay.LongResult,"the stitched capture is flagged as long");
-   Check(overlay.CaptureHeight==55,"the stitched image is 55 pixels tall");
-   // The stitched rows are the page rows: row 0 of the canvas is page row 0, canvas row 44 is page row 44.
+   Check(overlay.CaptureHeight==110,"finishing samples the last visible position and adds its new rows");
    var stitched=overlay.CaptureImage;
    {
-    // The first 40 rows are the frozen crop; the appended rows continue the page underneath.
-    Check(stitched.GetPixel(3,0).ToArgb()==Pixel(8,5).ToArgb(),"the frozen crop stays on top");
-    Check(stitched.GetPixel(3,44).ToArgb()==Pixel(8,49).ToArgb(),"the last appended row is page row 49");
-    Check(stitched.GetPixel(3,30).ToArgb()==Pixel(8,35).ToArgb(),"frozen rows keep their place");
+    for(int y=0;y<stitched.Height;y++)
+     Check(stitched.GetPixel(3,y).ToArgb()==Pixel(8,5+y).ToArgb(),"the result has the correct page pixel on row "+y);
    }
    overlay.StopLongTimer();
    Post(overlay.Handle,0x0100,0x1B,IntPtr.Zero);
