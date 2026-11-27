@@ -369,6 +369,57 @@ class InputTests(unittest.TestCase):
         self.assertNotIn("SECRET", result["markdown"])
         self.assertFalse(result["markdown_complete"])
 
+    def test_pdf_cover_does_not_export_white_text_invisible_without_it(self):
+        from PIL import ImageDraw, ImageFont
+        import worker
+
+        font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf"
+        if not font.is_file():
+            self.skipTest("Requires Segoe UI Symbol")
+        with Image.new("RGB", (440, 150), "white") as image:
+            draw = ImageDraw.Draw(image)
+            for y in range(36, 100, 4):
+                for x in range(15, 230, 4):
+                    if (x // 4 + y // 4) % 2 == 0:
+                        draw.rectangle((x, y, x + 3, y + 3), fill=(240, 240, 240))
+            draw.text((30, 36), "PUBLIC", font=ImageFont.truetype(str(font), 44), fill="black")
+            commands = (b"1 1 1 rg BT /F1 44 Tf 30 65 Td (SECRET) Tj ET\n"
+                        b"q 440 0 0 150 0 0 cm /Im Do Q")
+            pdf = pdf_page(commands, image.size, image.tobytes())
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf, 0, result)
+        self.assertEqual(result["page_text"], "SECRET")
+        self.assertEqual(result["markdown"], "PUBLIC\n")
+        self.assertTrue(result["markdown_complete"])
+
+    def test_pdf_cover_does_not_export_identically_shaped_old_glyphs(self):
+        import worker
+
+        # The distinct encodings deliberately paint identical rectangular Type 3 glyphs.
+        commands = (b"BT /F1 40 Tf 60 75 Td (SECRET) Tj ET\n"
+                    b"1 1 1 rg 52 50 170 67 re f\n"
+                    b"0 0 0 rg BT /F1 40 Tf 60 75 Td (PUBLIC) Tj ET")
+        glyph = b"500 0 0 0 500 500 d1\n0 0 500 500 re f"
+        letters = b"BCEILPRSTU"
+        char_procs = b" ".join(b"/%c 6 0 R" % letter for letter in letters)
+        encoding = b" ".join(b"%d /%c" % (letter, letter) for letter in letters)
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 450 220] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(commands) + commands + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type3 /Name /F1 /FontBBox [0 0 500 500] "
+            b"/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << " + char_procs + b" >> "
+            b"/Encoding << /Type /Encoding /Differences [" + encoding + b"] >> "
+            b"/FirstChar 65 /LastChar 90 /Widths [" + b"500 " * 26 + b"] /Resources << >> >>",
+            b"<< /Length %d >>\nstream\n" % len(glyph) + glyph + b"\nendstream",
+        ]
+        result = {"want_markdown": True}
+        worker.render_pdf(pdf_objects(objects), 0, result)
+        self.assertEqual(result["page_text"], "SECRET PUBLIC")
+        self.assertEqual(result["markdown"], "PUBLIC\n")
+
     def test_pdf_markdown_rechecks_text_covered_by_later_paint(self):
         import worker
 
