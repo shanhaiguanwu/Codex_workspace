@@ -1,4 +1,6 @@
-﻿FileLens 1.3.3 — Windows 11 x64
+FileLens 1.3.4 — Windows 11 x64
+
+新增截至 Lua 的只读源码预览，共 40 个文件扩展名和 50 个 Markdown 围栏别名。源码支持语法高亮、行号、Ctrl+F 查找、Ctrl+C 复制和 Ctrl+G 跳转行号。
 
 安装后即可预览 Office、PDF、图片和文字，无需单独安装 Python 或 Microsoft Office。内置 OCR，识别过程在本机进行。
 
