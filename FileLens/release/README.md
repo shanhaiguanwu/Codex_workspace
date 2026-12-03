@@ -1,6 +1,6 @@
 # Windows 打包与发布
 
-公开 EXE 版本为 **1.3.3**，提供 EXE、安装 ZIP、SHA-256 清单和 ONLYOFFICE Community 组件对应源码说明。Word、Excel 表格文字选择修复见[更新记录](RELEASE-1.3.3.md)。[公开下载](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FileLens-v1.3.3)
+公开 EXE 版本为 **1.3.4**，提供 EXE、安装 ZIP、SHA-256 清单、验证报告和 ONLYOFFICE Community 组件对应源码说明。源码预览更新见[更新记录](RELEASE-1.3.4.md)。[公开下载](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/FileLens-v1.3.4)
 
 本地 **1.3.1** 构建位于 [build-1.3.1](build-1.3.1/)，含两处“打开方式”功能；安装包、SHA-256 和验证记录均保存在该目录。此构建未发布到 GitHub，变更见 [RELEASE-1.3.1.md](RELEASE-1.3.1.md)。
 

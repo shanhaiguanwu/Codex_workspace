@@ -4,17 +4,19 @@
 #ifndef OutputPath
   #error OutputPath must point to the output directory
 #endif
-#define AppVersion "1.3.3"
+#define AppVersion "1.3.4"
 [Setup]
-AppId={{691B2E61-FE55-46B7-8440-9B43237F86A9}
+AppId={code:FileLensInstallId}
 AppName=FileLens
 AppVersion={#AppVersion}
 AppPublisher=FileLens
 AppPublisherURL=https://github.com/shanhaiguanwu/Codex_workspace
 AppSupportURL=https://github.com/shanhaiguanwu/Codex_workspace/issues
-DefaultDirName={localappdata}\Programs\FileLens
+DefaultDirName={code:FileLensInstallDirectory}
 DefaultGroupName=FileLens
 DisableProgramGroupPage=yes
+AllowNoIcons=yes
+UsePreviousLanguage=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -38,12 +40,12 @@ InfoBeforeFile=installer-notes.txt
 Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
-Name: "contextmenu"; Description: "添加 FileLens 右键菜单和“打开方式”入口"; GroupDescription: "集成选项："
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked
+Name: "contextmenu"; Description: "添加 FileLens 右键菜单和“打开方式”入口"; GroupDescription: "集成选项："; Check: not IsLocalPackageTest
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked; Check: not IsLocalPackageTest
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs sortfilesbyextension
 [Icons]
-Name: "{userprograms}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"; Check: not WizardNoIcons and not IsLocalPackageTest
 Name: "{userdesktop}\FileLens"; Filename: "{app}\FileLens.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\FileLens.Document"; ValueType: string; ValueName: ""; ValueData: "FileLens 文件预览"; Tasks: contextmenu; Flags: uninsdeletekey
@@ -78,3 +80,25 @@ Root: HKCU; Subkey: "Software\Classes\*\shell\FileLensPreview\command"; ValueTyp
 [Run]
 Filename: "{app}\runtime\python.exe"; Parameters: "-B ""{app}\cleanup_legacy.py"""; Flags: runhidden waituntilterminated
 Filename: "{app}\FileLens.exe"; Description: "启动 FileLens"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function IsLocalPackageTest: Boolean;
+begin
+  Result := ExpandConstant('{param:FILELENSLOCALTEST|0}') = '1';
+end;
+
+function FileLensInstallId(Param: String): String;
+begin
+  if IsLocalPackageTest then
+    Result := 'FileLens.LocalValidation.1.3.4'
+  else
+    Result := '{691B2E61-FE55-46B7-8440-9B43237F86A9}';
+end;
+
+function FileLensInstallDirectory(Param: String): String;
+begin
+  if IsLocalPackageTest then
+    Result := ExpandConstant('{localappdata}\Programs\FileLens.LocalValidation')
+  else
+    Result := ExpandConstant('{localappdata}\Programs\FileLens');
+end;
