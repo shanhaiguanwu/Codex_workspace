@@ -96,6 +96,8 @@ Ink provides text, structure and active emphasis; paper provides the continuous 
 
 **The Chrome Boundary Rule.** Use only ink and paper for application-owned chrome; preserve the source document's colors. Native OS window frames, dialogs, text rendering and scrollbars follow Windows settings.
 
+Syntax highlighting applies to C, C++, C#, Java, Kotlin, Go, Rust, Python, PHP, Lua, JavaScript, TypeScript, JSX, TSX, JSON, JSONC, YAML, HTML, CSS, XML, SQL, Bash, PowerShell, and Markdown source text. Keywords, directives, tag names, Boolean values, null literals, and CSS selectors use #344B85. Attribute names, configuration keys, CSS property names, XML CDATA delimiters, Bash, PowerShell, and PHP variables, Java and Kotlin annotations, and Kotlin template markers use #654678. Strings, characters, regular expressions, property values, and XML CDATA content use #245A43. Comments use #59616B, and numbers and CSS dimensions use #814C2D. The line-number gutter uses ink and paper. Selection and high-contrast source colors follow Windows.
+
 ## Typography
 
 Microsoft YaHei UI supplies the brand, title, UI labels and adaptive reading text. Consolas preserves alignment for code, byte views and fixed-column content. Use the frontmatter's role sizes and regular weights; WinForms controls measure their own line height. No web font or fixed web line-height is part of this system.
