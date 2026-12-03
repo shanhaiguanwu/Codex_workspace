@@ -20,6 +20,68 @@ Windows 本地只读文件识别和预览原型。通过 Magika 识别内容，�
 - PDF、Office 等分页预览可在底部输入从 1 开始的页码，按 Enter 或点击“跳转”。超出范围、非整数和空值会提示，当前页不重复加载。原来的上一页 / 下一页按钮继续保留。
 - “默认应用打开”通过 Windows 文件关联打开原文件；“打开方式…”弹出 Windows 应用选择器，可选择其他应用打开；“定位源文件”在资源管理器中选中原文件。路径包含空格、中文、逗号或百分号时仍按完整路径处理。未选文件时按钮不可用，源文件已删除或无法访问时给出提示；取消应用选择即可返回预览。这些入口均使用原文件。
 
+### 源码预览
+
+截至 Lua，源码预览覆盖 **15 种编程、脚本和查询语言**、**6 种文档与数据格式**和 **3 种语法变体**，共识别 **40 个文件扩展名**和 **50 个可触发对应语法高亮的 Markdown 围栏别名**。
+
+| 语言或格式 | 文件扩展名 | Markdown 围栏别名 |
+| --- | --- | --- |
+| C | `.c` | `c` |
+| C++ | `.cc`、`.cpp`、`.cxx`、`.hh`、`.hpp`、`.hxx` | `cpp`、`c++`、`cc`、`cxx`、`hh`、`hpp`、`hxx` |
+| C/C++ 共用头文件 | `.h` | `h` |
+| C# | `.cs` | `csharp`、`c#`、`cs` |
+| Java | `.java` | `java` |
+| Kotlin | `.kt`、`.kts` | `kotlin`、`kt`、`kts` |
+| Go | `.go` | `go`、`golang` |
+| Rust | `.rs` | `rust`、`rs` |
+| Python | `.py` | `python`、`py` |
+| JavaScript | `.js`、`.mjs`、`.cjs` | `javascript`、`js`、`mjs`、`cjs` |
+| TypeScript | `.ts`、`.mts`、`.cts` | `typescript`、`ts`、`mts`、`cts` |
+| Bash | `.sh`、`.bash` | `bash`、`sh`、`shell` |
+| PowerShell | `.ps1`、`.psm1` | `powershell`、`pwsh`、`ps1`、`psm1` |
+| SQL | `.sql` | `sql` |
+| PHP | `.php` | `php` |
+| Lua | `.lua` | `lua` |
+| HTML | `.html`、`.htm` | `html`、`htm` |
+| CSS | `.css` | `css` |
+| Markdown | `.md`、`.markdown` | `md`、`markdown` 围栏内统一使用代码色 |
+| JSON | `.json` | `json` |
+| YAML | `.yaml`、`.yml` | `yaml`、`yml` |
+| XML | `.xml` | `xml` |
+| JSX | `.jsx` | `jsx` |
+| TSX | `.tsx` | `tsx` |
+| JSONC | `.jsonc` | `jsonc` |
+
+扩展名和围栏别名均忽略大小写。TypeScript 声明文件 `.d.ts`、`.d.mts`、`.d.cts` 按末尾扩展名识别，分别计入 `.ts`、`.mts`、`.cts`。`.h` 使用 C/C++ 共用高亮规则，计入扩展名总数。
+
+源码预览支持 UTF-8（含 BOM）。源码使用等宽字体，左侧行号随正文上下滚动。长行可横向滚动。按 Ctrl+F 查找文字，拖选后按 Ctrl+C 复制选区，也可点击「复制内容」复制已加载的源码。复制保留缩进和空行。
+
+源码打开后自动为关键字、字符串、注释和数字着色，颜色只用于正文。JavaScript 和 TypeScript 还支持模板字符串、上下文明确的正则，以及 TypeScript 类型关键字。JSX 和 TSX 为标签名、属性名和属性值着色，花括号内的表达式沿用 JS 或 TS 规则。着色期间仍可查找和复制。UTF-8 正文超过 512 KiB、10,000 行或 20,000 个着色区间时使用纯文本，可在「文档信息」查看原因。Windows 高对比度模式使用系统文本颜色。
+
+JSON 和 YAML 分色显示键名、字符串、数字、布尔值、空值和注释。`.json` 和 `.jsonc` 都会高亮 `//` 和 `/* … */` 注释。YAML 高亮 `#` 注释，也按缩进为 `|` 和 `>` 的多行文本着色。
+
+HTML 高亮标签、属性和注释。CSS 高亮选择器、属性名、属性值和注释。`<style>` 和 `style` 属性沿用 CSS 着色，`<script>`、`<textarea>` 和 `<title>` 内部按正文显示。
+
+XML 高亮标签、属性、注释和 CDATA，保留命名空间前缀和实体引用的原始文本。Markdown 中标注 `xml` 的围栏使用同样的 XML 着色规则。
+
+SQL 高亮常用关键字、单引号字符串、数字和注释。字符串支持 `''` 转义，双引号标识符使用正文色，块注释按嵌套层数着色。Markdown 中标注 `sql` 的围栏使用同样的 SQL 着色规则。
+
+Bash 和 PowerShell 高亮关键字、变量、字符串和注释。Bash 支持 here-document 和 `<<-` 缩进，PowerShell 支持 here-string 和块注释。Markdown 的 `bash`、`sh`、`shell` 围栏使用 Bash 着色，`powershell`、`pwsh`、`ps1` 围栏使用 PowerShell 着色。
+
+C 和 C++ 高亮关键字、字符串与字符、数字、注释和预处理指令。`.h` 支持两种语言的关键字和 C++ 原始字符串。预处理指令按逻辑行着色，行号和跳转按原文件的物理行显示。Markdown 的 `c` 围栏使用 C 着色，`cpp`、`c++`、`cc`、`cxx` 围栏使用 C++ 着色。
+
+Java 和 Kotlin 高亮关键字、注解、字符串、数字和注释。Java 支持三引号文本块。Kotlin 支持注解使用点目标、字符串模板和嵌套块注释。Markdown 的 `java` 围栏使用 Java 着色，`kotlin`、`kt`、`kts` 围栏使用 Kotlin 着色。
+
+Go 和 Rust 高亮关键字、字符串、数字和注释。Go 支持反引号原始字符串、rune 与虚数后缀。Rust 支持按井号数量匹配的原始字符串、字节字面量和嵌套块注释，生命周期和标签沿用正文色。Markdown 的 `go`、`golang` 围栏使用 Go 着色，`rust`、`rs` 围栏使用 Rust 着色。
+
+PHP 和 Lua 高亮关键字、字符串、数字和注释。PHP 还高亮变量与 PHP 标签，支持 PHP 和 HTML 混合源码，以及 heredoc 和 nowdoc。Lua 的长字符串和长注释按方括号间的等号数量匹配。Markdown 中的 `php` 和 `lua` 围栏沿用对应着色规则。
+
+Markdown 高亮标题、列表和引用标记、链接、行内代码与代码块。围栏标明已支持的源码语言时，例如 `python`、`ts` 或 `css`，块内沿用对应语言的着色规则。其他围栏和未标明语言的围栏统一显示为代码色。
+
+按 Ctrl+G 或点击「跳转行号」，输入行号后按 Enter 定位。目标行号反白，光标停在行首。Esc 关闭输入栏并保留阅读位置和选区。行号从 1 开始，跳转范围以已加载源码为准。
+
+预览最多加载前 5 MiB、100,000 行。超限时标题下会提示，查找和复制覆盖已加载的范围。极长的一行可能被 Windows 分段显示，行号仍按原文件计算。源码只读显示，打开时不会运行。
+
 ### 当前页查找
 
 Ctrl+F 打开查找栏，输入关键词后 Enter / F3 查找下一处，Shift+Enter / Shift+F3 或“上一处”返回上一处；到末尾后循环。Esc 或“关闭”收起查找栏。英文匹配不区分大小写，支持中文。

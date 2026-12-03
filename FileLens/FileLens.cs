@@ -30,20 +30,35 @@ namespace FileLens {
         }
         public static Detection Identify(byte[] b, bool complete) {
             if (b.Length == 0) return new Detection("空文件", "application/x-empty", false);
+            var signature = IdentifySignature(b);
+            if (signature != null) return signature;
+            if (complete && DecodeUtf8(b, b.Length, true) != null) return new Detection("UTF-8 文本", "text/plain", true);
+            return new Detection("未知二进制", "application/octet-stream", false);
+        }
+        internal static Detection IdentifySignature(byte[] b) {
             if (Starts(b, 0x25,0x50,0x44,0x46,0x2d)) return new Detection("PDF", "application/pdf", false);
             if (Starts(b, 0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a)) return new Detection("PNG", "image/png", false);
             if (Starts(b, 0xff,0xd8,0xff)) return new Detection("JPEG", "image/jpeg", false);
             if (Starts(b, 0x47,0x49,0x46,0x38) && b.Length >= 6 && (b[4] == 0x37 || b[4] == 0x39) && b[5] == 0x61) return new Detection("GIF", "image/gif", false);
             if (b.Length >= 12 && Starts(b,0x52,0x49,0x46,0x46) && b[8]==0x57 && b[9]==0x45 && b[10]==0x42 && b[11]==0x50) return new Detection("WebP", "image/webp", false);
             if (Starts(b,0x50,0x4b,0x03,0x04) || Starts(b,0x50,0x4b,0x05,0x06) || Starts(b,0x50,0x4b,0x07,0x08)) return new Detection("ZIP 容器", "application/zip", false);
+            return null;
+        }
+        internal static string DecodeUtf8(byte[] bytes, int count, bool complete) {
+            if (Array.IndexOf(bytes, (byte)0, 0, count) >= 0) return null;
             try {
-                if (Array.IndexOf(b,(byte)0) >= 0) throw new DecoderFallbackException();
-                // shortcut: a truncated sample may end mid-character; defer text identification until streaming validation is added.
-                string s = new UTF8Encoding(false,true).GetString(b);
-                foreach (char c in s) if (char.IsControl(c) && c != '\r' && c != '\n' && c != '\t' && c != '\f') throw new DecoderFallbackException();
-                if (complete) return new Detection("UTF-8 文本", "text/plain", true);
-            } catch (DecoderFallbackException) {}
-            return new Detection("未知二进制", "application/octet-stream", false);
+                var utf8 = new UTF8Encoding(false, true);
+                string text;
+                if (complete) text = utf8.GetString(bytes, 0, count);
+                else {
+                    // The sample boundary can bisect a valid UTF-8 character.
+                    var chars = new char[count];
+                    int written = utf8.GetDecoder().GetChars(bytes, 0, count, chars, 0, false);
+                    text = new string(chars, 0, written);
+                }
+                foreach (char c in text) if (char.IsControl(c) && c != '\r' && c != '\n' && c != '\t' && c != '\f') return null;
+                return text;
+            } catch (DecoderFallbackException) { return null; }
         }
         public static string MatchExtensions(object value, string ext) {
             var extensions = value as System.Collections.IEnumerable;
@@ -201,6 +216,3039 @@ namespace FileLens {
             base.OnPaint(e);
             if (ClientSize.Width > 0 && ClientSize.Height > 0)
                 e.Graphics.DrawLine(Pens.Black, 0, 0, ClientSize.Width - 1, 0);
+        }
+    }
+    sealed class PreviewTextBox : RichTextBox {
+        const int PaintMessage = 0x000F;
+        const int SetRedraw = 0x000B, GetFirstVisibleLine = 0x00CE, ScrollLines = 0x00B6;
+        const int GetScrollPosition = 0x04DD, SetScrollPosition = 0x04DE;
+        internal event EventHandler ViewportPainted;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, ref Point point);
+
+        internal void UpdateCodeView(Action update, bool focus = false) {
+            int start = SelectionStart, length = SelectionLength;
+            Point scroll = Point.Empty;
+            SendMessage(Handle, GetScrollPosition, IntPtr.Zero, ref scroll);
+            int firstLine = SendMessage(Handle, GetFirstVisibleLine, IntPtr.Zero, IntPtr.Zero).ToInt32();
+            bool redraw = Visible;
+            if (redraw) SendMessage(Handle, SetRedraw, IntPtr.Zero, IntPtr.Zero);
+            try {
+                update();
+                Select(start, length);
+            } finally {
+                if (redraw) SendMessage(Handle, SetRedraw, new IntPtr(1), IntPtr.Zero);
+                Invalidate();
+            }
+            if (focus) Focus();
+            SendMessage(Handle, SetScrollPosition, IntPtr.Zero, ref scroll);
+            // Rich Edit truncates tall pixel positions and can snap a partial top row on the first scroll.
+            for (int attempt = 0; attempt < 2; attempt++) {
+                int lineDelta = firstLine - SendMessage(Handle, GetFirstVisibleLine, IntPtr.Zero, IntPtr.Zero).ToInt32();
+                if (lineDelta == 0) break;
+                SendMessage(Handle, ScrollLines, IntPtr.Zero, new IntPtr(lineDelta));
+            }
+        }
+        protected override void WndProc(ref Message message) {
+            base.WndProc(ref message);
+            // Native Rich Edit may scroll itself for keyboard selection and ScrollToCaret.
+            if (message.Msg == PaintMessage && ViewportPainted != null) ViewportPainted(this, EventArgs.Empty);
+        }
+    }
+    sealed class CodeLineNumbers : Control {
+        const int GetFirstVisibleLine = 0x00CE;
+        const TextFormatFlags NumberFlags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+        readonly PreviewTextBox source;
+        readonly List<int> lineStarts = new List<int>();
+        int inset, markedLine;
+        internal int LineCount { get { return lineStarts.Count; } }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
+
+        internal CodeLineNumbers(PreviewTextBox source) {
+            this.source = source;
+            Name = "codeLineNumbers";
+            Dock = DockStyle.Left;
+            BackColor = Color.White;
+            Visible = false;
+            SetStyle(ControlStyles.Selectable, false);
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            source.ViewportPainted += delegate { if (Visible) Invalidate(); };
+        }
+        internal void ShowLines(string text) {
+            lineStarts.Clear();
+            markedLine = 0;
+            for (int start = 0; start < text.Length;) {
+                lineStarts.Add(start);
+                int newline = text.IndexOf('\n', start);
+                if (newline < 0) break;
+                start = newline + 1;
+            }
+            if (lineStarts.Count > 0) {
+                Font = source.Font;
+                using (var graphics = source.CreateGraphics()) {
+                    inset = Font.Height / 2;
+                    int digits = Math.Max(3, lineStarts.Count.ToString().Length);
+                    Width = TextRenderer.MeasureText(graphics, new string('0', digits), Font, Size.Empty, NumberFlags).Width + inset * 2;
+                }
+            }
+            Visible = lineStarts.Count > 0;
+            Invalidate();
+        }
+        internal int GetLineStart(int line) { return lineStarts[line - 1]; }
+        internal void MarkLine(int line) {
+            if (markedLine == line) return;
+            markedLine = line;
+            Invalidate();
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            e.Graphics.DrawLine(Pens.Black, Width - 1, 0, Width - 1, Height);
+            if (!source.IsHandleCreated) return;
+            int firstDisplayLine = SendMessage(source.Handle, GetFirstVisibleLine, IntPtr.Zero, IntPtr.Zero).ToInt32();
+            int firstIndex = source.GetFirstCharIndexFromLine(firstDisplayLine);
+            if (firstIndex < 0) return;
+            // Rich Edit can split exceptionally long lines even with WordWrap disabled.
+            int firstLine = lineStarts.BinarySearch(firstIndex);
+            if (firstLine < 0) firstLine = ~firstLine;
+            int bottom = Math.Min(e.ClipRectangle.Bottom, source.ClientSize.Height);
+            int rowHeight = Font.Height;
+            for (int line = firstLine; line < lineStarts.Count; line++) {
+                int index = lineStarts[line];
+                int top = source.GetPositionFromCharIndex(index).Y;
+                if (top >= bottom) break;
+                int next = source.GetFirstCharIndexFromLine(source.GetLineFromCharIndex(index) + 1);
+                if (next >= 0) rowHeight = Math.Max(Font.Height, source.GetPositionFromCharIndex(next).Y - top);
+                bool marked = line + 1 == markedLine;
+                if (marked) e.Graphics.FillRectangle(Brushes.Black, 0, top, Width - 1, Math.Min(rowHeight, bottom - top));
+                TextRenderer.DrawText(e.Graphics, (line + 1).ToString(), Font,
+                    new Rectangle(0, top, Width - inset, rowHeight), marked ? Color.White : Color.Black,
+                    NumberFlags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+        }
+    }
+    enum CodeLanguage { None, CSharp, Python, JavaScript, TypeScript, JSX, TSX, JSON, JSONC, YAML, HTML, CSS, Markdown, XML, SQL, Bash, PowerShell, C, Cpp, CHeader, Java, Kotlin, Go, Rust, PHP, Lua }
+
+    sealed class CodeSyntax {
+        internal const int ByteLimit = 512 * 1024, LineLimit = 10000;
+        const int SpanLimit = 20000, NestingLimit = 24;
+        enum Style { Text = 1, Keyword, String, Comment, Number, Attribute, Key = Attribute }
+        struct ColorSpan {
+            internal int Start, End;
+            internal Style Style;
+        }
+        static readonly HashSet<string> CSharpKeywords = new HashSet<string>((
+            "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event " +
+            "explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object " +
+            "operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch " +
+            "this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> PythonKeywords = new HashSet<string>((
+            "False None True and as assert async await break class continue def del elif else except finally for from global if import in is " +
+            "lambda nonlocal not or pass raise return try while with yield").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> JavaScriptKeywords = new HashSet<string>((
+            "as async await break case catch class const continue debugger default delete do else export extends false finally for from " +
+            "function if import in instanceof let new null of return super switch this throw true try typeof var void while with yield")
+            .Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> TypeScriptKeywords = new HashSet<string>((
+            "abstract accessor any asserts bigint boolean declare enum global implements infer interface is keyof module namespace " +
+            "never number object out override private protected public readonly satisfies string symbol type unique unknown")
+            .Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> SqlKeywords = new HashSet<string>((
+            "add all alter and any as asc authorization begin between bigint binary boolean both by cascade case cast char character " +
+            "check collate column commit constraint create cross current_date current_time current_timestamp current_user date decimal " +
+            "default delete desc distinct double drop else end escape except exists false fetch first float for foreign from full grant " +
+            "group having in inner insert int integer intersect interval into is join leading left like limit merge natural next not " +
+            "null nulls numeric offset on only or order outer over partition primary procedure range real recursive references returning " +
+            "revoke right rollback row rows savepoint schema select set smallint some table then time timestamp to trailing transaction " +
+            "true truncate union unique update user using values varchar view when where window with")
+            .Split(' '), StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> BashKeywords = new HashSet<string>(
+            "if then elif else fi time for in until while do done case esac coproc select function".Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> PowerShellKeywords = new HashSet<string>((
+            "begin break catch class clean continue data define do dynamicparam else elseif end enum exit filter finally for foreach " +
+            "from function if in param process return switch throw trap try until using var while workflow").Split(' '),
+            StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> CommonCKeywords = new HashSet<string>((
+            "alignas alignof auto bool break case char const constexpr continue default do double else enum extern false float for " +
+            "goto if inline int long nullptr register return short signed sizeof static static_assert struct switch thread_local true " +
+            "typedef union unsigned void volatile while").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> CKeywords = new HashSet<string>((
+            "_Alignas _Alignof _Atomic _BitInt _Bool _Complex _Decimal32 _Decimal64 _Decimal128 _Generic _Imaginary " +
+            "_Noreturn _Static_assert _Thread_local restrict typeof typeof_unqual").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> CppKeywords = new HashSet<string>((
+            "and and_eq asm bitand bitor catch char8_t char16_t char32_t class co_await co_return co_yield compl concept " +
+            "const_cast consteval constinit decltype delete dynamic_cast explicit export final friend import module mutable namespace " +
+            "new noexcept not not_eq operator or or_eq override private protected public reinterpret_cast requires static_cast " +
+            "template this throw try typeid typename using virtual wchar_t xor xor_eq").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> JavaKeywords = new HashSet<string>((
+            "abstract assert boolean break byte case catch char class const continue default do double else enum extends false final " +
+            "finally float for goto if implements import instanceof int interface long native new null package private protected public " +
+            "record return sealed permits short static strictfp super switch synchronized this throw throws transient true try var void " +
+            "volatile while yield _").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> KotlinKeywords = new HashSet<string>((
+            "abstract actual annotation as break by catch class companion const constructor continue crossinline data delegate do " +
+            "dynamic else enum expect external false final finally for fun get if import in infix init inline inner interface " +
+            "internal is lateinit noinline null object open operator out override package private protected public reified return " +
+            "sealed set super suspend tailrec this throw true try typealias val value var vararg when where while")
+            .Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> KotlinAnnotationTargets = new HashSet<string>(
+            "all delegate field file get param property receiver set setparam".Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> GoKeywords = new HashSet<string>((
+            "break case chan const continue default defer else fallthrough for func go goto if import interface map package range " +
+            "return select struct switch type var").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> RustKeywords = new HashSet<string>((
+            "abstract as async await become box break const continue crate do dyn else enum extern false final fn for gen if impl in " +
+            "let loop macro match mod move mut override priv pub ref return self Self static struct super trait true try type typeof " +
+            "union unsafe unsized use virtual where while yield").Split(' '), StringComparer.Ordinal);
+        static readonly HashSet<string> PhpKeywords = new HashSet<string>((
+            "__halt_compiler abstract and array as bool break callable case catch class clone const continue declare default die do " +
+            "echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum eval exit extends false final finally " +
+            "float fn for foreach function global goto if implements include include_once instanceof insteadof int interface " +
+            "isset iterable list match mixed namespace never new null object or parent print private protected public readonly " +
+            "require require_once return self static string switch throw trait true try unset use var void while xor yield")
+            .Split(' '), StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> LuaKeywords = new HashSet<string>(
+            "and break do else elseif end false for function goto if in local nil not or repeat return then true until while"
+            .Split(' '), StringComparer.Ordinal);
+
+        struct ScriptContext {
+            internal bool CanStartExpression, Member, Control, Binding;
+            internal Stack<bool> Parentheses;
+        }
+        struct YamlContext {
+            internal int LineStart, LineEnd, BlockIndent, PendingIndent, KeyColon, FlowDepth;
+            internal bool NodeStart;
+        }
+
+        readonly string text;
+        readonly bool python, script, typescript, jsx, json, yaml, html, css, markdown, xml, sql, bash, powerShell;
+        readonly bool cLanguage, cppLanguage, java, kotlin, go, rust, php, lua, fenced;
+        readonly CancellationToken cancellation;
+        readonly List<ColorSpan> spans = new List<ColorSpan>();
+        int scanBudget;
+
+        CodeSyntax(string text, CodeLanguage language, CancellationToken cancellation, bool fenced = false) {
+            this.text = text;
+            python = language == CodeLanguage.Python;
+            typescript = language == CodeLanguage.TypeScript || language == CodeLanguage.TSX;
+            jsx = language == CodeLanguage.JSX || language == CodeLanguage.TSX;
+            script = language == CodeLanguage.JavaScript || typescript || jsx;
+            json = language == CodeLanguage.JSON || language == CodeLanguage.JSONC;
+            yaml = language == CodeLanguage.YAML;
+            html = language == CodeLanguage.HTML;
+            css = language == CodeLanguage.CSS;
+            markdown = language == CodeLanguage.Markdown;
+            xml = language == CodeLanguage.XML;
+            sql = language == CodeLanguage.SQL;
+            bash = language == CodeLanguage.Bash;
+            powerShell = language == CodeLanguage.PowerShell;
+            cLanguage = language == CodeLanguage.C || language == CodeLanguage.CHeader;
+            cppLanguage = language == CodeLanguage.Cpp || language == CodeLanguage.CHeader;
+            java = language == CodeLanguage.Java;
+            kotlin = language == CodeLanguage.Kotlin;
+            go = language == CodeLanguage.Go;
+            rust = language == CodeLanguage.Rust;
+            php = language == CodeLanguage.PHP;
+            lua = language == CodeLanguage.Lua;
+            this.fenced = fenced;
+            this.cancellation = cancellation;
+            scanBudget = text.Length * 4 + 128;
+        }
+        internal static CodeLanguage LanguageForPath(string path) {
+            switch ((Path.GetExtension(path) ?? "").ToLowerInvariant()) {
+                case ".cs": return CodeLanguage.CSharp;
+                case ".py": return CodeLanguage.Python;
+                case ".js": case ".mjs": case ".cjs": return CodeLanguage.JavaScript;
+                case ".ts": case ".mts": case ".cts": return CodeLanguage.TypeScript;
+                case ".jsx": return CodeLanguage.JSX;
+                case ".tsx": return CodeLanguage.TSX;
+                case ".json": return CodeLanguage.JSON;
+                case ".jsonc": return CodeLanguage.JSONC;
+                case ".yaml": case ".yml": return CodeLanguage.YAML;
+                case ".html": case ".htm": return CodeLanguage.HTML;
+                case ".css": return CodeLanguage.CSS;
+                case ".md": case ".markdown": return CodeLanguage.Markdown;
+                case ".xml": return CodeLanguage.XML;
+                case ".sql": return CodeLanguage.SQL;
+                case ".sh": case ".bash": return CodeLanguage.Bash;
+                case ".ps1": case ".psm1": return CodeLanguage.PowerShell;
+                case ".c": return CodeLanguage.C;
+                case ".cc": case ".cpp": case ".cxx":
+                case ".hh": case ".hpp": case ".hxx": return CodeLanguage.Cpp;
+                case ".h": return CodeLanguage.CHeader;
+                case ".java": return CodeLanguage.Java;
+                case ".kt": case ".kts": return CodeLanguage.Kotlin;
+                case ".go": return CodeLanguage.Go;
+                case ".rs": return CodeLanguage.Rust;
+                case ".php": return CodeLanguage.PHP;
+                case ".lua": return CodeLanguage.Lua;
+                default: return CodeLanguage.None;
+            }
+        }
+        internal static string BuildRtf(string text, CodeLanguage language, int indentTwips, CancellationToken cancellation) {
+            if (text.Length > ByteLimit || Encoding.UTF8.GetByteCount(text) > ByteLimit) return null;
+            return new CodeSyntax(text, language, cancellation).Render(indentTwips);
+        }
+        void ScanCode() {
+            var context = new ScriptContext { CanStartExpression = true };
+            var yamlContext = new YamlContext { LineEnd = -1, PendingIndent = -1, KeyColon = -1 };
+            var jsonContainers = json ? new Stack<char>() : null;
+            for (int start = 0; start < text.Length;) {
+                cancellation.ThrowIfCancellationRequested();
+                Style style;
+                int end;
+                if (json) end = ReadJsonToken(start, jsonContainers, out style);
+                else if (yaml) end = ReadYamlToken(start, ref yamlContext, out style);
+                else if (script) end = ReadScriptToken(start, ref context, 0, out style, colorJsx: true);
+                else if (sql) end = ReadSqlToken(start, out style);
+                else if (go || rust) end = ReadGoRustToken(start, out style);
+                else if (lua) end = ReadLuaToken(start, out style);
+                else end = ReadToken(start, out style);
+                AddSpan(start, end, style);
+                if (scanBudget < 0) return;
+                start = end;
+            }
+        }
+        void CollectSpans() {
+            if (html) ScanHtml();
+            else if (css) ScanCss(0, text.Length, false);
+            else if (markdown) ScanMarkdown();
+            else if (xml) ScanXml();
+            else if (bash) ScanBash(0, text.Length, 0);
+            else if (powerShell) ScanPowerShell(0, text.Length, 0);
+            else if (cLanguage || cppLanguage) ScanCSource();
+            else if (java || kotlin) ScanJvmSource(0, 0);
+            else if (php) ScanPhp();
+            else ScanCode();
+        }
+        string Render(int indentTwips) {
+            CollectSpans();
+            if (scanBudget < 0) return null;
+            if (spans.Count == 0) return "";
+            var rtf = new StringBuilder(@"{\rtf1\ansi\deff0\uc1{\fonttbl{\f0\fmodern Consolas;}}" +
+                @"{\colortbl;\red0\green0\blue0;\red52\green75\blue133;\red36\green90\blue67;\red89\green97\blue107;\red129\green76\blue45;\red101\green70\blue120;}" +
+                @"\pard\f0\fs22\li").Append(indentTwips).Append(@"\cf1 ");
+            int written = 0;
+            foreach (var span in spans) {
+                AppendText(rtf, written, span.Start);
+                rtf.Append(@"\cf").Append((int)span.Style).Append(' ');
+                AppendText(rtf, span.Start, span.End);
+                rtf.Append(@"\cf1 ");
+                written = span.End;
+            }
+            AppendText(rtf, written, text.Length);
+            // Rich Edit consumes the final RTF paragraph terminator, which also applies the last paragraph's format.
+            return rtf.Append(@"\par}").ToString();
+        }
+        void AddSpan(int start, int end, Style style) {
+            if (style == Style.Text || scanBudget < 0) return;
+            if (spans.Count == SpanLimit) { scanBudget = -1; return; }
+            spans.Add(new ColorSpan { Start = start, End = end, Style = style });
+        }
+        void AppendText(StringBuilder rtf, int start, int end) {
+            for (int i = start; i < end; i++) {
+                if ((i & 4095) == 0) cancellation.ThrowIfCancellationRequested();
+                char c = text[i];
+                if (c == '\\' || c == '{' || c == '}') rtf.Append('\\').Append(c);
+                else if (c == '\n') rtf.Append(@"\par ");
+                else if (c == '\t') rtf.Append(@"\tab ");
+                else if (c < ' ' || c > '~')
+                    rtf.Append(@"\u").Append(((short)c).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('?');
+                else rtf.Append(c);
+            }
+        }
+        enum MarkdownKind { Paragraph, Blank, Heading, Rule, Fence, Code, Definition }
+        sealed class MarkdownRow {
+            internal int End, Content, Container;
+            internal MarkdownKind Kind;
+            internal List<ColorSpan> Markers;
+            internal MarkdownFence Fence;
+            internal MarkdownLink Link;
+        }
+        struct MarkdownContainer {
+            internal bool Quote;
+            internal int Indent, Id;
+        }
+        sealed class MarkdownFence {
+            internal char Marker;
+            internal int Length, Indent;
+            internal CodeLanguage Language;
+        }
+        struct MarkdownLink {
+            internal int End, LabelEnd, Target, TargetEnd;
+        }
+        void ScanMarkdown() {
+            var rows = new List<MarkdownRow>();
+            var containers = new List<MarkdownContainer>();
+            var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            MarkdownFence fence = null;
+            int nextContainerId = 0;
+            for (int start = 0; start < text.Length && scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                if (rows.Count == LineLimit) { scanBudget = -1; return; }
+                var row = new MarkdownRow { End = LineEnd(start), Content = start };
+                int matched = MatchMarkdownContainers(row, containers);
+                if (matched < containers.Count) {
+                    containers.RemoveRange(matched, containers.Count - matched);
+                    fence = null;
+                }
+                if (fence != null) {
+                    int indent, first = MarkdownIndentEnd(row.Content, row.End, 4, out indent);
+                    int markerEnd = MarkdownRunEnd(first, row.End, fence.Marker);
+                    if (indent < 4 && markerEnd - first >= fence.Length && MarkdownSpaceEnd(markerEnd, row.End) == row.End) {
+                        row.Kind = MarkdownKind.Fence;
+                        row.Content = first;
+                        fence = null;
+                    } else {
+                        row.Kind = MarkdownKind.Code;
+                        row.Fence = fence;
+                        row.Content = MarkdownIndentEnd(row.Content, row.End, fence.Indent, out indent);
+                    }
+                } else {
+                    OpenMarkdownContainers(row, containers, ref nextContainerId);
+                    row.Container = containers.Count == 0 ? 0 : containers[containers.Count - 1].Id;
+                    fence = ClassifyMarkdownRow(row, rows, references);
+                }
+                rows.Add(row);
+                start = row.End + 1;
+            }
+            for (int i = 0; i < rows.Count && scanBudget >= 0; i++) {
+                cancellation.ThrowIfCancellationRequested();
+                var row = rows[i];
+                if (row.Fence != null) {
+                    int after = i + 1;
+                    while (after < rows.Count && rows[after].Fence == row.Fence) after++;
+                    PaintMarkdownFence(rows, i, after, row.Fence.Language);
+                    i = after - 1;
+                    continue;
+                }
+                PaintMarkdownMarkers(row);
+                if (row.Content >= row.End) continue;
+                switch (row.Kind) {
+                    case MarkdownKind.Fence: AddSpan(row.Content, row.End, Style.Attribute); break;
+                    case MarkdownKind.Code: AddSpan(row.Content, row.End, Style.String); break;
+                    case MarkdownKind.Definition:
+                        AddSpan(row.Content, row.Link.LabelEnd, Style.Attribute);
+                        AddSpan(row.Link.Target, row.Link.TargetEnd, Style.String);
+                        break;
+                    case MarkdownKind.Heading:
+                    case MarkdownKind.Paragraph:
+                        Style baseline = row.Kind == MarkdownKind.Heading ? Style.Keyword : Style.Text;
+                        int end = row.End;
+                        // A continuation without a new marker can still contain part of an inline construct.
+                        while (i + 1 < rows.Count && rows[i + 1].Kind == row.Kind && rows[i + 1].Container == row.Container &&
+                            rows[i + 1].Markers == null && row.Kind == MarkdownKind.Paragraph)
+                            end = rows[++i].End;
+                        PaintMarkdownInlines(row.Content, end, baseline, references);
+                        break;
+                }
+            }
+        }
+        int MatchMarkdownContainers(MarkdownRow row, List<MarkdownContainer> containers) {
+            for (int level = 0; level < containers.Count; level++) {
+                var container = containers[level];
+                int width;
+                if (container.Quote) {
+                    int start = MarkdownIndentEnd(row.Content, row.End, 4, out width);
+                    if (width >= 4 || start >= row.End || text[start] != '>') return level;
+                    AddMarkdownMarker(row, start, start + 1);
+                    row.Content = start + 1;
+                    if (row.Content < row.End && IsMarkdownSpace(text[row.Content])) row.Content++;
+                } else {
+                    int start = MarkdownIndentEnd(row.Content, row.End, container.Indent, out width);
+                    if (width < container.Indent && start < row.End) return level;
+                    row.Content = start;
+                }
+            }
+            return containers.Count;
+        }
+        void OpenMarkdownContainers(MarkdownRow row, List<MarkdownContainer> containers, ref int nextId) {
+            while (containers.Count < NestingLimit) {
+                int indent;
+                int first = MarkdownIndentEnd(row.Content, row.End, 4, out indent);
+                if (first >= row.End || indent >= 4) return;
+                if (text[first] == '>') {
+                    AddMarkdownMarker(row, first, first + 1);
+                    row.Content = first + 1;
+                    if (row.Content < row.End && IsMarkdownSpace(text[row.Content])) row.Content++;
+                    containers.Add(new MarkdownContainer { Quote = true, Id = ++nextId });
+                    continue;
+                }
+                int marker = MarkdownListEnd(first, row.End);
+                if (marker == first || IsMarkdownRule(first, row.End)) return;
+                int gap;
+                int after = MarkdownIndentEnd(marker, row.End, 5, out gap);
+                if (gap == 0 || gap > 4 || after == row.End) {
+                    gap = 1;
+                    after = Math.Min(marker + 1, row.End);
+                }
+                AddMarkdownMarker(row, first, marker);
+                containers.Add(new MarkdownContainer { Indent = indent + marker - first + gap, Id = ++nextId });
+                row.Content = after;
+            }
+        }
+        MarkdownFence ClassifyMarkdownRow(MarkdownRow row, List<MarkdownRow> rows, HashSet<string> references) {
+            int indent;
+            int first = MarkdownIndentEnd(row.Content, row.End, 4, out indent);
+            if (MarkdownSpaceEnd(first, row.End) == row.End) { row.Kind = MarkdownKind.Blank; return null; }
+            var prior = rows.Count == 0 ? null : rows[rows.Count - 1];
+            bool continuesParagraph = prior != null && prior.Kind == MarkdownKind.Paragraph && prior.Container == row.Container;
+            if (indent >= 4) {
+                if (!continuesParagraph) { row.Kind = MarkdownKind.Code; row.Content = first; }
+                return null;
+            }
+            row.Content = first;
+            char c = text[first];
+            int markerEnd = MarkdownRunEnd(first, row.End, c);
+            int count = markerEnd - first;
+            if ((c == '\x60' || c == '~') && count >= 3 &&
+                (c != '\x60' || text.IndexOf('\x60', markerEnd, row.End - markerEnd) < 0)) {
+                row.Kind = MarkdownKind.Fence;
+                return new MarkdownFence { Marker = c, Length = count, Indent = indent, Language = MarkdownFenceLanguage(markerEnd, row.End) };
+            }
+            if (c == '#' && count <= 6 && (markerEnd == row.End || IsMarkdownSpace(text[markerEnd]))) {
+                row.Kind = MarkdownKind.Heading;
+                return null;
+            }
+            if (continuesParagraph && (c == '=' || c == '-') && MarkdownSpaceEnd(markerEnd, row.End) == row.End) {
+                row.Kind = MarkdownKind.Heading;
+                for (int i = rows.Count - 1; i >= 0 && rows[i].Kind == MarkdownKind.Paragraph && rows[i].Container == row.Container; i--)
+                    rows[i].Kind = MarkdownKind.Heading;
+                return null;
+            }
+            if (IsMarkdownRule(first, row.End)) { row.Kind = MarkdownKind.Rule; return null; }
+            MarkdownLink link;
+            if (c == '[' && TryMarkdownDefinition(first, row.End, out link)) {
+                row.Kind = MarkdownKind.Definition;
+                row.Link = link;
+                references.Add(MarkdownReference(first + 1, link.LabelEnd - 1));
+            }
+            return null;
+        }
+        static bool IsMarkdownSpace(char c) { return c == ' ' || c == '\t'; }
+        int MarkdownSpaceEnd(int i, int end) {
+            while (i < end && IsMarkdownSpace(text[i])) i++;
+            return i;
+        }
+        int MarkdownIndentEnd(int i, int end, int max, out int width) {
+            width = 0;
+            while (i < end && width < max && IsMarkdownSpace(text[i])) {
+                width += text[i] == '\t' ? 4 - width % 4 : 1;
+                i++;
+            }
+            return i;
+        }
+        int MarkdownRunEnd(int i, int end, char c) {
+            while (i < end && text[i] == c) i++;
+            return i;
+        }
+        int MarkdownListEnd(int start, int end) {
+            char c = text[start];
+            int i = start;
+            if (c == '-' || c == '+' || c == '*') i++;
+            else {
+                while (i < end && i - start < 9 && IsDigit(text[i], 10)) i++;
+                if (i == start || i == end || (text[i] != '.' && text[i] != ')')) return start;
+                i++;
+            }
+            return i == end || IsMarkdownSpace(text[i]) ? i : start;
+        }
+        bool IsMarkdownRule(int start, int end) {
+            char marker = text[start];
+            if (marker != '*' && marker != '-' && marker != '_') return false;
+            int count = 0;
+            for (int i = start; i < end; i++) {
+                if (text[i] == marker) count++;
+                else if (!IsMarkdownSpace(text[i])) return false;
+            }
+            return count >= 3;
+        }
+        static void AddMarkdownMarker(MarkdownRow row, int start, int end) {
+            if (row.Markers == null) row.Markers = new List<ColorSpan>();
+            row.Markers.Add(new ColorSpan { Start = start, End = end, Style = Style.Attribute });
+        }
+        void PaintMarkdownMarkers(MarkdownRow row) {
+            if (row.Markers == null) return;
+            foreach (var marker in row.Markers) AddSpan(marker.Start, marker.End, marker.Style);
+        }
+        CodeLanguage MarkdownFenceLanguage(int start, int end) {
+            start = MarkdownSpaceEnd(start, end);
+            int i = start;
+            while (i < end && (IsAsciiLetter(text[i]) || IsDigit(text[i], 10) || text[i] == '#' || text[i] == '+')) i++;
+            if (i == start || i - start > 20 || (i < end && !IsMarkdownSpace(text[i]))) return CodeLanguage.None;
+            string name = text.Substring(start, i - start).ToLowerInvariant();
+            switch (name) {
+                case "c#": case "csharp": return CodeLanguage.CSharp;
+                case "python": return CodeLanguage.Python;
+                case "javascript": return CodeLanguage.JavaScript;
+                case "typescript": return CodeLanguage.TypeScript;
+                case "shell": return CodeLanguage.Bash;
+                case "powershell": case "pwsh": return CodeLanguage.PowerShell;
+                case "c++": return CodeLanguage.Cpp;
+                case "kotlin": return CodeLanguage.Kotlin;
+                case "golang": return CodeLanguage.Go;
+                case "rust": return CodeLanguage.Rust;
+            }
+            CodeLanguage language = LanguageForPath("." + name);
+            return language == CodeLanguage.Markdown ? CodeLanguage.None : language;
+        }
+        void PaintMarkdownFence(List<MarkdownRow> rows, int first, int after, CodeLanguage language) {
+            CodeSyntax lexer = null;
+            int[] offsets = null;
+            if (language != CodeLanguage.None) {
+                var code = new StringBuilder();
+                offsets = new int[after - first];
+                for (int i = first; i < after; i++) {
+                    var row = rows[i];
+                    offsets[i - first] = code.Length;
+                    code.Append(text, row.Content, row.End - row.Content);
+                    if (row.End < text.Length) code.Append('\n');
+                }
+                lexer = new CodeSyntax(code.ToString(), language, cancellation, fenced: true);
+                lexer.CollectSpans();
+                if (lexer.scanBudget < 0) lexer = null;
+            }
+            int token = 0;
+            for (int i = first; i < after && scanBudget >= 0; i++) {
+                var row = rows[i];
+                PaintMarkdownMarkers(row);
+                if (row.Content >= row.End) continue;
+                if (lexer == null) { AddSpan(row.Content, row.End, Style.String); continue; }
+                int offset = offsets[i - first], end = offset + row.End - row.Content;
+                // Intersect each child span with each original line, skipping Markdown container prefixes.
+                while (token < lexer.spans.Count && lexer.spans[token].End <= offset) token++;
+                for (int j = token; j < lexer.spans.Count && lexer.spans[j].Start < end; j++) {
+                    var span = lexer.spans[j];
+                    AddSpan(row.Content + Math.Max(offset, span.Start) - offset,
+                        row.Content + Math.Min(end, span.End) - offset, span.Style);
+                }
+            }
+        }
+        void PaintMarkdownInlines(int start, int end, Style baseline, HashSet<string> references) {
+            int written = start;
+            for (int i = start; i < end && scanBudget >= 0;) {
+                if (IsMarkdownEscape(i, end)) { i += 2; continue; }
+                Style style = Style.String;
+                int next = i;
+                MarkdownLink link = new MarkdownLink();
+                if (text[i] == '\x60') {
+                    next = MarkdownCodeSpanEnd(i, end);
+                    if (next == i) { i = MarkdownRunEnd(i, end, '\x60'); continue; }
+                } else if (text[i] == '<') next = MarkdownAutolinkEnd(i, end);
+                else if (text[i] == '[' && TryMarkdownLink(i, end, references, out link)) {
+                    next = link.End;
+                    style = Style.Attribute;
+                }
+                if (next == i) { i++; continue; }
+                if (written < i) AddSpan(written, i, baseline);
+                if (link.TargetEnd > link.Target) {
+                    AddSpan(i, link.LabelEnd, Style.Attribute);
+                    if (link.LabelEnd < link.Target) AddSpan(link.LabelEnd, link.Target, baseline);
+                    AddSpan(link.Target, link.TargetEnd, Style.String);
+                    if (link.TargetEnd < next) AddSpan(link.TargetEnd, next, baseline);
+                } else AddSpan(i, next, style);
+                written = i = next;
+            }
+            if (written < end) AddSpan(written, end, baseline);
+        }
+        bool IsMarkdownEscape(int i, int end) {
+            if (text[i] != '\\' || i + 1 >= end) return false;
+            char c = text[i + 1];
+            return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '\x60') || (c >= '{' && c <= '~');
+        }
+        int MarkdownCodeSpanEnd(int start, int end) {
+            int i = MarkdownRunEnd(start, end, '\x60');
+            int count = i - start;
+            while (i < end && --scanBudget >= 0) {
+                if (text[i] == '\x60') {
+                    int close = MarkdownRunEnd(i, end, '\x60');
+                    if (close - i == count) return close;
+                    scanBudget -= close - i - 1;
+                    i = close;
+                } else i++;
+            }
+            return start;
+        }
+        int MarkdownBracketEnd(int start, int end) {
+            int depth = 1;
+            for (int i = start + 1; i < end && --scanBudget >= 0; i++) {
+                if (IsMarkdownEscape(i, end)) { i++; continue; }
+                if (text[i] == '\x60') {
+                    int codeEnd = MarkdownCodeSpanEnd(i, end);
+                    i = (codeEnd > i ? codeEnd : MarkdownRunEnd(i, end, '\x60')) - 1;
+                    continue;
+                }
+                if (text[i] == '[') depth++;
+                else if (text[i] == ']' && --depth == 0) return i + 1;
+            }
+            return start;
+        }
+        int MarkdownDestinationEnd(int start, int end) {
+            bool angle = start < end && text[start] == '<';
+            int depth = 0;
+            for (int i = start + (angle ? 1 : 0); i < end && --scanBudget >= 0; i++) {
+                if (IsMarkdownEscape(i, end)) { i++; continue; }
+                char c = text[i];
+                if (angle) {
+                    if (c == '>') return i + 1;
+                    if (c == '\n' || c == '<') return start;
+                } else {
+                    if (Char.IsWhiteSpace(c)) return depth == 0 ? i : start;
+                    if (c == '(') depth++;
+                    else if (c == ')') {
+                        if (depth == 0) return i;
+                        depth--;
+                    }
+                }
+            }
+            return !angle && depth == 0 && scanBudget >= 0 ? end : start;
+        }
+        int MarkdownTitleEnd(int start, int end) {
+            if (start >= end) return start;
+            char quote = text[start];
+            if (quote == '(') quote = ')';
+            else if (!IsQuote(quote)) return start;
+            for (int i = start + 1; i < end && --scanBudget >= 0; i++) {
+                if (IsMarkdownEscape(i, end)) { i++; continue; }
+                if (text[i] == quote) return i + 1;
+            }
+            return start;
+        }
+        int MarkdownInlineSpaceEnd(int i, int end) {
+            while (i < end && (IsMarkdownSpace(text[i]) || text[i] == '\n')) i++;
+            return i;
+        }
+        string MarkdownReference(int start, int end) {
+            if (end <= start || end - start > 999) return "";
+            return String.Join(" ", text.Substring(start, end - start).Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+        }
+        bool TryMarkdownDefinition(int start, int end, out MarkdownLink link) {
+            link = new MarkdownLink();
+            int label = MarkdownBracketEnd(start, end);
+            if (label < start + 3 || label >= end || text[label] != ':' ||
+                MarkdownReference(start + 1, label - 1).Length == 0) return false;
+            int target = MarkdownSpaceEnd(label + 1, end), targetEnd = MarkdownDestinationEnd(target, end);
+            if (targetEnd <= target) return false;
+            int after = MarkdownSpaceEnd(targetEnd, end);
+            if (after < end) {
+                if (after == targetEnd) return false;
+                int title = MarkdownTitleEnd(after, end);
+                if (title == after || MarkdownSpaceEnd(title, end) != end) return false;
+            }
+            link = new MarkdownLink { End = end, LabelEnd = label, Target = target, TargetEnd = targetEnd };
+            return true;
+        }
+        bool TryMarkdownLink(int start, int end, HashSet<string> references, out MarkdownLink link) {
+            link = new MarkdownLink();
+            int label = MarkdownBracketEnd(start, end);
+            if (label <= start) return false;
+            if (label < end && text[label] == '(') {
+                int target = MarkdownInlineSpaceEnd(label + 1, end), targetEnd = MarkdownDestinationEnd(target, end);
+                int close = MarkdownInlineSpaceEnd(targetEnd, end);
+                if (close > targetEnd && close < end && text[close] != ')') {
+                    int title = MarkdownTitleEnd(close, end);
+                    if (title > close) close = MarkdownInlineSpaceEnd(title, end);
+                }
+                if (close < end && text[close] == ')' && (targetEnd > target || target == close)) {
+                    link = new MarkdownLink { End = close + 1, LabelEnd = label, Target = target, TargetEnd = targetEnd };
+                    return true;
+                }
+            }
+            int referenceStart = start + 1, referenceEnd = label - 1, after = label;
+            if (label < end && text[label] == '[') {
+                after = MarkdownBracketEnd(label, end);
+                if (after == label) return false;
+                if (after > label + 2) { referenceStart = label + 1; referenceEnd = after - 1; }
+            }
+            if (!references.Contains(MarkdownReference(referenceStart, referenceEnd))) return false;
+            link = new MarkdownLink { End = after, LabelEnd = label };
+            return true;
+        }
+        int MarkdownAutolinkEnd(int start, int end) {
+            int colon = -1, sign = -1;
+            for (int i = start + 1; i < end && --scanBudget >= 0; i++) {
+                char c = text[i];
+                if (Char.IsWhiteSpace(c) || c == '<' || c == '\\') break;
+                if (c == '>') {
+                    if (colon - start >= 3 && colon - start <= 33 && IsAsciiLetter(text[start + 1])) {
+                        int p = start + 2;
+                        while (p < colon && (IsAsciiLetter(text[p]) || IsDigit(text[p], 10) || "+.-".IndexOf(text[p]) >= 0)) p++;
+                        if (p == colon) return i + 1;
+                    }
+                    if (sign > start + 1 && sign < i - 1 && colon < 0) {
+                        int p = sign + 1;
+                        while (p < i && (IsAsciiLetter(text[p]) || IsDigit(text[p], 10) || ".-".IndexOf(text[p]) >= 0)) p++;
+                        if (p == i) return i + 1;
+                    }
+                    break;
+                }
+                if (c == ':' && colon < 0) colon = i;
+                if (c == '@') {
+                    if (sign >= 0) sign = int.MaxValue;
+                    else sign = i;
+                }
+            }
+            return start;
+        }
+        void ScanXml() {
+            for (int i = 0; i < text.Length && scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                int open = text.IndexOf('<', i);
+                if (open < 0) return;
+                if (Matches(open, text.Length, "<!--", StringComparison.Ordinal)) {
+                    i = XmlDelimitedEnd(open + 4, "-->");
+                    AddSpan(open, i, Style.Comment);
+                    continue;
+                }
+                if (Matches(open, text.Length, "<![CDATA[", StringComparison.Ordinal)) {
+                    int body = open + 9, close = text.IndexOf("]]>", body, StringComparison.Ordinal);
+                    int end = close < 0 ? text.Length : close;
+                    AddSpan(open, body, Style.Attribute);
+                    if (end > body) AddSpan(body, end, Style.String);
+                    if (close >= 0) AddSpan(close, close + 3, Style.Attribute);
+                    i = close < 0 ? end : close + 3;
+                    continue;
+                }
+                if (Matches(open, text.Length, "<!DOCTYPE", StringComparison.Ordinal) && IsXmlSpace(At(open + 9))) {
+                    AddSpan(open + 2, open + 9, Style.Keyword);
+                    i = XmlDoctypeEnd(open + 9);
+                    continue;
+                }
+                char marker = At(open + 1);
+                if (marker == '?') {
+                    int target = open + 2, end = XmlNameEnd(target);
+                    if (end > target) AddSpan(target, end, Style.Keyword);
+                    i = end - target == 3 && Matches(target, end, "xml", StringComparison.Ordinal)
+                        ? XmlAttributesEnd(end, declaration: true) : XmlDelimitedEnd(end, "?>");
+                    continue;
+                }
+                int name = open + (marker == '/' ? 2 : 1);
+                int nameEnd = XmlNameEnd(name);
+                if (nameEnd == name) { i = open + 1; continue; }
+                AddSpan(name, nameEnd, Style.Keyword);
+                i = marker == '/' ? nameEnd : XmlAttributesEnd(nameEnd, declaration: false);
+            }
+        }
+        int XmlDelimitedEnd(int start, string delimiter) {
+            int close = text.IndexOf(delimiter, start, StringComparison.Ordinal);
+            return close < 0 ? text.Length : close + delimiter.Length;
+        }
+        static bool IsXmlSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+        int XmlNameStartLength(int i) {
+            char c = At(i);
+            if (c < '\x80') return IsAsciiLetter(c) || c == ':' || c == '_' ? 1 : 0;
+            if (c >= '\uD800' && c <= '\uDB7F' && Char.IsLowSurrogate(At(i + 1))) return 2;
+            // XML 1.0 NameStartChar ranges for non-ASCII characters in the basic multilingual plane.
+            return (c >= '\u00C0' && c <= '\u00D6') || (c >= '\u00D8' && c <= '\u00F6') ||
+                (c >= '\u00F8' && c <= '\u02FF') || (c >= '\u0370' && c <= '\u037D') ||
+                (c >= '\u037F' && c <= '\u1FFF') || (c >= '\u200C' && c <= '\u200D') ||
+                (c >= '\u2070' && c <= '\u218F') || (c >= '\u2C00' && c <= '\u2FEF') ||
+                (c >= '\u3001' && c <= '\uD7FF') || (c >= '\uF900' && c <= '\uFDCF') ||
+                (c >= '\uFDF0' && c <= '\uFFFD') ? 1 : 0;
+        }
+        int XmlNameEnd(int start) {
+            int width = XmlNameStartLength(start);
+            if (width == 0) return start;
+            int i = start + width;
+            while (i < text.Length) {
+                width = XmlNameStartLength(i);
+                if (width > 0) { i += width; continue; }
+                char c = text[i];
+                if (!IsDigit(c, 10) && c != '-' && c != '.' && c != '\u00B7' &&
+                    !(c >= '\u0300' && c <= '\u036F') && !(c >= '\u203F' && c <= '\u2040')) break;
+                i++;
+            }
+            return i;
+        }
+        int XmlAttributesEnd(int start, bool declaration) {
+            char terminator = declaration ? '?' : '/';
+            for (int i = start; i < text.Length && --scanBudget >= 0;) {
+                char c = text[i];
+                if (c == '<') return i;
+                if (c == '>') return i + 1;
+                if (c == terminator && At(i + 1) == '>') return i + 2;
+                int end = XmlNameEnd(i);
+                if (end == i) { i++; continue; }
+                AddSpan(i, end, Style.Attribute);
+                i = end;
+                while (IsXmlSpace(At(i))) i++;
+                if (At(i) != '=') continue;
+                i++;
+                while (IsXmlSpace(At(i))) i++;
+                char quote = At(i);
+                if (!IsQuote(quote)) {
+                    while (i < text.Length && !IsXmlSpace(text[i]) && text[i] != '<' && text[i] != '>') i++;
+                    continue;
+                }
+                int close = text.IndexOf(quote, i + 1);
+                end = close < 0 ? text.Length : close + 1;
+                AddSpan(i, end, Style.String);
+                i = end;
+            }
+            return text.Length;
+        }
+        int XmlDoctypeEnd(int start) {
+            int brackets = 0;
+            for (int i = start; i < text.Length && --scanBudget >= 0;) {
+                char c = text[i];
+                if (c == '>' && brackets == 0) return i + 1;
+                if (c == '[') brackets++;
+                else if (c == ']' && brackets > 0) brackets--;
+                else if (IsQuote(c)) {
+                    int close = text.IndexOf(c, i + 1);
+                    if (close < 0) return text.Length;
+                    i = close + 1;
+                    continue;
+                } else if (c == '<') {
+                    if (Matches(i, text.Length, "<!--", StringComparison.Ordinal)) {
+                        int end = XmlDelimitedEnd(i + 4, "-->");
+                        AddSpan(i, end, Style.Comment);
+                        i = end;
+                        continue;
+                    }
+                    if (At(i + 1) == '?') {
+                        i = XmlDelimitedEnd(i + 2, "?>");
+                        continue;
+                    }
+                }
+                i++;
+            }
+            return text.Length;
+        }
+        void ScanHtml() {
+            for (int i = 0; i < text.Length && scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                int open = text.IndexOf('<', i);
+                if (open < 0) return;
+                if (Matches(open, text.Length, "<!--", StringComparison.Ordinal)) {
+                    i = HtmlCommentEnd(open + 4);
+                    AddSpan(open, i, Style.Comment);
+                    continue;
+                }
+                if (Matches(open, text.Length, "<![CDATA[", StringComparison.Ordinal)) {
+                    int close = text.IndexOf("]]>", open + 9, StringComparison.Ordinal);
+                    i = close < 0 ? text.Length : close + 3;
+                    continue;
+                }
+                if (Matches(open, text.Length, "<!doctype", StringComparison.OrdinalIgnoreCase) &&
+                    (IsHtmlSpace(At(open + 9)) || At(open + 9) == '>')) {
+                    AddSpan(open + 2, open + 9, Style.Keyword);
+                    i = HtmlDoctypeEnd(open + 9);
+                    continue;
+                }
+                bool closing = At(open + 1) == '/';
+                int name = open + (closing ? 2 : 1);
+                if (!IsAsciiLetter(At(name))) { i = open + 1; continue; }
+                int nameEnd = HtmlNameEnd(name);
+                AddSpan(name, nameEnd, Style.Keyword);
+                string tag = text.Substring(name, nameEnd - name).ToLowerInvariant();
+                bool stylesheet;
+                i = HtmlTagEnd(nameEnd, closing, tag == "style", out stylesheet);
+                if (closing || i <= nameEnd || At(i - 1) != '>') continue;
+                if (tag == "plaintext") return;
+                if (tag == "style" || tag == "script" || tag == "textarea" || tag == "title" ||
+                    tag == "xmp" || tag == "iframe" || tag == "noembed" || tag == "noframes") {
+                    int close = HtmlRawTextEnd(i, tag);
+                    if (tag == "style" && stylesheet) ScanCss(i, close, false);
+                    i = close;
+                }
+            }
+        }
+        int HtmlCommentEnd(int start) {
+            if (At(start) == '>') return start + 1;
+            if (At(start) == '-' && At(start + 1) == '>') return start + 2;
+            for (int i = start; i < text.Length; i++) {
+                if (text[i] != '-' || At(i + 1) != '-') continue;
+                if (At(i + 2) == '>') return i + 3;
+                if (At(i + 2) == '!' && At(i + 3) == '>') return i + 4;
+            }
+            return text.Length;
+        }
+        static bool IsAsciiLetter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+        static bool IsHtmlSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'; }
+        bool Matches(int start, int end, string value, StringComparison comparison) {
+            return end - start >= value.Length && String.Compare(text, start, value, 0, value.Length, comparison) == 0;
+        }
+        int HtmlNameEnd(int start) {
+            int i = start;
+            while (i < text.Length) {
+                char c = text[i];
+                if (IsHtmlSpace(c) || c == '>' || c == '<' || c == '/' || c == '=' || IsQuote(c)) break;
+                i++;
+            }
+            return i;
+        }
+        int HtmlTagEnd(int start, bool closing, bool styleTag, out bool stylesheet) {
+            stylesheet = true;
+            bool typeSeen = false;
+            for (int i = start; i < text.Length && --scanBudget >= 0;) {
+                char c = text[i];
+                if (c == '>') return i + 1;
+                if (c == '<') return i;
+                if (IsHtmlSpace(c) || c == '/') { i++; continue; }
+
+                int attribute = i, end = HtmlNameEnd(i);
+                if (end == i) { i++; continue; }
+                if (!closing) AddSpan(attribute, end, Style.Attribute);
+                bool inlineStyle = !closing && end - attribute == 5 && Matches(attribute, end, "style", StringComparison.OrdinalIgnoreCase);
+                bool contentType = !typeSeen && styleTag && end - attribute == 4 && Matches(attribute, end, "type", StringComparison.OrdinalIgnoreCase);
+                if (contentType) typeSeen = true;
+                i = end;
+                while (IsHtmlSpace(At(i))) i++;
+                if (At(i) != '=') continue;
+                i++;
+                while (IsHtmlSpace(At(i))) i++;
+                char quote = At(i);
+                bool quoted = IsQuote(quote);
+                int value = quoted ? i + 1 : i;
+                if (quoted) {
+                    int close = text.IndexOf(quote, value);
+                    end = close < 0 ? text.Length : close;
+                    i = close < 0 ? text.Length : end + 1;
+                } else {
+                    while (i < text.Length && !IsHtmlSpace(text[i]) && text[i] != '>') i++;
+                    end = i;
+                }
+                if (contentType) {
+                    string type = text.Substring(value, end - value).Trim();
+                    stylesheet = type.Length == 0 || String.Equals(type, "text/css", StringComparison.OrdinalIgnoreCase);
+                }
+                if (closing) continue;
+                if (inlineStyle) {
+                    if (quoted) AddSpan(value - 1, value, Style.String);
+                    ScanCss(value, end, true);
+                    if (quoted && i > end) AddSpan(end, i, Style.String);
+                } else if (i > value || quoted) AddSpan(quoted ? value - 1 : value, i, Style.String);
+            }
+            return text.Length;
+        }
+        int HtmlDoctypeEnd(int start) {
+            for (int i = start; i < text.Length; i++) {
+                if (text[i] == '>') return i + 1;
+                if (IsQuote(text[i])) {
+                    int close = text.IndexOf(text[i], i + 1);
+                    if (close < 0) return text.Length;
+                    AddSpan(i, close + 1, Style.String);
+                    i = close;
+                }
+            }
+            return text.Length;
+        }
+        int HtmlRawTextEnd(int start, string tag) {
+            string closing = "</" + tag;
+            for (int i = start; i < text.Length;) {
+                int found = text.IndexOf(closing, i, StringComparison.OrdinalIgnoreCase);
+                if (found < 0) break;
+                char next = At(found + closing.Length);
+                if (next == '>' || next == '/' || IsHtmlSpace(next)) return found;
+                i = found + closing.Length;
+            }
+            return text.Length;
+        }
+        void ScanCss(int start, int end, bool inline) {
+            int depth = 0;
+            for (int i = start; i < end && scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                if (IsHtmlSpace(text[i])) { i++; continue; }
+                Style special;
+                int comment = CssSpecialEnd(i, end, inline, out special);
+                if (special == Style.Comment) {
+                    AddSpan(i, comment, special);
+                    i = comment;
+                    continue;
+                }
+
+                int colon = -1, nameEnd = i;
+                if ((inline || depth > 0) && IsCssNameStart(text[i])) {
+                    nameEnd = CssNameEnd(i, end);
+                    colon = SkipCssTrivia(nameEnd, end);
+                    if (colon == end || text[colon] != ':') colon = -1;
+                }
+                // A brace normally introduces a (possibly nested) rule. Custom properties can contain blocks as values.
+                bool allowValueBlock = inline || (colon >= 0 && Matches(i, nameEnd, "--", StringComparison.Ordinal));
+                int boundary = CssBoundary(i, end, inline, allowValueBlock);
+                if (scanBudget < 0) return;
+                char delimiter = boundary < end ? text[boundary] : '\0';
+                if (delimiter == '{') {
+                    PaintCssPart(i, boundary, Style.Keyword, inline);
+                    depth++;
+                } else {
+                    if (colon >= 0 && colon < boundary) {
+                        AddSpan(i, nameEnd, Style.Attribute);
+                        PaintCssPart(nameEnd, colon, Style.Text, inline);
+                        PaintCssPart(colon + 1, boundary, Style.String, inline);
+                    } else {
+                        Style prelude = text[i] == '@' || (!inline && depth == 0 && delimiter == '\0') ? Style.Keyword : Style.Text;
+                        PaintCssPart(i, boundary, prelude, inline);
+                    }
+                    if (delimiter == '}' && depth > 0) depth--;
+                }
+                i = boundary + 1;
+            }
+        }
+        int CssBoundary(int start, int end, bool inline, bool allowValueBlock) {
+            Stack<char> closing = null;
+            for (int i = start; i < end && --scanBudget >= 0;) {
+                Style style;
+                int skipped = CssSpecialEnd(i, end, inline, out style);
+                if (skipped > i) { i = skipped; continue; }
+                char c = text[i];
+                bool top = closing == null || closing.Count == 0;
+                if (top && (c == ';' || c == '}' || (c == '{' && !allowValueBlock))) return i;
+                if (c == '(' || c == '[' || c == '{') {
+                    if (closing == null) closing = new Stack<char>();
+                    closing.Push(c == '(' ? ')' : c == '[' ? ']' : '}');
+                } else if (!top && c == closing.Peek()) closing.Pop();
+                i++;
+            }
+            return end;
+        }
+        void PaintCssPart(int start, int end, Style baseStyle, bool inline) {
+            int from = start;
+            for (int i = start; i < end && scanBudget >= 0;) {
+                Style style;
+                int token = CssSpecialEnd(i, end, inline, out style);
+                if (token == i && baseStyle == Style.String) {
+                    token = CssNumberEnd(i, end);
+                    if (token > i) style = Style.Number;
+                }
+                if (token > i) {
+                    if (style != Style.Text && style != baseStyle) {
+                        if (i > from) AddSpan(from, i, baseStyle);
+                        AddSpan(i, token, style);
+                        from = token;
+                    }
+                    i = token;
+                } else if (text[i] == '#') i = CssNameEnd(i + 1, end);
+                else if (IsCssNameStart(text[i])) i = CssNameEnd(i, end);
+                else i++;
+            }
+            if (end > from) AddSpan(from, end, baseStyle);
+        }
+        int CssSpecialEnd(int i, int end, bool inline, out Style style) {
+            style = Style.Text;
+            char c = text[i];
+            if (c == '/' && i + 1 < end && text[i + 1] == '*') {
+                style = Style.Comment;
+                int close = text.IndexOf("*/", i + 2, end - i - 2, StringComparison.Ordinal);
+                return close < 0 ? end : close + 2;
+            }
+            char quote;
+            int quoteLength = CssQuoteLength(i, end, inline, out quote);
+            if (quoteLength > 0) {
+                style = Style.String;
+                for (int j = i + quoteLength; j < end;) {
+                    char next;
+                    int length = CssQuoteLength(j, end, inline, out next);
+                    if (length > 0 && next == quote) return j + length;
+                    if (text[j] == '\n' || text[j] == '\r' || text[j] == '\f') return j;
+                    j = text[j] == '\\' ? CssEscapeEnd(j, end) : j + 1;
+                }
+                return end;
+            }
+            if ((c == 'u' || c == 'U') && (i == 0 || !IsCssNamePart(text[i - 1])) &&
+                Matches(i, end, "url(", StringComparison.OrdinalIgnoreCase)) {
+                int j = i + 4;
+                while (j < end && IsHtmlSpace(text[j])) j++;
+                if (CssQuoteLength(j, end, inline, out quote) == 0) {
+                    // An unquoted CSS URL is a single token, even if it contains a slash or a semicolon.
+                    while (j < end && text[j] != ')') j = text[j] == '\\' ? CssEscapeEnd(j, end) : j + 1;
+                    style = Style.String;
+                    return j < end ? j + 1 : j;
+                }
+            }
+            if (c == '\\') return CssEscapeEnd(i, end);
+            if (inline && c == '&') {
+                int j = i + 1;
+                if (j < end && text[j] == '#') j++;
+                int first = j;
+                while (j < end && j - first < 32 && (IsAsciiLetter(text[j]) || IsDigit(text[j], 10))) j++;
+                if (j > first && j < end && text[j] == ';') return j + 1;
+            }
+            return i;
+        }
+        int CssQuoteLength(int i, int end, bool inline, out char quote) {
+            quote = '\0';
+            if (i >= end) return 0;
+            if (IsQuote(text[i])) { quote = text[i]; return 1; }
+            if (!inline || text[i] != '&') return 0;
+            if (Matches(i, end, "&quot;", StringComparison.OrdinalIgnoreCase)) { quote = '"'; return 6; }
+            if (Matches(i, end, "&apos;", StringComparison.Ordinal)) { quote = '\''; return 6; }
+            if (Matches(i, end, "&#34;", StringComparison.Ordinal)) { quote = '"'; return 5; }
+            if (Matches(i, end, "&#39;", StringComparison.Ordinal)) { quote = '\''; return 5; }
+            if (Matches(i, end, "&#x22;", StringComparison.OrdinalIgnoreCase)) { quote = '"'; return 6; }
+            if (Matches(i, end, "&#x27;", StringComparison.OrdinalIgnoreCase)) { quote = '\''; return 6; }
+            return 0;
+        }
+        int SkipCssTrivia(int start, int end) {
+            while (start < end) {
+                if (IsHtmlSpace(text[start])) start++;
+                else if (text[start] == '/' && start + 1 < end && text[start + 1] == '*') {
+                    int close = text.IndexOf("*/", start + 2, end - start - 2, StringComparison.Ordinal);
+                    start = close < 0 ? end : close + 2;
+                } else break;
+            }
+            return start;
+        }
+        static bool IsCssNameStart(char c) { return IsAsciiLetter(c) || c == '-' || c == '_' || c == '\\' || c >= 128; }
+        static bool IsCssNamePart(char c) { return IsCssNameStart(c) || IsDigit(c, 10); }
+        int CssNameEnd(int start, int end) {
+            while (start < end && IsCssNamePart(text[start]))
+                start = text[start] == '\\' ? CssEscapeEnd(start, end) : start + 1;
+            return start;
+        }
+        int CssEscapeEnd(int start, int end) {
+            int i = start + 1;
+            while (i < end && i - start <= 6 && IsDigit(text[i], 16)) i++;
+            return i < end && (i == start + 1 || IsHtmlSpace(text[i])) ? i + 1 : i;
+        }
+        int CssNumberEnd(int start, int end) {
+            int i = start;
+            if (text[i] == '+' || text[i] == '-') i++;
+            int integer = i;
+            while (i < end && IsDigit(text[i], 10)) i++;
+            bool digits = i > integer;
+            if (i + 1 < end && text[i] == '.' && IsDigit(text[i + 1], 10)) {
+                digits = true;
+                i += 2;
+                while (i < end && IsDigit(text[i], 10)) i++;
+            }
+            if (!digits) return start;
+            if (i < end && (text[i] == 'e' || text[i] == 'E')) {
+                int exponent = i + 1;
+                if (exponent < end && (text[exponent] == '-' || text[exponent] == '+')) exponent++;
+                if (exponent < end && IsDigit(text[exponent], 10)) {
+                    i = exponent + 1;
+                    while (i < end && IsDigit(text[i], 10)) i++;
+                }
+            }
+            if (i < end && text[i] == '%') return i + 1;
+            return CssNameEnd(i, end);
+        }
+        int ReadJsonToken(int start, Stack<char> containers, out Style style) {
+            style = Style.Text;
+            char c = text[start];
+            if (Char.IsWhiteSpace(c)) return start + 1;
+            int end = CommentEnd(start);
+            if (end > start) { style = Style.Comment; return end; }
+            switch (c) {
+                case '{': case '[':
+                    containers.Push(c);
+                    return start + 1;
+                case '}': case ']':
+                    if (containers.Count > 0 && containers.Peek() == (c == '}' ? '{' : '[')) containers.Pop();
+                    return start + 1;
+                case ':': case ',': case '/':
+                    return start + 1;
+                case '"':
+                    bool closed;
+                    end = DataStringEnd(start, out closed);
+                    style = Style.String;
+                    if (closed && containers.Count > 0 && containers.Peek() == '{') {
+                        int next = end;
+                        while (next < text.Length) {
+                            if (Char.IsWhiteSpace(text[next])) { next++; continue; }
+                            int comment = CommentEnd(next);
+                            if (comment == next) break;
+                            next = comment;
+                        }
+                        if (At(next) == ':') style = Style.Key;
+                    }
+                    return end;
+            }
+            end = start + 1;
+            while (end < text.Length && !Char.IsWhiteSpace(text[end]) && "{}[],:\"/".IndexOf(text[end]) < 0) end++;
+            style = DataValueStyle(start, end);
+            return end;
+        }
+        int ReadYamlToken(int start, ref YamlContext context, out Style style) {
+            style = Style.Text;
+            if (start > context.LineEnd) {
+                context.LineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
+                context.LineEnd = LineEnd(start);
+                int first = context.LineStart;
+                while (At(first) == ' ') first++;
+                context.BlockIndent = first - context.LineStart;
+                if (At(first) != '#' && first < context.LineEnd && context.BlockIndent <= context.PendingIndent)
+                    context.PendingIndent = -1;
+                context.KeyColon = -1;
+                context.NodeStart = true;
+            }
+            char c = text[start], next = At(start + 1);
+            if (IsYamlSpace(c)) return start + 1;
+            if (c == '#' && (start == 0 || IsYamlSpace(text[start - 1]))) {
+                style = Style.Comment;
+                return context.LineEnd;
+            }
+            bool flow = context.FlowDepth > 0;
+            if (start == context.LineStart) {
+                if (c == '%') {
+                    int end = start + 1;
+                    while (end < context.LineEnd && !(text[end] == '#' && IsYamlSpace(text[end - 1]))) end++;
+                    return end;
+                }
+                if ((c == '-' || c == '.') && next == c && At(start + 2) == c && IsYamlSpace(At(start + 3))) {
+                    context.FlowDepth = 0;
+                    context.PendingIndent = -1;
+                    return start + 3;
+                }
+            }
+            if (c == ':' && (start == context.KeyColon || IsYamlColon(start, flow))) {
+                context.KeyColon = -1;
+                context.PendingIndent = flow ? -1 : context.BlockIndent;
+                context.NodeStart = true;
+                return start + 1;
+            }
+            if (context.NodeStart && !flow && (c == '-' || c == '?') && IsYamlSpace(next)) {
+                context.BlockIndent = start - context.LineStart;
+                context.PendingIndent = context.BlockIndent;
+                return start + 1;
+            }
+            if (context.NodeStart && !flow && (c == '|' || c == '>')) {
+                int parent = context.PendingIndent >= 0 ? context.PendingIndent : context.BlockIndent;
+                int end = ReadYamlBlock(start, context.LineEnd, parent);
+                if (end > start) { context.PendingIndent = -1; return end; }
+            }
+            if (context.NodeStart && (c == '&' || c == '!' || c == '*')) {
+                int end = start + 1;
+                if (c == '!' && next == '<') {
+                    int close = text.IndexOf('>', end + 1, context.LineEnd - end - 1);
+                    if (close >= 0) return close + 1;
+                }
+                while (end < context.LineEnd && !IsYamlSpace(text[end]) && !IsYamlColon(end, flow) &&
+                    !(flow && IsYamlFlowPunctuation(text[end]))) end++;
+                if (c == '*') { context.PendingIndent = -1; context.NodeStart = false; }
+                return end;
+            }
+            if (context.NodeStart && (c == '{' || c == '[')) {
+                context.FlowDepth++;
+                context.PendingIndent = -1;
+                return start + 1;
+            }
+            if (flow && IsYamlFlowPunctuation(c)) {
+                if (c == '}' || c == ']') context.FlowDepth--;
+                context.NodeStart = c == ',';
+                return start + 1;
+            }
+
+            bool key = false;
+            int scalarEnd;
+            if (context.NodeStart && IsQuote(c)) {
+                bool closed;
+                scalarEnd = DataStringEnd(start, out closed);
+                int after = scalarEnd;
+                while (At(after) == ' ' || At(after) == '\t') after++;
+                key = closed && after <= context.LineEnd && At(after) == ':' && (flow || IsYamlColon(after, false));
+                if (key) context.KeyColon = after;
+                style = Style.String;
+            } else {
+                int end = start;
+                while (end < context.LineEnd) {
+                    char current = text[end];
+                    if (IsYamlColon(end, flow) || (flow && IsYamlFlowPunctuation(current)) ||
+                        (current == '#' && end > start && IsYamlSpace(text[end - 1]))) break;
+                    end++;
+                }
+                key = context.NodeStart && end > start && IsYamlColon(end, flow);
+                scalarEnd = end;
+                while (scalarEnd > start && IsYamlSpace(text[scalarEnd - 1])) scalarEnd--;
+                if (scalarEnd == start) return start + 1;
+                style = DataValueStyle(start, scalarEnd);
+            }
+            if (key) {
+                style = Style.Key;
+                if (!flow) context.BlockIndent = start - context.LineStart;
+            }
+            context.PendingIndent = -1;
+            context.NodeStart = false;
+            return scalarEnd;
+        }
+        static bool IsYamlSpace(char c) { return c == '\0' || c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+        static bool IsYamlFlowPunctuation(char c) { return c == '[' || c == ']' || c == '{' || c == '}' || c == ','; }
+        bool IsYamlColon(int start, bool flow) {
+            return At(start) == ':' && (IsYamlSpace(At(start + 1)) || (flow && IsYamlFlowPunctuation(At(start + 1))));
+        }
+        int ReadYamlBlock(int start, int headerEnd, int parentIndent) {
+            int cursor = start + 1, explicitIndent = 0;
+            bool hasChomp = false;
+            for (int count = 0; count < 2; count++) {
+                char c = At(cursor);
+                if (explicitIndent == 0 && c >= '1' && c <= '9') explicitIndent = c - '0';
+                else if (!hasChomp && (c == '+' || c == '-')) hasChomp = true;
+                else break;
+                cursor++;
+            }
+            if (!IsYamlSpace(At(cursor))) return start;
+            while (cursor < headerEnd && IsYamlSpace(text[cursor])) cursor++;
+            if (cursor < headerEnd) {
+                if (text[cursor] != '#') return start;
+                AddSpan(cursor, headerEnd, Style.Comment);
+            }
+            if (headerEnd == text.Length) return headerEnd;
+
+            int body = headerEnd + 1, end = body;
+            int contentIndent = explicitIndent == 0 ? -1 : parentIndent + explicitIndent;
+            while (end < text.Length) {
+                cancellation.ThrowIfCancellationRequested();
+                int lineEnd = LineEnd(end), first = end;
+                while (first < lineEnd && text[first] == ' ') first++;
+                int indentation = first - end;
+                if (first < lineEnd) {
+                    if (contentIndent < 0) {
+                        if (indentation <= parentIndent) break;
+                        contentIndent = indentation;
+                    } else if (indentation < contentIndent) break;
+                }
+                end = lineEnd < text.Length ? lineEnd + 1 : lineEnd;
+            }
+            if (end > body) AddSpan(body, end, Style.String);
+            return end;
+        }
+        int DataStringEnd(int start, out bool closed) {
+            char quote = text[start];
+            closed = false;
+            for (int i = start + 1; i < text.Length && --scanBudget >= 0; i++) {
+                char c = text[i];
+                if (!yaml && c == '\n') return i;
+                if (c == quote) {
+                    if (quote == '\'' && At(i + 1) == '\'') { i++; continue; }
+                    closed = true;
+                    return i + 1;
+                }
+                if (quote == '"' && c == '\\' && i + 1 < text.Length && (yaml || At(i + 1) != '\n')) i++;
+            }
+            return yaml ? LineEnd(start) : text.Length;
+        }
+        Style DataValueStyle(int start, int end) {
+            if (end - start <= 5) {
+                switch (text.Substring(start, end - start)) {
+                    case "true": case "false": case "null": return Style.Keyword;
+                    case "True": case "TRUE": case "False": case "FALSE": case "Null": case "NULL": case "~":
+                        if (yaml) return Style.Keyword;
+                        break;
+                    case ".nan": case ".NaN": case ".NAN":
+                    case ".inf": case ".Inf": case ".INF":
+                    case "+.inf": case "+.Inf": case "+.INF":
+                    case "-.inf": case "-.Inf": case "-.INF":
+                        if (yaml) return Style.Number;
+                        break;
+                }
+            }
+            if (IsDataNumber(start, end)) return Style.Number;
+            return yaml ? Style.String : Style.Text;
+        }
+        bool IsDataNumber(int start, int end) {
+            int i = start;
+            if (At(i) == '-' || (yaml && At(i) == '+')) i++;
+            if (yaml && i == start && i + 2 < end && At(i) == '0' && (At(i + 1) == 'x' || At(i + 1) == 'o')) {
+                int radix = At(i + 1) == 'x' ? 16 : 8;
+                i += 2;
+                while (i < end && IsDigit(At(i), radix)) i++;
+                return i == end;
+            }
+            int integer = i;
+            while (i < end && IsDigit(At(i), 10)) i++;
+            int digits = i - integer;
+            if (!yaml && (digits == 0 || (digits > 1 && At(integer) == '0'))) return false;
+            if (i < end && At(i) == '.') {
+                int fraction = ++i;
+                while (i < end && IsDigit(At(i), 10)) i++;
+                if (!yaml && i == fraction) return false;
+                digits += i - fraction;
+            }
+            if (digits == 0) return false;
+            if (i < end && (At(i) == 'e' || At(i) == 'E')) {
+                i++;
+                if (At(i) == '+' || At(i) == '-') i++;
+                int exponent = i;
+                while (i < end && IsDigit(At(i), 10)) i++;
+                if (i == exponent) return false;
+            }
+            return i == end;
+        }
+        int PaintShellString(int start, int content, int limit, char quote, bool expandable, char escape, int nesting) {
+            int segment = start;
+            int i = content;
+            while (i < limit && --scanBudget >= 0) {
+                char c = text[i];
+                if (quote != '\0' && c == quote) {
+                    if (powerShell && i + 1 < limit && text[i + 1] == quote) { i += 2; continue; }
+                    i++;
+                    break;
+                }
+                if (escape != '\0' && c == escape && i + 1 < limit) { i += 2; continue; }
+                if (expandable && (c == '$' || (bash && c == '\x60'))) {
+                    int after = PaintShellExpansion(i, limit, nesting, segment);
+                    if (after > i) { segment = i = after; continue; }
+                }
+                i++;
+            }
+            if (segment < i) AddSpan(segment, i, Style.String);
+            return i;
+        }
+        int PaintShellExpansion(int start, int limit, int nesting, int literalStart) {
+            char close = text[start] == '\x60' ? '\x60' : ')';
+            int width = close == '\x60' ? 1 : (start + 1 < limit && text[start + 1] == '(' ? 2 : 0);
+            if (width == 0) {
+                int end = ShellVariableEnd(start, limit);
+                if (end == start) return start;
+                if (literalStart < start) AddSpan(literalStart, start, Style.String);
+                AddSpan(start, end, Style.Attribute);
+                return end;
+            }
+
+            if (literalStart < start) AddSpan(literalStart, start, Style.String);
+            int body = start + width;
+            AddSpan(start, body, Style.Attribute);
+            int endBody = powerShell ? ScanPowerShell(body, limit, nesting + 1, stopAtParen: true)
+                : ScanBash(body, limit, nesting + 1, close, close == ')' && body < limit && text[body] == '(');
+            if (endBody == limit || text[endBody] != close) return endBody;
+            AddSpan(endBody, endBody + 1, Style.Attribute);
+            return endBody + 1;
+        }
+        int ShellVariableEnd(int start, int limit) {
+            int i = start + 1;
+            if (i == limit) return start;
+            char c = text[i];
+            if (c == '{') return ShellBracedVariableEnd(i + 1, limit);
+            if (bash && (IsDigit(c, 10) || "*@#?-$!".IndexOf(c) >= 0)) return i + 1;
+            if (powerShell && "?$^".IndexOf(c) >= 0) return i + 1;
+            if (bash && c != '_' && !IsAsciiLetter(c)) return start;
+            while (i < limit && (bash ? IsBashNamePart(text[i]) : IsNamePart(text[i]))) i++;
+            if (i == start + 1) return start;
+            if (powerShell && i + 1 < limit && text[i] == ':' && IsNamePart(text[i + 1])) {
+                i += 2;
+                while (i < limit && IsNamePart(text[i])) i++;
+            }
+            return i;
+        }
+        int ShellBracedVariableEnd(int start, int limit) {
+            int depth = 1;
+            char quote = '\0';
+            for (int i = start; i < limit && --scanBudget >= 0; i++) {
+                char c = text[i];
+                if (c == (bash ? '\\' : '\x60') && quote != '\'' && i + 1 < limit) { i++; continue; }
+                if (quote != '\0') {
+                    if (c == quote) quote = '\0';
+                    continue;
+                }
+                if (bash && IsQuote(c)) { quote = c; continue; }
+                if (bash && c == '$' && i + 1 < limit && text[i + 1] == '{') { depth++; i++; continue; }
+                if (c == '}' && --depth == 0) return i + 1;
+            }
+            return limit;
+        }
+        static bool IsBashNamePart(char c) { return IsAsciiLetter(c) || IsDigit(c, 10) || c == '_'; }
+        static bool IsBashWordBoundary(char c) { return " \t\n|&;()<>".IndexOf(c) >= 0; }
+        static bool IsBashDoubleEscape(char c) { return "$\x60\"\\\n".IndexOf(c) >= 0; }
+
+        struct BashHereDocument {
+            internal string Delimiter;
+            internal bool StripTabs, Expand;
+        }
+        int ScanBash(int start, int limit, int nesting, char close = '\0', bool arithmetic = false) {
+            if (nesting > NestingLimit) { scanBudget = -1; return limit; }
+            bool wordStart = true;
+            int parentheses = 0;
+            List<BashHereDocument> documents = null;
+            for (int i = start; i < limit && --scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                char c = text[i], next = i + 1 < limit ? text[i + 1] : '\0';
+                if (close != '\0' && c == close && parentheses == 0) return i;
+                if (c == '\n' && documents != null) {
+                    i = PaintBashHereDocuments(i + 1, limit, documents, nesting);
+                    documents = null;
+                    wordStart = true;
+                    continue;
+                }
+                if (c == '\\' && i + 1 < limit) {
+                    if (next != '\n') wordStart = false;
+                    i += 2;
+                    continue;
+                }
+                if (c == '#' && wordStart && !arithmetic) {
+                    int end = Math.Min(LineEnd(i), limit);
+                    AddSpan(i, end, Style.Comment);
+                    i = end;
+                    continue;
+                }
+                if (IsQuote(c) || (c == '$' && IsQuote(next))) {
+                    int delimiter = c == '$' ? i + 1 : i;
+                    char quote = text[delimiter];
+                    char escape = quote == '"' || delimiter > i ? '\\' : '\0';
+                    i = PaintShellString(i, delimiter + 1, limit, quote, quote == '"', escape, nesting);
+                    wordStart = false;
+                    continue;
+                }
+                if (c == '$' || c == '\x60') {
+                    int after = PaintShellExpansion(i, limit, nesting, i);
+                    if (after > i) { i = after; wordStart = false; continue; }
+                }
+                if (!arithmetic && c == '(' && next == '(') {
+                    int end = ScanBash(i + 1, limit, nesting + 1, ')', arithmetic: true);
+                    i = end < limit ? end + 1 : end;
+                    wordStart = true;
+                    continue;
+                }
+                if (!arithmetic && c == '<' && next == '<') {
+                    if (i + 2 < limit && text[i + 2] == '<') { i += 3; wordStart = true; continue; }
+                    BashHereDocument document;
+                    int word = i + 2;
+                    int after = BashHereDelimiter(ref word, limit, out document);
+                    if (after > word) {
+                        if (documents == null) documents = new List<BashHereDocument>();
+                        documents.Add(document);
+                        AddSpan(word, after, Style.String);
+                        i = after;
+                        wordStart = false;
+                        continue;
+                    }
+                    i += 2;
+                    wordStart = true;
+                    continue;
+                }
+                if (c == '(') parentheses++;
+                else if (c == ')' && parentheses > 0) parentheses--;
+                if (!arithmetic && wordStart && IsBashNamePart(c)) {
+                    int end = i + 1;
+                    while (end < limit && IsBashNamePart(text[end])) end++;
+                    if ((end == limit || text[end] == close || IsBashWordBoundary(text[end])) &&
+                        BashKeywords.Contains(text.Substring(i, end - i))) AddSpan(i, end, Style.Keyword);
+                    i = end;
+                    wordStart = false;
+                    continue;
+                }
+                wordStart = IsBashWordBoundary(c);
+                i++;
+            }
+            return limit;
+        }
+        int BashHereDelimiter(ref int word, int limit, out BashHereDocument document) {
+            document = new BashHereDocument { StripTabs = word < limit && text[word] == '-', Expand = true };
+            if (document.StripTabs) word++;
+            while (word < limit && IsMarkdownSpace(text[word])) word++;
+            if (word == limit || text[word] == '#' || IsBashWordBoundary(text[word])) return word;
+            var delimiter = new StringBuilder();
+            char quote = '\0';
+            int i = word;
+            while (i < limit && --scanBudget >= 0) {
+                char c = text[i];
+                if (c == '\n' || (quote == '\0' && IsBashWordBoundary(c))) break;
+                if (c == quote && quote != '\0') quote = '\0';
+                else if (quote == '\0' && IsQuote(c)) { quote = c; document.Expand = false; }
+                else if (c == '\\' && i + 1 < limit && text[i + 1] != '\n' &&
+                    (quote == '\0' || (quote == '"' && IsBashDoubleEscape(text[i + 1])))) {
+                    document.Expand = false;
+                    delimiter.Append(text[++i]);
+                } else delimiter.Append(c);
+                i++;
+            }
+            if (quote != '\0') return word;
+            document.Delimiter = delimiter.ToString();
+            return i;
+        }
+        int PaintBashHereDocuments(int start, int limit, List<BashHereDocument> documents, int nesting) {
+            int i = start;
+            foreach (var document in documents) {
+                int body = i;
+                while (i < limit) {
+                    cancellation.ThrowIfCancellationRequested();
+                    int end = Math.Min(LineEnd(i), limit), first = i;
+                    if (document.StripTabs) while (first < end && text[first] == '\t') first++;
+                    if (end - first == document.Delimiter.Length && Matches(first, end, document.Delimiter, StringComparison.Ordinal)) break;
+                    i = end < limit ? end + 1 : end;
+                }
+                if (document.Expand) PaintShellString(body, body, i, '\0', true, '\\', nesting);
+                else if (body < i) AddSpan(body, i, Style.String);
+                if (i == limit) break;
+                int delimiterEnd = Math.Min(LineEnd(i), limit);
+                if (i < delimiterEnd) AddSpan(i, delimiterEnd, Style.String);
+                i = delimiterEnd < limit ? delimiterEnd + 1 : delimiterEnd;
+            }
+            return i;
+        }
+        int ScanPowerShell(int start, int limit, int nesting, bool stopAtParen = false) {
+            if (nesting > NestingLimit) { scanBudget = -1; return limit; }
+            int parentheses = 0;
+            for (int i = start; i < limit && --scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                char c = text[i], next = i + 1 < limit ? text[i + 1] : '\0';
+                if (c == '\x60' && i + 1 < limit) { i += 2; continue; }
+                if (c == '#' || (c == '<' && next == '#')) {
+                    int end = c == '#' ? Math.Min(LineEnd(i), limit) : PowerShellBlockCommentEnd(i + 2, limit);
+                    AddSpan(i, end, Style.Comment);
+                    i = end;
+                    continue;
+                }
+                if (c == '@' && IsQuote(next)) {
+                    int body = i + 2;
+                    while (body < limit && IsMarkdownSpace(text[body])) body++;
+                    if (body < limit && text[body] == '\n') {
+                        i = PaintPowerShellHereString(i, body + 1, limit, next, nesting);
+                        continue;
+                    }
+                }
+                if (IsQuote(c)) {
+                    i = PaintShellString(i, i + 1, limit, c, c == '"', c == '"' ? '\x60' : '\0', nesting);
+                    continue;
+                }
+                if (c == '$') {
+                    int after = PaintShellExpansion(i, limit, nesting, i);
+                    if (after > i) { i = after; continue; }
+                }
+                if (c == '@' && IsNamePart(next)) {
+                    int end = ShellVariableEnd(i, limit);
+                    AddSpan(i, end, Style.Attribute);
+                    i = end;
+                    continue;
+                }
+                if (c == '(') parentheses++;
+                if (c == ')') {
+                    if (stopAtParen && parentheses == 0) return i;
+                    if (parentheses > 0) parentheses--;
+                }
+                if (IsDigit(c, 10)) {
+                    i++;
+                    while (i < limit && (IsDigit(text[i], 10) || text[i] == '.')) i++;
+                    continue;
+                }
+                if (IsPowerShellWordPart(c)) {
+                    int end = i + 1;
+                    while (end < limit) {
+                        if (text[end] == '\x60' && end + 1 < limit) { end += 2; continue; }
+                        if (!IsPowerShellWordPart(text[end])) break;
+                        end++;
+                    }
+                    if (PowerShellKeywords.Contains(text.Substring(i, end - i))) AddSpan(i, end, Style.Keyword);
+                    i = end;
+                    continue;
+                }
+                i++;
+            }
+            return limit;
+        }
+        static bool IsPowerShellWordPart(char c) {
+            return IsNamePart(c) || "-#.:/\\<>".IndexOf(c) >= 0;
+        }
+        int PowerShellBlockCommentEnd(int start, int limit) {
+            int end = text.IndexOf("#>", start, limit - start, StringComparison.Ordinal);
+            return end < 0 ? limit : end + 2;
+        }
+        int PaintPowerShellHereString(int start, int body, int limit, char quote, int nesting) {
+            int close = body;
+            while (close + 1 < limit && (text[close] != quote || text[close + 1] != '@')) {
+                cancellation.ThrowIfCancellationRequested();
+                int end = Math.Min(LineEnd(close), limit);
+                close = end < limit ? end + 1 : limit;
+            }
+            if (close + 1 >= limit) close = limit;
+            if (quote == '"') PaintShellString(start, body, close, '\0', true, '\x60', nesting);
+            else AddSpan(start, close, Style.String);
+            if (close == limit) return limit;
+            AddSpan(close, close + 2, Style.String);
+            return close + 2;
+        }
+        struct PhpBlock {
+            internal int Start, End;
+        }
+        void ScanPhp() {
+            int first = 0;
+            while (Char.IsWhiteSpace(At(first))) first++;
+            if (fenced && At(first) != '<') { ScanPhpBody(0, tagged: false); return; }
+
+            int width, open = FindPhpTag(0, out width);
+            if (open == text.Length) {
+                if (At(first) == '<') ScanHtml();
+                else ScanPhpBody(0, tagged: false);
+                return;
+            }
+            var blocks = new List<PhpBlock>();
+            while (open < text.Length && scanBudget >= 0) {
+                AddSpan(open, open + width, Style.Keyword);
+                int end = ScanPhpBody(open + width, tagged: true);
+                if (end < text.Length) { AddSpan(end, end + 2, Style.Keyword); end += 2; }
+                blocks.Add(new PhpBlock { Start = open, End = end });
+                open = FindPhpTag(end, out width);
+            }
+            if (scanBudget < 0 || (blocks.Count == 1 && blocks[0].Start == 0 && blocks[0].End == text.Length)) return;
+            PaintPhpTemplate(blocks);
+        }
+        int FindPhpTag(int start, out int width) {
+            width = 0;
+            for (int i = start; i < text.Length;) {
+                cancellation.ThrowIfCancellationRequested();
+                int open = text.IndexOf('<', i);
+                if (open < 0) break;
+                if (Matches(open, text.Length, "<?=", StringComparison.Ordinal)) { width = 3; return open; }
+                if (Matches(open, text.Length, "<?php", StringComparison.OrdinalIgnoreCase) &&
+                    (open + 5 == text.Length || IsHtmlSpace(text[open + 5]))) { width = 5; return open; }
+                i = open + 1;
+            }
+            return text.Length;
+        }
+        int ScanPhpBody(int start, bool tagged) {
+            for (int i = start; i < text.Length && --scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                if (tagged && text[i] == '?' && At(i + 1) == '>') return i;
+                Style style;
+                int end = ReadPhpToken(i, tagged, 0, out style);
+                AddSpan(i, end, style);
+                i = end;
+            }
+            return text.Length;
+        }
+        void PaintPhpTemplate(List<PhpBlock> blocks) {
+            // Keep HTML quotes and comments continuous across PHP islands without exposing PHP tokens to the HTML scanner.
+            var masked = text.ToCharArray();
+            foreach (var block in blocks)
+                for (int i = block.Start; i < block.End; i++)
+                    if (masked[i] != '\n') masked[i] = ' ';
+            var htmlLexer = new CodeSyntax(new string(masked), CodeLanguage.HTML, cancellation);
+            htmlLexer.CollectSpans();
+            if (htmlLexer.scanBudget < 0 || htmlLexer.spans.Count == 0) return;
+
+            var phpSpans = spans.ToArray();
+            spans.Clear();
+            int phpToken = 0, htmlToken = 0, prior = 0;
+            foreach (var block in blocks) {
+                CopyPhpTemplateHtml(htmlLexer.spans, prior, block.Start, ref htmlToken);
+                while (phpToken < phpSpans.Length && phpSpans[phpToken].Start < block.End) {
+                    var span = phpSpans[phpToken++];
+                    AddSpan(span.Start, span.End, span.Style);
+                }
+                prior = block.End;
+            }
+            CopyPhpTemplateHtml(htmlLexer.spans, prior, text.Length, ref htmlToken);
+        }
+        void CopyPhpTemplateHtml(List<ColorSpan> htmlSpans, int start, int end, ref int token) {
+            if (start >= end) return;
+            while (token < htmlSpans.Count && htmlSpans[token].Start < end) {
+                var span = htmlSpans[token];
+                if (span.End > start) AddSpan(Math.Max(start, span.Start), Math.Min(end, span.End), span.Style);
+                if (span.End > end) break;
+                token++;
+            }
+        }
+        static bool IsPhpNamePart(char c) { return c >= '\x80' || IsAsciiLetter(c) || IsDigit(c, 10) || c == '_'; }
+        int PhpNameEnd(int start) {
+            if (!IsPhpNamePart(At(start)) || IsDigit(At(start), 10)) return start;
+            int end = start + 1;
+            while (IsPhpNamePart(At(end))) end++;
+            return end;
+        }
+        int ReadPhpToken(int start, bool tagged, int nesting, out Style style) {
+            char c = text[start], next = At(start + 1);
+            if ((c == '/' && next == '/') || (c == '#' && next != '[')) {
+                style = Style.Comment;
+                int end = LineEnd(start);
+                int close = tagged ? text.IndexOf("?>", start, end - start, StringComparison.Ordinal) : -1;
+                return close < 0 ? end : close;
+            }
+            if (c == '/' && next == '*') { style = Style.Comment; return CommentEnd(start); }
+            if (IsQuote(c) || c == '\x60' || ((c == 'b' || c == 'B') && IsQuote(next))) {
+                style = Style.String;
+                return PhpQuotedEnd(IsQuote(c) || c == '\x60' ? start : start + 1, nesting);
+            }
+            if (c == '<' && next == '<' && At(start + 2) == '<') {
+                int end = PhpHeredocEnd(start);
+                if (end > start) { style = Style.String; return end; }
+            }
+            if (c == '$') {
+                int end = PhpNameEnd(start + 1);
+                if (end > start + 1) { style = Style.Attribute; return end; }
+            }
+            style = Style.Text;
+            if (c == '.' && next == '.') return start + (At(start + 2) == '.' ? 3 : 2);
+            if (IsDigit(c, 10) || (c == '.' && IsDigit(next, 10))) {
+                style = Style.Number;
+                return PhpLuaNumberEnd(start);
+            }
+            int name = PhpNameEnd(start);
+            if (name == start) return start + 1;
+            if (PhpKeywords.Contains(text.Substring(start, name - start))) style = Style.Keyword;
+            return name;
+        }
+        int PhpQuotedEnd(int start, int nesting) {
+            char quote = text[start];
+            for (int i = start + 1; i < text.Length && --scanBudget >= 0; i++) {
+                char c = text[i], next = At(i + 1);
+                if (c == quote) return i + 1;
+                if (c == '\\' && i + 1 < text.Length) { i++; continue; }
+                if (quote != '\'' && ((c == '{' && next == '$') || (c == '$' && next == '{')))
+                    i = PhpInterpolationEnd(i + (c == '{' ? 1 : 2), nesting + 1) - 1;
+            }
+            return text.Length;
+        }
+        int PhpInterpolationEnd(int start, int nesting) {
+            if (nesting > NestingLimit) { scanBudget = -1; return text.Length; }
+            int depth = 1;
+            for (int i = start; i < text.Length && --scanBudget >= 0;) {
+                char c = text[i];
+                if (c == '{') depth++;
+                if (c == '}' && --depth == 0) return i + 1;
+                Style ignored;
+                i = ReadPhpToken(i, false, nesting, out ignored);
+            }
+            return text.Length;
+        }
+        int PhpHeredocEnd(int start) {
+            int name = start + 3;
+            while (At(name) == ' ' || At(name) == '\t') name++;
+            char quote = At(name);
+            bool quoted = IsQuote(quote);
+            if (quoted) name++;
+            int end = PhpNameEnd(name);
+            if (end == name || (quoted && At(end) != quote)) return start;
+            int body = end + (quoted ? 1 : 0);
+            while (At(body) == ' ' || At(body) == '\t') body++;
+            if (At(body) != '\n') return start;
+            string delimiter = text.Substring(name, end - name);
+            for (int i = body + 1; i < text.Length;) {
+                cancellation.ThrowIfCancellationRequested();
+                int marker = i;
+                while (At(marker) == ' ' || At(marker) == '\t') marker++;
+                if (Matches(marker, text.Length, delimiter, StringComparison.Ordinal) &&
+                    !IsPhpNamePart(At(marker + delimiter.Length))) return marker + delimiter.Length;
+                i = LineEnd(i) + 1;
+            }
+            return text.Length;
+        }
+        int ReadLuaToken(int start, out Style style) {
+            char c = text[start], next = At(start + 1);
+            if (c == '-' && next == '-') {
+                int end = LuaLongBracketEnd(start + 2);
+                style = Style.Comment;
+                return end > start + 2 ? end : LineEnd(start);
+            }
+            if (start == 0 && c == '#' && next == '!') { style = Style.Comment; return LineEnd(start); }
+            if (c == '[') {
+                int end = LuaLongBracketEnd(start);
+                if (end > start) { style = Style.String; return end; }
+            }
+            if (IsQuote(c)) {
+                style = Style.String;
+                for (int i = start + 1; i < text.Length; i++) {
+                    if (text[i] == c) return i + 1;
+                    if (text[i] == '\n') return i;
+                    if (text[i] != '\\' || i + 1 == text.Length) continue;
+                    if (text[++i] == 'z') while (Char.IsWhiteSpace(At(i + 1))) i++;
+                }
+                return text.Length;
+            }
+            style = Style.Text;
+            if (c == '.' && next == '.') return start + (At(start + 2) == '.' ? 3 : 2);
+            if (IsDigit(c, 10) || (c == '.' && IsDigit(next, 10))) {
+                style = Style.Number;
+                return PhpLuaNumberEnd(start);
+            }
+            if (!IsAsciiLetter(c) && c != '_') return start + 1;
+            int name = start + 1;
+            while (IsAsciiLetter(At(name)) || IsDigit(At(name), 10) || At(name) == '_') name++;
+            if (LuaKeywords.Contains(text.Substring(start, name - start))) style = Style.Keyword;
+            return name;
+        }
+        int LuaLongBracketEnd(int start) {
+            if (At(start) != '[') return start;
+            int equals = RunLength(start + 1, '=');
+            int open = start + 1 + equals;
+            if (At(open) != '[') return start;
+            for (int i = open + 1; i < text.Length;) {
+                cancellation.ThrowIfCancellationRequested();
+                int close = text.IndexOf(']', i);
+                if (close < 0) break;
+                i = close + 1;
+                while (i - close - 1 < equals && At(i) == '=') i++;
+                if (i - close - 1 == equals && At(i) == ']') return i + 1;
+            }
+            return text.Length;
+        }
+        int PhpLuaDigitsEnd(int start, int radix) {
+            if (php) return DigitsEnd(start, radix);
+            while (IsDigit(At(start), radix)) start++;
+            return start;
+        }
+        int PhpLuaNumberEnd(int start) {
+            char prefix = At(start) == '0' ? Char.ToLowerInvariant(At(start + 1)) : '\0';
+            int radix = prefix == 'x' ? 16 : (php && prefix == 'b' ? 2 : (php && prefix == 'o' ? 8 : 10));
+            int end = PhpLuaDigitsEnd(radix == 10 ? start : start + 2, radix);
+            bool canFloat = radix == 10 || (lua && radix == 16);
+            if (canFloat && At(end) == '.' && At(end + 1) != '.') end = PhpLuaDigitsEnd(end + 1, radix);
+            char exponent = radix == 16 ? 'p' : 'e';
+            if (canFloat && Char.ToLowerInvariant(At(end)) == exponent) {
+                int digits = end + 1;
+                if (At(digits) == '+' || At(digits) == '-') digits++;
+                if (IsDigit(At(digits), 10)) end = PhpLuaDigitsEnd(digits, 10);
+            }
+            return end;
+        }
+        int ReadGoRustToken(int start, out Style style) {
+            char c = text[start], next = At(start + 1);
+            if (c == '/' && (next == '/' || next == '*')) {
+                style = Style.Comment;
+                return rust && next == '*' ? NestedBlockCommentEnd(start + 2) : CommentEnd(start);
+            }
+            if (go && c == '\x60') {
+                style = Style.String;
+                int close = text.IndexOf('\x60', start + 1);
+                return close < 0 ? text.Length : close + 1;
+            }
+            if (IsQuote(c)) {
+                if (rust && c == '\'') {
+                    int lifetime = RustLifetimeEnd(start);
+                    if (lifetime > start) { style = Style.Text; return lifetime; }
+                }
+                style = Style.String;
+                return GoRustQuotedEnd(start);
+            }
+            if (rust && (c == 'r' || c == 'b' || c == 'c')) {
+                int literal = RustPrefixedLiteralEnd(start);
+                if (literal > start) { style = Style.String; return literal; }
+                if (c == 'r' && next == '#') {
+                    int name = GoRustIdentifierEnd(start + 2);
+                    if (name > start + 2) { style = Style.Text; return name; }
+                }
+            }
+            if (c == '.' && next == '.') {
+                style = Style.Text;
+                return start + 2;
+            }
+            if (IsDigit(c, 10) || (go && c == '.' && IsDigit(next, 10))) {
+                style = Style.Number;
+                return GoRustNumberEnd(start);
+            }
+            int end = GoRustIdentifierEnd(start);
+            style = end > start && (go ? GoKeywords : RustKeywords).Contains(text.Substring(start, end - start))
+                ? Style.Keyword : Style.Text;
+            return end > start ? end : start + 1;
+        }
+        static bool IsGoRustNameStart(char c) { return IsNamePart(c) && !Char.IsDigit(c); }
+        int GoRustIdentifierEnd(int start) {
+            if (!IsGoRustNameStart(At(start))) return start;
+            int end = start + 1;
+            while (IsNamePart(At(end))) end++;
+            return end;
+        }
+        int RustLifetimeEnd(int start) {
+            int name = start + 1;
+            if (At(name) == 'r' && At(name + 1) == '#') name += 2;
+            int end = GoRustIdentifierEnd(name);
+            return end > name && At(end) != '\'' ? end : start;
+        }
+        int GoRustQuotedEnd(int start) {
+            char quote = text[start];
+            bool multiline = rust && quote == '"';
+            for (int i = start + 1; i < text.Length; i++) {
+                char c = text[i];
+                if (!multiline && c == '\n') return i;
+                if (c == quote) return i + 1;
+                if (c == '\\' && i + 1 < text.Length && (multiline || At(i + 1) != '\n')) i++;
+            }
+            return text.Length;
+        }
+        int RustPrefixedLiteralEnd(int start) {
+            char prefix = text[start];
+            int marker = prefix == 'b' || prefix == 'c' ? start + 1 : start;
+            char c = At(marker);
+            if (marker > start && (c == '"' || (prefix == 'b' && c == '\''))) return GoRustQuotedEnd(marker);
+            if (c != 'r') return start;
+            int hashes = RunLength(marker + 1, '#');
+            int open = marker + 1 + hashes;
+            if (hashes > 255 || At(open) != '"') return start;
+            for (int i = open + 1; i < text.Length;) {
+                cancellation.ThrowIfCancellationRequested();
+                int quote = text.IndexOf('"', i);
+                if (quote < 0) break;
+                i = quote + 1;
+                while (i - quote - 1 < hashes && At(i) == '#') i++;
+                if (i - quote - 1 == hashes) return i;
+            }
+            return text.Length;
+        }
+        int GoRustNumberEnd(int start) {
+            char prefix = At(start) == '0' ? Char.ToLowerInvariant(At(start + 1)) : '\0';
+            int radix = prefix == 'x' ? 16 : (prefix == 'o' ? 8 : (prefix == 'b' ? 2 : 10));
+            int end = DigitsEnd(radix == 10 ? start : start + 2, radix);
+            bool canFloat = radix == 10 || (go && radix == 16);
+            if (canFloat && At(end) == '.' && At(end + 1) != '.' && (go || !IsGoRustNameStart(At(end + 1))))
+                end = DigitsEnd(end + 1, radix);
+            char exponent = radix == 16 ? 'p' : 'e';
+            if (canFloat && Char.ToLowerInvariant(At(end)) == exponent) {
+                int digits = end + 1;
+                if (At(digits) == '+' || At(digits) == '-') digits++;
+                if (IsDigit(At(digits), 10)) end = DigitsEnd(digits, 10);
+            }
+            if (rust) return GoRustIdentifierEnd(end);
+            return At(end) == 'i' && !IsNamePart(At(end + 1)) ? end + 1 : end;
+        }
+        int ScanJvmSource(int start, int nesting, char terminator = '\0') {
+            if (nesting > NestingLimit) { scanBudget = -1; return text.Length; }
+            char opener = terminator == '}' ? '{' : (terminator == ')' ? '(' : '[');
+            int depth = 0;
+            for (int i = start; i < text.Length && --scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                char c = text[i], next = At(i + 1);
+                if (terminator != '\0') {
+                    if (c == terminator && depth == 0) return i;
+                    if (c == opener) depth++;
+                    else if (c == terminator) depth--;
+                }
+                if ((c == '/' && (next == '/' || next == '*')) || (kotlin && i == 0 && c == '#' && next == '!')) {
+                    int end = next == '*' ? (kotlin ? NestedBlockCommentEnd(i + 2) : CommentEnd(i)) : LineEnd(i);
+                    AddSpan(i, end, Style.Comment);
+                    i = end;
+                    continue;
+                }
+                if (IsQuote(c)) {
+                    i = PaintJvmString(i, i, nesting, 1);
+                    continue;
+                }
+                if (kotlin && c == '$') {
+                    int count = RunLength(i, '$');
+                    int quote = i + count;
+                    i = count > 1 && At(quote) == '"' ? PaintJvmString(i, quote, nesting, count) : quote;
+                    continue;
+                }
+                if (c == '@') {
+                    int end = PaintJvmAnnotation(i, nesting);
+                    if (end > i) { i = end; continue; }
+                }
+                if (terminator == ']' && c == '(') {
+                    int end = ScanJvmSource(i + 1, nesting + 1, ')');
+                    i = end < text.Length ? end + 1 : end;
+                    continue;
+                }
+                if (kotlin && c == '.' && next == '.') { i += 2; continue; }
+                if (IsDigit(c, 10) || (c == '.' && IsDigit(next, 10))) {
+                    int end = JvmNumberEnd(i);
+                    AddSpan(i, end, Style.Number);
+                    i = end;
+                    continue;
+                }
+                int nameEnd = JvmIdentifierEnd(i);
+                if (nameEnd > i) {
+                    if (terminator == ']') {
+                        nameEnd = JvmQualifiedNameEnd(nameEnd);
+                        AddSpan(i, nameEnd, Style.Attribute);
+                    } else if ((kotlin ? KotlinKeywords : JavaKeywords).Contains(text.Substring(i, nameEnd - i)))
+                        AddSpan(i, nameEnd, Style.Keyword);
+                    i = nameEnd;
+                    continue;
+                }
+                i++;
+            }
+            return text.Length;
+        }
+        bool IsJvmNamePart(char c) {
+            return IsNamePart(c) || (java && (c == '$' ||
+                Char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.CurrencySymbol));
+        }
+        int JvmIdentifierEnd(int start) {
+            char c = At(start);
+            if (kotlin && c == '\x60') {
+                for (int i = start + 1; i < text.Length && text[i] != '\n'; i++)
+                    if (text[i] == '\x60') return i + 1;
+                return start;
+            }
+            if (!IsJvmNamePart(c) || Char.IsDigit(c)) return start;
+            int end = start + 1;
+            while (IsJvmNamePart(At(end))) end++;
+            return end;
+        }
+        int JvmSpaceEnd(int i) {
+            while (Char.IsWhiteSpace(At(i))) i++;
+            return i;
+        }
+        int JvmQualifiedNameEnd(int end) {
+            for (int dot = JvmSpaceEnd(end); At(dot) == '.'; dot = JvmSpaceEnd(end)) {
+                int name = JvmSpaceEnd(dot + 1), after = JvmIdentifierEnd(name);
+                if (after == name) break;
+                end = after;
+            }
+            return end;
+        }
+        int PaintJvmAnnotation(int start, int nesting) {
+            // Kotlin label references attach the at-sign to the preceding identifier.
+            if (kotlin && start > 0 && (IsJvmNamePart(text[start - 1]) || text[start - 1] == '\x60')) return start;
+            int name = java ? JvmSpaceEnd(start + 1) : start + 1;
+            int end = JvmIdentifierEnd(name);
+            if (java && end - name == 9 && Matches(name, end, "interface", StringComparison.Ordinal)) {
+                AddSpan(start, end, Style.Keyword);
+                return end;
+            }
+            int targetEnd = start;
+            if (kotlin && end > name && At(end) == ':' && KotlinAnnotationTargets.Contains(text.Substring(name, end - name))) {
+                targetEnd = end + 1;
+                name = JvmSpaceEnd(targetEnd);
+                end = JvmIdentifierEnd(name);
+            }
+            if (kotlin && At(name) == '[') {
+                AddSpan(start, name + 1, Style.Attribute);
+                int close = ScanJvmSource(name + 1, nesting + 1, ']');
+                if (close == text.Length) return close;
+                AddSpan(close, close + 1, Style.Attribute);
+                return close + 1;
+            }
+            end = end > name ? JvmQualifiedNameEnd(end) : targetEnd;
+            if (end > start) AddSpan(start, end, Style.Attribute);
+            return end;
+        }
+        bool IsJvmTripleQuote(int i) {
+            return At(i) == '"' && At(i + 1) == '"' && At(i + 2) == '"';
+        }
+        int PaintJvmString(int start, int delimiter, int nesting, int dollars) {
+            char quote = text[delimiter];
+            bool multiline = IsJvmTripleQuote(delimiter);
+            if (multiline && java) {
+                int line = delimiter + 3;
+                while (IsMarkdownSpace(At(line)) || At(line) == '\f') line++;
+                multiline = At(line) == '\n';
+            }
+            bool template = kotlin && quote == '"';
+            int segment = start;
+            int i = delimiter + (multiline ? 3 : 1);
+            while (i < text.Length && --scanBudget >= 0) {
+                char c = text[i];
+                if (!multiline && c == '\n') break;
+                if (multiline ? IsJvmTripleQuote(i) : c == quote) {
+                    i += !multiline ? 1 : (kotlin ? RunLength(i, '"') : 3);
+                    break;
+                }
+                if (c == '\\' && !(kotlin && multiline) && i + 1 < text.Length && (multiline || At(i + 1) != '\n')) {
+                    i += 2;
+                    continue;
+                }
+                if (template && c == '$') {
+                    int count = RunLength(i, '$'), name = i + count;
+                    if (count >= dollars) {
+                        int expansion = name - dollars;
+                        if (At(name) == '{') {
+                            if (segment < expansion) AddSpan(segment, expansion, Style.String);
+                            AddSpan(expansion, name + 1, Style.Attribute);
+                            int end = ScanJvmSource(name + 1, nesting + 1, '}');
+                            if (end < text.Length) { AddSpan(end, end + 1, Style.Attribute); end++; }
+                            segment = i = end;
+                            continue;
+                        }
+                        int nameEnd = JvmIdentifierEnd(name);
+                        if (nameEnd > name) {
+                            if (segment < expansion) AddSpan(segment, expansion, Style.String);
+                            AddSpan(expansion, nameEnd, Style.Attribute);
+                            segment = i = nameEnd;
+                            continue;
+                        }
+                    }
+                    i = name;
+                    continue;
+                }
+                i++;
+            }
+            if (segment < i) AddSpan(segment, i, Style.String);
+            return i;
+        }
+        int JvmNumberEnd(int start) {
+            char prefix = At(start) == '0' ? Char.ToLowerInvariant(At(start + 1)) : '\0';
+            int radix = prefix == 'x' ? 16 : (prefix == 'b' ? 2 : 10);
+            int end = DigitsEnd(radix == 10 ? start : start + 2, radix);
+            bool canFloat = radix == 10 || (java && radix == 16), floating = false;
+            if (canFloat && At(end) == '.' && (kotlin ? IsDigit(At(end + 1), 10) : At(end + 1) != '.')) {
+                end = DigitsEnd(end + 1, radix);
+                floating = true;
+            }
+            char exponent = radix == 16 ? 'p' : 'e';
+            if (canFloat && Char.ToLowerInvariant(At(end)) == exponent) {
+                int digits = end + 1;
+                if (At(digits) == '+' || At(digits) == '-') digits++;
+                if (IsDigit(At(digits), 10)) { end = DigitsEnd(digits, 10); floating = true; }
+            }
+            char suffix = At(end);
+            int after = end;
+            if (kotlin && !floating && (suffix == 'u' || suffix == 'U')) {
+                after++;
+                if (At(after) == 'L') after++;
+            } else if (!floating && (suffix == 'L' || (java && suffix == 'l'))) after++;
+            else if (canFloat && (radix == 10 || floating) &&
+                (suffix == 'f' || suffix == 'F' || (java && (suffix == 'd' || suffix == 'D')))) after++;
+            return IsJvmNamePart(At(after)) ? end : after;
+        }
+        void ScanCSource() {
+            bool firstToken = true, directiveName = false, headerOperand = false;
+            for (int i = 0; i < text.Length && --scanBudget >= 0;) {
+                cancellation.ThrowIfCancellationRequested();
+                int after = CSkipSplices(i);
+                if (after != i) { i = after; continue; }
+                char c = text[i];
+                if (c == '\n') {
+                    firstToken = true;
+                    directiveName = headerOperand = false;
+                    i++;
+                    continue;
+                }
+                if (Char.IsWhiteSpace(c)) { i++; continue; }
+                int next = CSkipSplices(i + 1);
+                if (c == '/' && (At(next) == '/' || At(next) == '*')) {
+                    int end = At(next) == '/' ? CLineCommentEnd(next + 1) : CBlockCommentEnd(next + 1);
+                    AddSpan(i, end, Style.Comment);
+                    i = end;
+                    continue;
+                }
+                if (firstToken && c == '#' && At(next) != '#') {
+                    AddSpan(i, i + 1, Style.Keyword);
+                    firstToken = false;
+                    directiveName = true;
+                    i++;
+                    continue;
+                }
+                firstToken = false;
+                if (directiveName) {
+                    directiveName = false;
+                    if (IsNamePart(c) && !IsDigit(c, 10)) {
+                        int end = CNameEnd(i);
+                        string name = CLogicalName(i, end);
+                        headerOperand = name == "include" || name == "include_next" || name == "import" || name == "embed";
+                        AddSpan(i, end, Style.Keyword);
+                        i = end;
+                        continue;
+                    }
+                }
+                if (headerOperand) {
+                    headerOperand = false;
+                    if (c == '<' || c == '"') {
+                        int end = CQuotedEnd(i, c == '<' ? '>' : '"', escapes: false);
+                        AddSpan(i, end, Style.String);
+                        i = end;
+                        continue;
+                    }
+                }
+                int literal = CStringEnd(i);
+                if (literal > i) {
+                    AddSpan(i, literal, Style.String);
+                    i = literal;
+                    continue;
+                }
+                if (IsDigit(c, 10) || (c == '.' && IsDigit(At(next), 10))) {
+                    int end = CNumberEnd(i);
+                    AddSpan(i, end, Style.Number);
+                    i = end;
+                    continue;
+                }
+                if (IsNamePart(c)) {
+                    int end = CNameEnd(i);
+                    string name = CLogicalName(i, end);
+                    if (CommonCKeywords.Contains(name) || (cLanguage && CKeywords.Contains(name)) ||
+                        (cppLanguage && CppKeywords.Contains(name))) AddSpan(i, end, Style.Keyword);
+                    i = end;
+                    continue;
+                }
+                i++;
+            }
+        }
+        int CSkipSplices(int i) {
+            while (At(i) == '\\') {
+                int end = i + 1;
+                while (At(end) == ' ' || At(end) == '\t' || At(end) == '\v' || At(end) == '\f') end++;
+                if (At(end) != '\n') break;
+                i = end + 1;
+            }
+            return i;
+        }
+        int CNameEnd(int start) {
+            int end = start + 1, next = CSkipSplices(end);
+            while (IsNamePart(At(next))) {
+                end = next + 1;
+                next = CSkipSplices(end);
+            }
+            return end;
+        }
+        string CLogicalName(int start, int end) {
+            if (text.IndexOf('\\', start, end - start) < 0) return text.Substring(start, end - start);
+            var name = new StringBuilder();
+            for (int i = start; i < end; i = CSkipSplices(i + 1)) name.Append(text[i]);
+            return name.ToString();
+        }
+        int CLineCommentEnd(int start) {
+            int i = CSkipSplices(start);
+            while (i < text.Length && text[i] != '\n') i = CSkipSplices(i + 1);
+            return i;
+        }
+        int CBlockCommentEnd(int start) {
+            for (int i = start; i < text.Length;) {
+                int star = text.IndexOf('*', i);
+                if (star < 0) break;
+                int next = CSkipSplices(star + 1);
+                if (At(next) == '/') return next + 1;
+                i = star + 1;
+            }
+            return text.Length;
+        }
+        int CStringEnd(int start) {
+            int quote = start;
+            char c = text[start];
+            if (c == 'L' || c == 'u' || c == 'U') {
+                quote = CSkipSplices(start + 1);
+                if (c == 'u' && At(quote) == '8') quote = CSkipSplices(quote + 1);
+            }
+            int end;
+            if (cppLanguage && At(quote) == 'R') {
+                quote = CSkipSplices(quote + 1);
+                if (At(quote) != '"') return start;
+                end = CRawStringEnd(quote);
+                if (end == quote) return start;
+            } else {
+                if (!IsQuote(At(quote))) return start;
+                end = CQuotedEnd(quote, text[quote], escapes: true);
+            }
+            if (cppLanguage) {
+                int suffix = CSkipSplices(end);
+                if (IsNamePart(At(suffix)) && !IsDigit(At(suffix), 10)) return CNameEnd(suffix);
+            }
+            return end;
+        }
+        int CQuotedEnd(int open, char close, bool escapes) {
+            for (int i = CSkipSplices(open + 1); i < text.Length; i = CSkipSplices(i + 1)) {
+                char c = text[i];
+                if (c == close) return i + 1;
+                if (c == '\n') return i;
+                if (escapes && c == '\\') {
+                    int escaped = CSkipSplices(i + 1);
+                    if (escaped == text.Length || text[escaped] == '\n') return escaped;
+                    i = escaped;
+                }
+            }
+            return text.Length;
+        }
+        int CRawStringEnd(int quote) {
+            // In a raw string the delimiter and body keep their physical backslash-newline pairs.
+            int first = quote + 1, open = first;
+            while (open - first <= 16) {
+                char c = At(open);
+                if (c == '(') {
+                    string delimiter = ")" + text.Substring(first, open - first) + "\"";
+                    int close = text.IndexOf(delimiter, open + 1, StringComparison.Ordinal);
+                    return close < 0 ? text.Length : close + delimiter.Length;
+                }
+                if (c < '!' || c > '~' || c == ')' || c == '\\') break;
+                open++;
+            }
+            return quote;
+        }
+        int CNumberEnd(int start) {
+            // Scan a preprocessing number as one token, including its exponent, digit separators and suffix.
+            int end = start + 1;
+            char previous = text[start];
+            while (end < text.Length) {
+                int i = CSkipSplices(end);
+                char c = At(i);
+                if (IsNamePart(c) || c == '.' || ((c == '+' || c == '-') && "eEpP".IndexOf(previous) >= 0)) {
+                    previous = c;
+                    end = i + 1;
+                    continue;
+                }
+                if (c == '\'') {
+                    int digit = CSkipSplices(i + 1);
+                    if (IsDigit(At(digit), 16)) {
+                        previous = text[digit];
+                        end = digit + 1;
+                        continue;
+                    }
+                }
+                break;
+            }
+            return end;
+        }
+        int ReadSqlToken(int start, out Style style) {
+            char c = text[start], next = At(start + 1);
+            if (c == '-' && next == '-') {
+                style = Style.Comment;
+                return LineEnd(start + 2);
+            }
+            if (c == '/' && next == '*') {
+                style = Style.Comment;
+                return NestedBlockCommentEnd(start + 2);
+            }
+            if (IsQuote(c)) {
+                style = c == '\'' ? Style.String : Style.Text;
+                return SqlQuoteEnd(start, c);
+            }
+            style = Style.Text;
+            if (c == '.' && next == '.') return start + 2;
+            if (IsDigit(c, 10) || (c == '.' && IsDigit(next, 10))) {
+                int end = SqlNumberEnd(start);
+                if (IsSqlNamePart(At(end))) {
+                    // Leave a malformed numeric token such as 12abc uncolored as a unit.
+                    while (IsSqlNamePart(At(end))) end++;
+                } else style = Style.Number;
+                return end;
+            }
+            if (IsSqlNamePart(c)) {
+                int end = start + 1;
+                while (IsSqlNamePart(At(end))) end++;
+                if (SqlKeywords.Contains(text.Substring(start, end - start))) style = Style.Keyword;
+                return end;
+            }
+            return start + 1;
+        }
+        static bool IsSqlNamePart(char c) { return c == '$' || IsNamePart(c); }
+        int SqlQuoteEnd(int start, char quote) {
+            for (int i = start + 1; i < text.Length && --scanBudget >= 0; i++) {
+                if (text[i] != quote) continue;
+                if (At(i + 1) != quote) return i + 1;
+                i++;
+            }
+            return text.Length;
+        }
+        int NestedBlockCommentEnd(int start) {
+            int depth = 1;
+            for (int i = start; i < text.Length && --scanBudget >= 0; i++) {
+                if (text[i] == '/' && At(i + 1) == '*') {
+                    depth++;
+                    i++;
+                } else if (text[i] == '*' && At(i + 1) == '/') {
+                    if (--depth == 0) return i + 2;
+                    i++;
+                }
+            }
+            return text.Length;
+        }
+        int SqlNumberEnd(int start) {
+            int end = start;
+            while (IsDigit(At(end), 10)) end++;
+            if (At(end) == '.' && At(end + 1) != '.') {
+                end++;
+                while (IsDigit(At(end), 10)) end++;
+            }
+            if (At(end) == 'e' || At(end) == 'E') {
+                int exponent = end + 1;
+                if (At(exponent) == '+' || At(exponent) == '-') exponent++;
+                if (IsDigit(At(exponent), 10)) {
+                    end = exponent + 1;
+                    while (IsDigit(At(end), 10)) end++;
+                }
+            }
+            return end;
+        }
+        int ReadToken(int start, out Style style) {
+            int end = CommentEnd(start);
+            if (end > start) { style = Style.Comment; return end; }
+            end = StringEnd(start, 0);
+            if (end > start) { style = Style.String; return end; }
+
+            char c = text[start];
+            style = Style.Text;
+            if (!python && c == '$') return start + RunLength(start, '$');
+            if (!python && c == '#' && StartsDirective(start)) {
+                end = start + 1;
+                while (At(end) == ' ' || At(end) == '\t') end++;
+                while (IsNamePart(At(end))) end++;
+                style = Style.Keyword;
+                return end;
+            }
+            if (IsDigit(c, 10) || (c == '.' && IsDigit(At(start + 1), 10))) {
+                style = Style.Number;
+                return NumberEnd(start);
+            }
+            if (IsNamePart(c) || (!python && c == '@' && IsNamePart(At(start + 1)))) {
+                end = start + 1;
+                while (IsNamePart(At(end))) end++;
+                var keywords = python ? PythonKeywords : CSharpKeywords;
+                if (end - start <= 12 && keywords.Contains(text.Substring(start, end - start))) style = Style.Keyword;
+                return end;
+            }
+            return start + 1;
+        }
+        int ReadScriptToken(int start, ref ScriptContext context, int nesting, out Style style, bool colorJsx = false, bool allowJsx = true) {
+            char c = text[start], next = At(start + 1);
+            style = Style.Text;
+            if (Char.IsWhiteSpace(c) || c == '\ufeff') return start + 1;
+            int end = start == 0 && c == '#' && next == '!' ? LineEnd(start) : CommentEnd(start);
+            if (end > start) { style = Style.Comment; return end; }
+
+            bool expressionStart = context.CanStartExpression, member = context.Member;
+            bool control = context.Control, binding = context.Binding;
+            context.Member = context.Control = context.Binding = context.CanStartExpression = false;
+            if (IsQuote(c) || c == '\x60') {
+                style = Style.String;
+                return ScriptStringEnd(start, nesting);
+            }
+            if (c == '<' && jsx && allowJsx && expressionStart && (next == '>' || IsJsxNameStart(next))) {
+                int checkpoint = spans.Count;
+                end = ReadJsxElement(start, nesting + 1, colorJsx);
+                if (end > start) return end;
+                // An unclosed or ambiguous candidate must not leave colors in the surrounding script.
+                if (spans.Count > checkpoint) spans.RemoveRange(checkpoint, spans.Count - checkpoint);
+            }
+            if (c == '/' && expressionStart) {
+                end = RegexEnd(start);
+                if (end > start) { style = Style.String; return end; }
+            }
+            if (IsDigit(c, 10) || (c == '.' && IsDigit(next, 10))) {
+                style = Style.Number;
+                return NumberEnd(start);
+            }
+            if (IsScriptNamePart(c) || (c == '#' && IsScriptNamePart(next))) {
+                end = start + 1;
+                while (IsScriptNamePart(At(end))) end++;
+                if (member || binding || c == '#' || end - start > 12) return end;
+                string word = text.Substring(start, end - start);
+                if (!JavaScriptKeywords.Contains(word) && !(typescript && TypeScriptKeywords.Contains(word))) return end;
+                int afterWord = end;
+                while (Char.IsWhiteSpace(At(afterWord))) afterWord++;
+                if (At(afterWord) == ':') return end;
+
+                style = Style.Keyword;
+                switch (word) {
+                    case "if": case "for": case "while": case "with": case "switch": case "catch":
+                        context.Control = true;
+                        break;
+                    case "const": case "let": case "var": case "class": case "function": case "interface": case "type":
+                        context.Binding = true;
+                        break;
+                    case "await":
+                        context.Control = control; // for await (...)
+                        context.CanStartExpression = true;
+                        break;
+                    case "return": case "throw": case "case": case "yield": case "typeof": case "void": case "delete":
+                    case "in": case "instanceof": case "new": case "else": case "do":
+                        context.CanStartExpression = true;
+                        break;
+                }
+                return end;
+            }
+            switch (c) {
+                case '(':
+                    if (context.Parentheses == null) context.Parentheses = new Stack<bool>();
+                    context.Parentheses.Push(control);
+                    context.CanStartExpression = true;
+                    break;
+                case ')':
+                    context.CanStartExpression = context.Parentheses != null && context.Parentheses.Count > 0 && context.Parentheses.Pop();
+                    break;
+                case '.':
+                    if (next == '.' && At(start + 2) == '.') { context.CanStartExpression = true; return start + 3; }
+                    context.Member = true;
+                    break;
+                case '?':
+                    if (next == '.' && !IsDigit(At(start + 2), 10)) { context.Member = true; return start + 2; }
+                    context.CanStartExpression = true;
+                    break;
+                case '+': case '-':
+                    if (next == c) { context.CanStartExpression = expressionStart; return start + 2; }
+                    context.CanStartExpression = true;
+                    break;
+                case '=':
+                    context.CanStartExpression = true;
+                    if (next == '>') return start + 2;
+                    break;
+                case '!':
+                    context.CanStartExpression = !typescript || expressionStart;
+                    break;
+                case '<':
+                    if (jsx && next == '/') return start + 2;
+                    context.CanStartExpression = true;
+                    if (jsx && allowJsx && (next == '<' || next == '=')) return start + 2;
+                    break;
+                case '>':
+                    // The end of a TypeScript type argument can also precede division.
+                    context.CanStartExpression = !typescript;
+                    break;
+                case '[': case '{': case ',': case ':': case ';': case '~': case '*': case '%':
+                case '&': case '|': case '^': case '/':
+                    context.CanStartExpression = true;
+                    break;
+            }
+            return start + 1;
+        }
+        static bool IsScriptNamePart(char c) { return c == '$' || IsNamePart(c); }
+        static bool IsScriptLineBreak(char c) { return c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029'; }
+        static bool IsJsxNameStart(char c) { return c == '_' || c == '$' || Char.IsLetter(c) || Char.IsHighSurrogate(c); }
+        int JsxNameEnd(int start, bool tag) {
+            if (!IsJsxNameStart(At(start))) return start;
+            int end = start + 1;
+            while (true) {
+                while (IsScriptNamePart(At(end)) || At(end) == '-') end++;
+                if ((At(end) != ':' && !(tag && At(end) == '.')) || !IsJsxNameStart(At(end + 1))) return end;
+                end += 2;
+            }
+        }
+        int SkipJsxSpace(int start) {
+            int end = start;
+            while (Char.IsWhiteSpace(At(end))) end++;
+            scanBudget -= end - start;
+            return end;
+        }
+        int ReadJsxElement(int start, int nesting, bool color) {
+            if (nesting > NestingLimit) { scanBudget = -1; return start; }
+            int name = start + 1;
+            bool fragment = At(name) == '>';
+            int nameEnd = fragment ? name : JsxNameEnd(name, true);
+            int i = nameEnd + 1;
+            if (!fragment) {
+                if (nameEnd == name) return start;
+                i = ReadJsxOpening(start, name, nameEnd, nesting, color);
+                if (i < 0) return start;
+                if (At(i - 2) == '/') return i;
+            }
+
+            while (i < text.Length && --scanBudget >= 0) {
+                if ((i & 4095) == 0) cancellation.ThrowIfCancellationRequested();
+                char c = text[i];
+                if (c == '<' && At(i + 1) == '/') {
+                    int closingName = i + 2;
+                    if (fragment) return At(closingName) == '>' ? closingName + 1 : start;
+                    int end = JsxNameEnd(closingName, true);
+                    int length = end - closingName;
+                    if (length != nameEnd - name || String.CompareOrdinal(text, name, text, closingName, length) != 0) return start;
+                    int close = SkipJsxSpace(end);
+                    if (At(close) != '>') return start;
+                    if (color) AddSpan(closingName, end, Style.Keyword);
+                    return close + 1;
+                }
+                if (c == '<') {
+                    int end = ReadJsxElement(i, nesting + 1, color);
+                    if (end == i) return start;
+                    i = end;
+                } else if (c == '{') {
+                    int end = ScriptInterpolationEnd(i + 1, nesting + 1, color);
+                    if (end < 0) return start;
+                    i = end + 1;
+                } else i++;
+            }
+            return start;
+        }
+        int ReadJsxOpening(int opening, int name, int nameEnd, int nesting, bool color) {
+            int i = SkipJsxSpace(nameEnd);
+            if (typescript && IsGenericArrowHead(opening, i, nesting)) return -1;
+            if (color) AddSpan(name, nameEnd, Style.Keyword);
+            if (typescript && At(i) == '<') {
+                i = JsxTypeArgumentsEnd(i, nesting, color);
+                if (i < 0) return -1;
+            }
+            while (i < text.Length && --scanBudget >= 0) {
+                i = SkipJsxSpace(i);
+                char c = At(i);
+                if (c == '>') return i + 1;
+                if (c == '/' && At(i + 1) == '>') return i + 2;
+                if (c == '{') {
+                    int close = ScriptInterpolationEnd(i + 1, nesting + 1, color);
+                    if (close < 0) return -1;
+                    i = close + 1;
+                    continue;
+                }
+                int end = JsxNameEnd(i, false);
+                if (end == i) return -1;
+                if (color) AddSpan(i, end, Style.Attribute);
+                i = SkipJsxSpace(end);
+                if (At(i) != '=') continue;
+                i = SkipJsxSpace(i + 1);
+                c = At(i);
+                if (IsQuote(c)) {
+                    int close = text.IndexOf(c, i + 1);
+                    scanBudget -= (close < 0 ? text.Length : close) - i;
+                    if (close < 0) return -1;
+                    if (color) AddSpan(i, close + 1, Style.String);
+                    i = close + 1;
+                } else if (c == '{') {
+                    int close = ScriptInterpolationEnd(i + 1, nesting + 1, color);
+                    if (close < 0) return -1;
+                    i = close + 1;
+                } else if (c == '<') {
+                    int close = ReadJsxElement(i, nesting + 1, color);
+                    if (close == i) return -1;
+                    i = close;
+                } else return -1;
+            }
+            return -1;
+        }
+        bool IsGenericArrowHead(int opening, int afterName, int nesting) {
+            // Commas and defaults cannot follow a JSX tag name. A constrained TSX arrow can otherwise look like boolean attributes.
+            char next = At(afterName);
+            if (next == ',' || next == '=') return true;
+            const string constraint = "extends";
+            if (afterName + constraint.Length >= text.Length ||
+                String.CompareOrdinal(text, afterName, constraint, 0, constraint.Length) != 0 ||
+                IsScriptNamePart(At(afterName + constraint.Length))) return false;
+            int end = JsxTypeArgumentsEnd(opening, nesting, false);
+            if (end < 0) return false;
+            int parameters = SkipJsxSpace(end);
+            if (At(parameters) != '(') return false;
+            var context = new ScriptContext { CanStartExpression = true };
+            int depth = 1;
+            for (int i = parameters + 1; i < text.Length && scanBudget >= 0;) {
+                if (At(i) == '(') depth++;
+                if (At(i) == ')' && --depth == 0) {
+                    int afterParameters = SkipJsxSpace(i + 1);
+                    return At(afterParameters) == ':' || (At(afterParameters) == '=' && At(afterParameters + 1) == '>');
+                }
+                Style style;
+                int nextToken = ReadScriptToken(i, ref context, nesting, out style, allowJsx: false);
+                scanBudget -= nextToken - i;
+                i = nextToken;
+            }
+            return false;
+        }
+        int JsxTypeArgumentsEnd(int start, int nesting, bool color) {
+            var context = new ScriptContext { CanStartExpression = true };
+            int angles = 1, round = 0, square = 0, curly = 0;
+            for (int i = start + 1; i < text.Length && scanBudget >= 0;) {
+                char c = text[i];
+                if (round == 0 && square == 0 && curly == 0) {
+                    if (c == '<') angles++;
+                    if (c == '>' && --angles == 0) return i + 1;
+                }
+                switch (c) {
+                    case '(': round++; break;
+                    case ')': if (--round < 0) return -1; break;
+                    case '[': square++; break;
+                    case ']': if (--square < 0) return -1; break;
+                    case '{': curly++; break;
+                    case '}': if (--curly < 0) return -1; break;
+                    case '/': if (At(i + 1) == '>') return -1; break;
+                }
+                Style style;
+                int end = ReadScriptToken(i, ref context, nesting, out style, allowJsx: false);
+                if (color) AddSpan(i, end, style);
+                scanBudget -= end - i;
+                i = end;
+            }
+            return -1;
+        }
+        int RegexEnd(int start) {
+            bool inClass = false;
+            for (int i = start + 1; i < text.Length && --scanBudget >= 0; i++) {
+                char c = text[i];
+                if (IsScriptLineBreak(c)) break;
+                if (c == '\\') {
+                    if (IsScriptLineBreak(At(i + 1))) break;
+                    i++;
+                } else if (c == '[') inClass = true;
+                else if (c == ']') inClass = false;
+                else if (c == '/' && !inClass) {
+                    while (IsScriptNamePart(At(i + 1))) i++;
+                    return i + 1;
+                }
+            }
+            return start;
+        }
+        int ScriptStringEnd(int start, int nesting) {
+            char quote = text[start];
+            bool template = quote == '\x60';
+            for (int i = start + 1; i < text.Length; i++) {
+                char c = text[i];
+                if (c == quote) return i + 1;
+                if (!template && (c == '\n' || c == '\r')) return i;
+                if (c == '\\' && i + 1 < text.Length) { i++; continue; }
+                if (template && c == '$' && At(i + 1) == '{') {
+                    int close = ScriptInterpolationEnd(i + 2, nesting + 1);
+                    if (close < 0) return text.Length;
+                    i = close;
+                }
+            }
+            return text.Length;
+        }
+        int ScriptInterpolationEnd(int start, int nesting, bool color = false) {
+            if (nesting > NestingLimit) { scanBudget = -1; return -1; }
+            var context = new ScriptContext { CanStartExpression = true };
+            int braces = 0;
+            for (int i = start; i < text.Length && scanBudget >= 0;) {
+                char c = text[i];
+                if (c == '}' && braces == 0) return i;
+                Style style;
+                int end = ReadScriptToken(i, ref context, nesting, out style, colorJsx: color);
+                if (color) AddSpan(i, end, style);
+                if (c == '{') braces++;
+                if (c == '}') braces--;
+                scanBudget -= jsx && c == '<' && end > i + 2 ? 1 : end - i;
+                i = end;
+            }
+            return -1;
+        }
+        char At(int i) { return i < text.Length ? text[i] : '\0'; }
+        static bool IsNamePart(char c) {
+            if (c < 128) return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || IsDigit(c, 10);
+            var kind = Char.GetUnicodeCategory(c);
+            return Char.IsLetterOrDigit(c) || Char.IsSurrogate(c) || kind == System.Globalization.UnicodeCategory.LetterNumber ||
+                kind == System.Globalization.UnicodeCategory.NonSpacingMark || kind == System.Globalization.UnicodeCategory.SpacingCombiningMark ||
+                kind == System.Globalization.UnicodeCategory.ConnectorPunctuation || kind == System.Globalization.UnicodeCategory.Format;
+        }
+        static bool IsDigit(char c, int radix) {
+            return (c >= '0' && c <= '9' && c - '0' < radix) ||
+                (radix == 16 && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')));
+        }
+        int DigitsEnd(int start, int radix) {
+            while (IsDigit(At(start), radix) || At(start) == '_') start++;
+            return start;
+        }
+        int NumberEnd(int start) {
+            int end, radix = 10;
+            bool integer = true;
+            if (At(start) == '0') {
+                char prefix = Char.ToLowerInvariant(At(start + 1));
+                if (prefix == 'x') radix = 16;
+                else if (prefix == 'b') radix = 2;
+                else if ((python || script) && prefix == 'o') radix = 8;
+            }
+            if (radix != 10) end = DigitsEnd(start + 2, radix);
+            else {
+                end = DigitsEnd(start, 10);
+                if (At(end) == '.' && (IsDigit(At(end + 1), 10) || script || (python && At(end + 1) != '.'))) {
+                    end = DigitsEnd(end + 1, 10);
+                    integer = false;
+                }
+                if (At(end) == 'e' || At(end) == 'E') {
+                    int exponent = end + 1;
+                    if (At(exponent) == '+' || At(exponent) == '-') exponent++;
+                    if (IsDigit(At(exponent), 10)) { end = DigitsEnd(exponent, 10); integer = false; }
+                }
+            }
+            char suffix = Char.ToLowerInvariant(At(end));
+            if (python) return radix == 10 && suffix == 'j' ? end + 1 : end;
+            if (script) return integer && At(end) == 'n' ? end + 1 : end;
+            if (radix == 10 && (suffix == 'f' || suffix == 'd' || suffix == 'm')) return end + 1;
+            if (suffix == 'u' || suffix == 'l') {
+                end++;
+                if (Char.ToLowerInvariant(At(end)) == (suffix == 'u' ? 'l' : 'u')) end++;
+            }
+            return end;
+        }
+        int LineEnd(int start) {
+            if (script) {
+                while (start < text.Length && !IsScriptLineBreak(text[start])) start++;
+                return start;
+            }
+            int newline = text.IndexOf('\n', start);
+            return newline < 0 ? text.Length : newline;
+        }
+        int CommentEnd(int start) {
+            if (python) return At(start) == '#' ? LineEnd(start) : start;
+            if (At(start) != '/') return start;
+            if (At(start + 1) == '/') return LineEnd(start);
+            if (At(start + 1) != '*') return start;
+            int end = text.IndexOf("*/", start + 2, StringComparison.Ordinal);
+            return end < 0 ? text.Length : end + 2;
+        }
+        bool StartsDirective(int start) {
+            for (int i = start - 1; i >= 0 && text[i] != '\n'; i--)
+                if (!Char.IsWhiteSpace(text[i])) return false;
+            return true;
+        }
+        int RunLength(int start, char c) {
+            int end = start;
+            while (At(end) == c) end++;
+            return end - start;
+        }
+        static bool IsQuote(char c) { return c == '\'' || c == '"'; }
+        int StringEnd(int start, int nesting) {
+            int open = start, braces = 0;
+            bool verbatim = false;
+            if (python) {
+                if (!IsQuote(At(open))) {
+                    char prefix = Char.ToLowerInvariant(At(open));
+                    if (prefix != 'r' && prefix != 'b' && prefix != 'u' && prefix != 'f' && prefix != 't') return start;
+                    char next = Char.ToLowerInvariant(At(++open));
+                    if ((prefix == 'r' && (next == 'b' || next == 'f' || next == 't')) ||
+                        (next == 'r' && (prefix == 'b' || prefix == 'f' || prefix == 't'))) open++;
+                    if (prefix == 'f' || prefix == 't' || (open == start + 2 && (next == 'f' || next == 't'))) braces = 1;
+                }
+            } else {
+                if (At(open) == '$') { braces = RunLength(open, '$'); open += braces; }
+                if (At(open) == '@') {
+                    verbatim = true;
+                    open++;
+                    if (braces == 0 && At(open) == '$') { braces = 1; open++; }
+                }
+            }
+            char quote = At(open);
+            if (!IsQuote(quote) || (!python && quote == '\'' && open != start)) return start;
+            int quotes = python || (quote == '"' && !verbatim) ? RunLength(open, quote) : 1;
+            bool rawCSharp = !python && quotes >= 3;
+            if (!rawCSharp) quotes = python && quotes >= 3 ? 3 : 1;
+            bool multiline = quotes > 1 || verbatim;
+            if (!rawCSharp && braces > 1) return start;
+            int i = open + quotes;
+            while (i < text.Length) {
+                char c = text[i];
+                if (c == quote) {
+                    if (verbatim && At(i + 1) == quote) { i += 2; continue; }
+                    int count = quotes == 1 ? 1 : RunLength(i, quote);
+                    if (count >= quotes) return i + (rawCSharp ? count : quotes);
+                    i += count;
+                    continue;
+                }
+                if (c == '\n' && !multiline) return i;
+                if (c == '\\' && !verbatim && !rawCSharp && i + 1 < text.Length && (python || At(i + 1) != '\n')) {
+                    i += 2;
+                    continue;
+                }
+                if (c == '{' && braces > 0) {
+                    if (!rawCSharp && At(i + 1) == '{') { i += 2; continue; }
+                    int count = rawCSharp ? RunLength(i, '{') : 1;
+                    i += count;
+                    if (count < braces) continue;
+                    int close = InterpolationEnd(i, braces, nesting + 1);
+                    if (close < 0) return multiline ? text.Length : LineEnd(open);
+                    i = close;
+                    continue;
+                }
+                i++;
+            }
+            return i;
+        }
+        int InterpolationEnd(int i, int braces, int nesting) {
+            if (nesting > NestingLimit) { scanBudget = -1; return -1; }
+            int curly = 0, other = 0;
+            while (i < text.Length && --scanBudget >= 0) {
+                char c = text[i];
+                if (c == '}' && curly == 0) {
+                    int count = RunLength(i, '}');
+                    if (count >= braces) return i + braces;
+                    i += count;
+                    continue;
+                }
+                int end = CommentEnd(i);
+                if (end == i) end = StringEnd(i, nesting);
+                if (end > i) {
+                    scanBudget -= end - i - 1;
+                    i = end;
+                    continue;
+                }
+                if (!python && c == '$') {
+                    int count = RunLength(i, '$');
+                    scanBudget -= count - 1;
+                    i += count;
+                    continue;
+                }
+                if (c == '{') curly++;
+                if (c == '}' && curly > 0) curly--;
+                if (c == '(' || c == '[') other++;
+                if ((c == ')' || c == ']') && other > 0) other--;
+                if (c == ':' && curly == 0 && other == 0) {
+                    if (!python && At(i + 1) == ':') { i += 2; continue; }
+                    return FormatEnd(i + 1, braces, nesting);
+                }
+                if (IsNamePart(c) || (!python && c == '@')) {
+                    while (IsNamePart(At(i + 1)) && --scanBudget >= 0) i++;
+                }
+                i++;
+            }
+            return -1;
+        }
+        int FormatEnd(int i, int braces, int nesting) {
+            while (i < text.Length && --scanBudget >= 0) {
+                if (At(i) == '}') {
+                    int count = RunLength(i, '}');
+                    if (count >= braces) return i + braces;
+                    i += count;
+                    continue;
+                }
+                if (python && At(i) == '{') {
+                    i = InterpolationEnd(i + 1, 1, nesting + 1);
+                    if (i < 0) return -1;
+                } else i++;
+            }
+            return -1;
         }
     }
     public class PageViewport : Panel {
@@ -1126,7 +4174,7 @@ namespace FileLens {
     }
     public class CachedPreview {
         public int Version = 1, Page;
-        public string Path, SavedUtc, Text, Details, Stats;
+        public string Path, SavedUtc, Text, Details, Stats, CodeMetadata;
         public bool FixedColumns;
         public Dictionary<string,object> Result;
     }
@@ -1180,6 +4228,7 @@ namespace FileLens {
     }
     public class MainWindow : Form {
         const int Limit = 5 * 1024 * 1024;
+        const int CodeLineLimit = 100000;
         const int MaxRetries = 3;
         readonly PreviewCache previewCache;
         Timer retryTimer = new Timer { Interval = 1000 };
@@ -1188,11 +4237,16 @@ namespace FileLens {
         string fallbackText = "";
         bool fallbackFixed, hexAvailable, hexExpanded;
         string previewNotice="";
+        string codeMetadata;
+        bool codeDecodeFailed, codeHighContrast;
+        CancellationTokenSource codeHighlightRequest;
+        Label codeHighlightNotice;
         Button hexToggle,panToggle;
         Label cacheBanner = new Label { Dock = DockStyle.Top, Height = 48, Visible = false, AutoEllipsis = true };
         RichTextBox details = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, DetectUrls = false, ScrollBars = RichTextBoxScrollBars.Vertical, BackColor = Color.White };
         Button copyDiagnostics;
-        RichTextBox preview = new RichTextBox();
+        readonly PreviewTextBox preview = new PreviewTextBox();
+        readonly CodeLineNumbers codeLineNumbers;
         readonly Font readingFont = new Font("Microsoft YaHei UI", 11), columnsFont = new Font("Consolas", 11);
         SelectablePictureBox picture = new SelectablePictureBox();
         readonly ToolTip imageTip = new ToolTip();
@@ -1231,10 +4285,13 @@ namespace FileLens {
         NotifyIcon tray;
         bool exiting;
         readonly List<string> directoryFiles = new List<string>();
-        Button previousFile, nextFile, openDefault, openWith, locateSource, jumpPage;
+        Button previousFile, nextFile, openDefault, openWith, locateSource, jumpPage, jumpLineButton;
         Label filePosition = new Label { AutoEllipsis = true };
         TextBox pageNumber = new TextBox { Width=52, AccessibleName="跳转页码" };
         FlowLayoutPanel findBar = new FlowLayoutPanel { Dock=DockStyle.Top, AutoSize=true, WrapContents=true, Visible=false };
+        readonly FlowLayoutPanel lineJumpBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Visible = false };
+        readonly TextBox lineNumber = new TextBox { Width = 72, AccessibleName = "跳转行号" };
+        readonly Label lineJumpStatus = new Label { AutoSize = true, Margin = new Padding(7, 7, 3, 0) };
         TextBox findInput = new TextBox { Width=128, AccessibleName="当前页查找关键词" };
         Label findStatus = new Label { AutoSize=true, Margin=new Padding(3,7,3,0) };
         readonly List<int> findMatches = new List<int>();
@@ -1294,6 +4351,7 @@ namespace FileLens {
         public MainWindow(string file, PreviewCache cache) : this(file, cache, @"Software\FileLens") {}
         internal MainWindow(string file, PreviewCache cache, string settingsKey) {
             previewCache = cache;
+            codeLineNumbers = new CodeLineNumbers(preview);
             screenshotSettingsKey = settingsKey;
             screenshotShortcut = GlobalHotkey.LoadScreenshotShortcut(settingsKey);
             retryTimer.Tick += delegate { retryTimer.Stop(); if (!closing && !IsDisposed && retryAttempts < MaxRetries) { retryAttempts++; LoadFileAttempt(currentPath,retryPage); } };
@@ -1385,7 +4443,9 @@ namespace FileLens {
             fileStats = Caption("尚未选择文件", 9, accent); fileStats.Dock = DockStyle.Top; fileStats.Height = 42;
             chart.Dock = DockStyle.Top; chart.Height = 210;
             var hint = Caption("阅读提示\r\n\r\n默认保留原始版式，滚轮连续阅读相邻页面；可切换到「自适应预览」换行、对齐并直接复制文字。图片可直接复制；图片与扫描 PDF 自动识别文字，识别结果请核对。\r\n\r\n文件识别仅供参考，不代表文件安全。", 9, muted); hint.Dock = DockStyle.Fill;
-            infoContent.Controls.Add(hint); infoContent.Controls.Add(chart); infoContent.Controls.Add(fileStats); infoContent.Controls.Add(details); infoContent.Controls.Add(copyDiagnostics); infoContent.Controls.Add(infoTitle); inspector.Controls.Add(infoContent);
+            codeHighlightNotice = Caption("", 9, ink);
+            codeHighlightNotice.Dock = DockStyle.Top; codeHighlightNotice.Height = 38; codeHighlightNotice.Visible = false;
+            infoContent.Controls.Add(hint); infoContent.Controls.Add(chart); infoContent.Controls.Add(fileStats); infoContent.Controls.Add(codeHighlightNotice); infoContent.Controls.Add(details); infoContent.Controls.Add(copyDiagnostics); infoContent.Controls.Add(infoTitle); inspector.Controls.Add(infoContent);
             var sheet = new ReadingSheet { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8, 12, 8, 0), BorderStyle = BorderStyle.None };
             preview.Dock = DockStyle.Fill; preview.Multiline = true; preview.ReadOnly = true; preview.HideSelection=false; preview.BorderStyle = BorderStyle.None;
             preview.BackColor = Color.White; preview.ForeColor = ink; preview.DetectUrls = false;
@@ -1446,6 +4506,14 @@ namespace FileLens {
             findInput.Margin=new Padding(3,5,3,3);findInput.TextChanged+=delegate{ResetFind();};
             findInput.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){FindMatch(e.Shift?-1:1);e.SuppressKeyPress=true;}};
             findBar.Controls.AddRange(new Control[]{findInput,findPrevious,findNext,closeFind,findStatus});
+            var confirmLine = ActionButton("跳转"); confirmLine.Size = new Size(56, 30);
+            var closeLineJump = ActionButton("关闭"); closeLineJump.Size = new Size(56, 30);
+            closeLineJump.AccessibleName = "关闭行号跳转";
+            lineNumber.Margin = new Padding(3, 5, 3, 3);
+            lineNumber.TextChanged += delegate { lineJumpStatus.Text = LineJumpRange(); };
+            confirmLine.Click += delegate { JumpToLine(); };
+            closeLineJump.Click += delegate { CloseLineJump(); };
+            lineJumpBar.Controls.AddRange(new Control[] { lineNumber, confirmLine, closeLineJump, lineJumpStatus });
             var readingTools = new FlowLayoutPanel { Dock=DockStyle.Top, AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink, MinimumSize=new Size(0,44), WrapContents=true };
             selectText = ActionButton("原始版式"); selectText.SetBounds(0, 0, 100, 32); selectText.Enabled = false;
             copyContent = ActionButton("复制内容"); copyContent.SetBounds(112, 0, 100, 32); copyContent.Enabled = false;
@@ -1460,11 +4528,13 @@ namespace FileLens {
             hexToggle=ActionButton("查看十六进制");hexToggle.Size=new Size(112,32);hexToggle.Visible=false;
             hexToggle.Click+=delegate{hexExpanded=!hexExpanded;SetPreviewText(hexExpanded?fallbackText:previewNotice,hexExpanded);UpdateCopyTools();};
             var findButton = ActionButton("查找 Ctrl+F"); findButton.Name = "findButton"; findButton.Size = new Size(106,32); findButton.Click += delegate { ShowFind(); };
+            jumpLineButton = ActionButton("跳转行号 Ctrl+G"); jumpLineButton.Size = new Size(134, 32); jumpLineButton.Visible = false;
+            jumpLineButton.Click += delegate { ShowLineJump(); };
             toMarkdown = ActionButton("转为 Markdown"); toMarkdown.Size = new Size(118,32); toMarkdown.Enabled = false;
             toMarkdown.AccessibleName = "把当前图片或 PDF 页面转为 Markdown 源文";
             toMarkdown.Click += delegate { OpenMarkdownConversion(); };
-            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,toMarkdown,findButton,hexToggle});
-            sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(findBar); sheet.Controls.Add(cacheBanner);
+            readingTools.Controls.AddRange(new Control[]{selectText,copyContent,copyImage,toMarkdown,findButton,jumpLineButton,hexToggle});
+            sheet.Controls.Add(pageViewport); sheet.Controls.Add(preview); sheet.Controls.Add(codeLineNumbers); sheet.Controls.Add(navigation); sheet.Controls.Add(zoomTools); sheet.Controls.Add(readingTools); sheet.Controls.Add(findBar); sheet.Controls.Add(lineJumpBar); sheet.Controls.Add(cacheBanner);
             workspace.Controls.Add(sheet); workspace.Controls.Add(inspector); workspace.Controls.Add(heading); workspace.Controls.Add(imageTabs);
             Controls.Add(workspace); Controls.Add(sidebar);
             LayoutSidebar(sidebar);
@@ -1480,6 +4550,7 @@ namespace FileLens {
         protected override void Dispose(bool disposing) {
             if (disposing && !IsDisposed) {
                 closing = true; generation++; retryTimer.Stop(); retryTimer.Dispose(); flowResize.Stop(); flowResize.Dispose(); imageTip.Dispose();
+                CancelCodeHighlight();
                 if (tray != null) { tray.Visible = false; tray.ContextMenuStrip.Dispose(); tray.Dispose(); tray = null; }
                 if (screenshot != null && screenshot.ContextMenuStrip != null) screenshot.ContextMenuStrip.Dispose();
                 pageJobs.Clear();pageJobOrder.Clear();
@@ -1607,9 +4678,47 @@ namespace FileLens {
             documentMeta.Text=number-1==currentPage?"当前为第 "+number+" / "+pageCount+" 页。":"正在跳转到第 "+number+" 页…";
             if(number-1!=currentPage)RequestPage(number-1);return true;
         }
-        void ShowFind() {findBar.Visible=true;ActiveControl=findInput;findInput.Focus();findInput.SelectAll();}
+        bool ShowLineJump() {
+            if (codeMetadata == null || codeLineNumbers.LineCount == 0) return false;
+            if (!lineJumpBar.Visible) {
+                lineNumber.Clear();
+                lineJumpStatus.Text = LineJumpRange();
+                preview.UpdateCodeView(delegate {
+                    findBar.Visible = false;
+                    lineJumpBar.Visible = true;
+                    lineNumber.Focus();
+                });
+            } else {
+                lineNumber.Focus();
+                lineNumber.SelectAll();
+            }
+            return true;
+        }
+        string LineJumpRange() {
+            return "已加载第 1–" + codeLineNumbers.LineCount.ToString("N0") + " 行";
+        }
+        void CloseLineJump() {
+            preview.UpdateCodeView(() => lineJumpBar.Visible = false, focus: true);
+        }
+        bool JumpToLine() {
+            if (!lineJumpBar.Visible) return false;
+            int line;
+            if (!Int32.TryParse(lineNumber.Text.Trim(), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out line) || line < 1 || line > codeLineNumbers.LineCount) {
+                lineJumpStatus.Text = "请输入 1–" + codeLineNumbers.LineCount.ToString("N0") + " 之间的整数";
+                lineNumber.Focus();
+                return false;
+            }
+            lineJumpBar.Visible = false;
+            preview.Focus();
+            preview.Select(codeLineNumbers.GetLineStart(line), 0);
+            preview.ScrollToCaret();
+            codeLineNumbers.MarkLine(line);
+            return true;
+        }
+        void ShowFind() {lineJumpBar.Visible=false;findBar.Visible=true;ActiveControl=findInput;findInput.Focus();findInput.SelectAll();}
         void HideFind() {findBar.Visible=false;if(picture.Visible)picture.Focus();else preview.Focus();}
-        void ResetFind() {findSource="";findNeedle="";findMatches.Clear();findIndex=-1;findStatus.Text=pageCount>0?"当前页":"当前文本";}
+        void ResetFind() {findSource="";findNeedle="";findMatches.Clear();findIndex=-1;findStatus.Text=pageCount>0?"当前页":codeMetadata!=null?"已加载源码":"当前文本";}
         bool FindMatch(int direction) {
             if(loadingPage){findStatus.Text="页面加载中…";return false;}
             string text=picture.Visible?picture.SearchableText:preview.Text,needle=findInput.Text;
@@ -1626,7 +4735,7 @@ namespace FileLens {
                 picture.SelectTextRange(start,needle.Length);RectangleF box=picture.SelectionBounds;
                 Point scroll=pageViewport.AutoScrollPosition;
                 pageViewport.AutoScrollPosition=new Point(Math.Max(0,-scroll.X+(int)(picture.Left+box.Left+box.Width/2)-pageViewport.ClientSize.Width/2),Math.Max(0,-scroll.Y+(int)(picture.Top+box.Top+box.Height/2)-pageViewport.ClientSize.Height/2));
-            }else{preview.Select(start,needle.Length);preview.ScrollToCaret();}
+            }else{codeLineNumbers.MarkLine(0);preview.Select(start,needle.Length);preview.ScrollToCaret();}
             findStatus.Text=(pageCount>0?"当前页 ":"当前文本 ")+(findIndex+1)+" / "+findMatches.Count+(findTruncated?"+":"");return true;
         }
         void ChooseFile() {
@@ -1658,10 +4767,21 @@ namespace FileLens {
             }
             if(keyData==(Keys.Alt|Keys.Left)){NavigateFile(-1);return true;}
             if(keyData==(Keys.Alt|Keys.Right)){NavigateFile(1);return true;}
+            if (keyData == (Keys.Control | Keys.G) && ShowLineJump()) return true;
+            if (keyData == Keys.Escape && lineJumpBar.Visible) { CloseLineJump(); return true; }
+            if (keyData == Keys.Enter && lineNumber.ContainsFocus) { JumpToLine(); return true; }
             if(keyData==(Keys.Control|Keys.F)){ShowFind();return true;}
-            if(keyData==Keys.F3 || keyData==(Keys.Shift|Keys.F3)){if(String.IsNullOrWhiteSpace(findInput.Text))ShowFind();else{findBar.Visible=true;FindMatch(keyData==Keys.F3?1:-1);}return true;}
+            if (keyData == Keys.F3 || keyData == (Keys.Shift | Keys.F3)) {
+                if (String.IsNullOrWhiteSpace(findInput.Text)) ShowFind();
+                else {
+                    if (lineJumpBar.Visible) ShowFind();
+                    else findBar.Visible = true;
+                    FindMatch(keyData == Keys.F3 ? 1 : -1);
+                }
+                return true;
+            }
             if(keyData==Keys.Escape && findBar.Visible){HideFind();return true;}
-            if((findInput.ContainsFocus || pageNumber.ContainsFocus) && (keyData==(Keys.Control|Keys.C)||keyData==(Keys.Control|Keys.A)))return base.ProcessCmdKey(ref msg,keyData);
+            if((findInput.ContainsFocus || pageNumber.ContainsFocus || lineNumber.ContainsFocus) && (keyData==(Keys.Control|Keys.C)||keyData==(Keys.Control|Keys.A)))return base.ProcessCmdKey(ref msg,keyData);
             if (keyData == screenshotShortcut) { StartScreenshot(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.C)) { CopyDiagnostics(); return true; }
             if (details.ContainsFocus && (keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.A))) return base.ProcessCmdKey(ref msg,keyData);
@@ -1672,7 +4792,8 @@ namespace FileLens {
                 if (keyData == (Keys.Control | Keys.D0)) { fitWidth=false; fitPage=true; ResetViewPosition(); LayoutPageImage(); return true; }
             }
             if (keyData == (Keys.Control | Keys.O)) { ChooseFile(); return true; }
-            if (keyData == (Keys.Control | Keys.V) && !findInput.ContainsFocus && !pageNumber.ContainsFocus) { PasteClipboardImage(); return true; }
+            if (keyData == (Keys.Control | Keys.V) && !findInput.ContainsFocus && !pageNumber.ContainsFocus && !lineNumber.ContainsFocus) { PasteClipboardImage(); return true; }
+            if (keyData == (Keys.Control | Keys.C) && codeMetadata != null && preview.Focused && preview.SelectionLength > 0) { CopyContent(); return true; }
             if (keyData == (Keys.Control | Keys.C) && picture.Visible) { if (copyContent.Enabled) CopyContent(); else CopyImage(); return true; }
             if (keyData == (Keys.Control | Keys.A) && picture.Visible) { picture.SelectAllText(); return true; }
             if (keyData == Keys.Escape && picture.Visible && picture.HasSelection) { picture.ClearSelection(); return true; }
@@ -1685,8 +4806,11 @@ namespace FileLens {
             preview.Font = fixedColumns ? columnsFont : readingFont;
             preview.Text = text;
             preview.SelectAll();
+            preview.SelectionFont = preview.Font;
+            preview.SelectionColor = preview.ForeColor;
             preview.SelectionAlignment = HorizontalAlignment.Left;
-            preview.SelectionIndent = preview.SelectionHangingIndent = preview.SelectionRightIndent = 0;
+            preview.SelectionIndent = codeMetadata == null ? 0 : preview.Font.Height / 2;
+            preview.SelectionHangingIndent = preview.SelectionRightIndent = 0;
             if (tabular && !fixedColumns) {
                 int[] widths = new int[12];
                 using (var rows = new StringReader(text)) {
@@ -1707,6 +4831,7 @@ namespace FileLens {
         }
         void ShowPreviewNotice(string message) {
             if(sourceIsText||picture.Image!=null)return;
+            if (codeDecodeFailed) message += "\r\n\r\n代码预览支持 UTF-8 文本，请检查文件类型或编码。";
             previewNotice=message;hexExpanded=false;hexAvailable=fallbackFixed&&!String.IsNullOrEmpty(fallbackText);
             SetPreviewText(message,false);UpdateCopyTools();
         }
@@ -1718,10 +4843,17 @@ namespace FileLens {
             return preview.SelectionLength > 0 ? preview.SelectedText : preview.Text;
         }
         void UpdateCopyTools() {
+            bool code = codeMetadata != null;
+            if (jumpLineButton != null) {
+                jumpLineButton.Visible = code;
+                jumpLineButton.Enabled = code && codeLineNumbers.LineCount > 0;
+            }
             if(hexToggle!=null){hexToggle.Visible=hexAvailable&&!loadingPage&&!sourceIsText&&picture.Image==null;hexToggle.Text=hexExpanded?"隐藏十六进制":"查看十六进制";}
+            selectText.Visible = copyImage.Visible = !code;
             selectText.Enabled = picture.Image != null && !String.IsNullOrWhiteSpace(pageText);
             copyImage.Enabled = picture.Image != null;
             if (toMarkdown != null) {
+                toMarkdown.Visible = !code;
                 toMarkdown.Enabled = picture.Image != null && !loadingPage;
                 // A multi-page PDF names the concrete page in the hint, not in the label.
                 string hint = pageCount > 0 && currentPage >= 0
@@ -1730,7 +4862,7 @@ namespace FileLens {
                 toMarkdown.AccessibleName = hint;
                 imageTip.SetToolTip(toMarkdown, hint);
             }
-            copyContent.Enabled = !String.IsNullOrEmpty(ContentToCopy());
+            copyContent.Enabled = code ? preview.TextLength > 0 : !String.IsNullOrEmpty(ContentToCopy());
             copyContent.Text = (picture.Visible && picture.HasSelection) || (preview.Visible && preview.SelectionLength>0) ? "复制选中" : picture.Image != null ? (pageCount > 0 ? "复制本页" : "复制图片文字") : "复制内容";
         }
         void RenderFlow(bool force) {
@@ -1826,8 +4958,8 @@ namespace FileLens {
             if (!copyContent.Enabled) return;
             try {
                 string text = ContentToCopy();
-                if (!String.IsNullOrEmpty(text)) { Clipboard.SetText(text); documentMeta.Text = "已复制" + (pageCount > 0 ? "本页文字" : picture.Image!=null?"图片文字":"预览内容"); }
-            } catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = "剪贴板被占用，请稍后重试。"; }
+                if (!String.IsNullOrEmpty(text)) { Clipboard.SetText(text); documentMeta.Text = codeMetadata != null ? codeMetadata + " · 已复制" : "已复制" + (pageCount > 0 ? "本页文字" : picture.Image!=null?"图片文字":"预览内容"); }
+            } catch (System.Runtime.InteropServices.ExternalException) { documentMeta.Text = codeMetadata != null ? codeMetadata + " · 剪贴板被占用" : "剪贴板被占用，请稍后重试。"; }
         }
         // Copying a screenshot retries briefly: the clipboard is a shared, sometimes busy resource.
         static bool CopyImageToClipboard(Bitmap image) {
@@ -1996,6 +5128,7 @@ namespace FileLens {
             currentPageResult = null; requestedPage = -1;
             currentPath = "";
             sourceIsText = false; fallbackText = ""; fallbackFixed = false; hexAvailable = hexExpanded = false;
+            ResetCodePreview();
             hexToggle.Visible = false;
             pageText = ""; showOriginalLayout = true;
             Image old = picture.Image;
@@ -2257,6 +5390,7 @@ namespace FileLens {
             ResetPageWheel();documentEpoch++;pageViewport.ResetDocument();currentPageResult=null;requestedPage=-1;
             retryTimer.Stop(); showingCached = false; cacheBanner.Visible = false;
             sourceIsText = false; fallbackText = "";fallbackFixed=false;hexAvailable=hexExpanded=false;hexToggle.Visible=false; loadingPage=false;
+            ResetCodePreview();
             flowResize.Stop(); currentFlow=null; flowWidth=-1;
             fitWidth=false; fitPage=true; pageZoom=1; pageViewport.AutoScrollPosition=Point.Empty; pageViewport.Visible=false; zoomTools.Visible=false;
             picture.SetTextLayer(null);
@@ -2283,6 +5417,16 @@ namespace FileLens {
                 }
                 UpdateDocument(path, length, data);
                 bool complete = length <= Limit;
+                CodeLanguage language = CodeSyntax.LanguageForPath(path);
+                if (language != CodeLanguage.None && Detector.IdentifySignature(data) == null) {
+                    string code = Detector.DecodeUtf8(data, Math.Min(data.Length, Limit), complete);
+                    if (code != null) {
+                        if (activeImageTab != null) SelectImageTab(null);
+                        OpenCodePreview(code, language, complete);
+                        return;
+                    }
+                    codeDecodeFailed = true;
+                }
                 Detection result = Detector.Identify(data, complete);
                 if (result.Mime.StartsWith("image/", StringComparison.Ordinal)) {
                     SelectImageTab(FindImageTab(path, null) ?? AddImageTab(path, null));
@@ -2318,6 +5462,124 @@ namespace FileLens {
                 int code = e.HResult & 0xffff;
                 if (e is IOException && (code == 32 || code == 33)) HandleLocked(page);
                 else whenAllowed(e);
+            }
+        }
+        void ResetCodePreview() {
+            CancelCodeHighlight();
+            if (codeMetadata != null) {
+                codeMetadata = null;
+                lineJumpBar.Visible = false;
+                preview.BackColor = paper;
+                preview.ForeColor = ink;
+                codeHighlightNotice.Visible = false;
+                codeLineNumbers.ShowLines("");
+                preview.AccessibleName = null;
+                UpdateCopyTools();
+            }
+            codeDecodeFailed = false;
+        }
+        void OpenCodePreview(string source, CodeLanguage language, bool complete) {
+            bool hasBom = source.Length > 0 && source[0] == '\ufeff';
+            if (hasBom) source = source.Substring(1);
+            source = source.Replace("\r\n", "\n").Replace('\r', '\n');
+            string languageName;
+            switch (language) {
+                case CodeLanguage.CSharp: languageName = "C#"; break;
+                case CodeLanguage.Cpp: languageName = "C++"; break;
+                case CodeLanguage.CHeader: languageName = "C/C++"; break;
+                default: languageName = language.ToString(); break;
+            }
+            string metadata = languageName + (hasBom ? " · UTF-8 BOM" : " · UTF-8") + " · 只读";
+            int lastLineEnd = 0;
+            for (int line = 0; line < CodeLineLimit && lastLineEnd < source.Length; line++) {
+                int newline = source.IndexOf('\n', lastLineEnd);
+                lastLineEnd = newline < 0 ? source.Length : newline + 1;
+            }
+            if (lastLineEnd < source.Length) {
+                source = source.Substring(0, lastLineEnd);
+                metadata += " · 仅预览前 100,000 行";
+            } else if (!complete) metadata += " · 仅预览前 5 MiB";
+            if (source.Length == 0) metadata += " · 文件为空";
+
+            details.Text = "扩展名：" + Path.GetExtension(currentPath) + "\r\n" + metadata;
+            ShowCodePreview(source, metadata);
+            SavePreview(null, 0);
+        }
+        void ShowCodePreview(string source, string metadata) {
+            codeMetadata = documentMeta.Text = metadata;
+            sourceIsText = true;
+            fallbackText = source;
+            fallbackFixed = true;
+            preview.AccessibleName = "源码预览";
+            SetCodeContrast(SystemInformation.HighContrast);
+            SetPreviewText(source, true);
+            codeLineNumbers.ShowLines(source);
+            ResetFind();
+            UpdateCopyTools();
+            StartCodeHighlight(source);
+        }
+        void SetCodeContrast(bool highContrast) {
+            codeHighContrast = highContrast;
+            preview.BackColor = highContrast ? SystemColors.Window : paper;
+            preview.ForeColor = highContrast ? SystemColors.WindowText : ink;
+        }
+        protected override void OnSystemColorsChanged(EventArgs e) {
+            base.OnSystemColorsChanged(e);
+            if (codeMetadata == null || closing) return;
+            bool highContrast = SystemInformation.HighContrast;
+            if (!highContrast && !codeHighContrast) return;
+            CancelCodeHighlight();
+            SetCodeContrast(highContrast);
+            preview.UpdateCodeView(() => SetPreviewText(fallbackText, true));
+            StartCodeHighlight(fallbackText);
+        }
+        void CancelCodeHighlight() {
+            var request = codeHighlightRequest;
+            codeHighlightRequest = null;
+            if (request != null) request.Cancel();
+        }
+        void ShowCodeHighlightNotice(string message) {
+            codeHighlightNotice.Text = message;
+            codeHighlightNotice.Visible = message.Length > 0;
+        }
+        async void StartCodeHighlight(string source) {
+            ShowCodeHighlightNotice("");
+            if (source.Length == 0 || codeHighContrast) return;
+            if (source.Length > CodeSyntax.ByteLimit || codeLineNumbers.LineCount > CodeSyntax.LineLimit) {
+                ShowCodeHighlightNotice("文件超出高亮上限，显示为纯文本。");
+                return;
+            }
+
+            int ticket = generation, indent;
+            using (var graphics = preview.CreateGraphics())
+                indent = (int)Math.Round((columnsFont.Height / 2) * 1440 / graphics.DpiX);
+            CodeLanguage language = CodeSyntax.LanguageForPath(currentPath);
+            if (language == CodeLanguage.None) return;
+            var request = new CancellationTokenSource();
+            codeHighlightRequest = request;
+            var token = request.Token;
+            try {
+                await Task.Yield();
+                string rtf = await Task.Run(() => CodeSyntax.BuildRtf(source, language, indent, token), token);
+                while (!token.IsCancellationRequested && !closing && preview.Capture) await Task.Delay(40, token);
+                if (token.IsCancellationRequested || ticket != generation || closing || IsDisposed || Disposing ||
+                    codeMetadata == null || SystemInformation.HighContrast) return;
+                if (rtf == null) {
+                    ShowCodeHighlightNotice("文件超出高亮上限，显示为纯文本。");
+                } else if (rtf.Length > 0) {
+                    preview.UpdateCodeView(delegate {
+                        try {
+                            preview.Rtf = rtf;
+                            if (String.Equals(preview.Text, source, StringComparison.Ordinal)) return;
+                        } catch (ArgumentException) {}
+                        SetPreviewText(source, true);
+                        ShowCodeHighlightNotice("当前内容无法应用高亮，显示为纯文本。");
+                    });
+                }
+            } catch (OperationCanceledException) {
+            } finally {
+                if (codeHighlightRequest == request) codeHighlightRequest = null;
+                request.Dispose();
             }
         }
         bool RestoreImageTabPreview(string path, int page) {
@@ -2479,7 +5741,7 @@ namespace FileLens {
         void SavePreviewAt(Dictionary<string,object> result,int page,string renderedUtc) {
             if (showingCached) return;
             previewCache.Save(new CachedPreview { Path=currentPath, Page=page, SavedUtc=renderedUtc,
-                Text=fallbackText, FixedColumns=fallbackFixed, Details=details.Text, Stats=fileStats.Text, Result=result });
+                Text=fallbackText, FixedColumns=fallbackFixed, Details=details.Text, Stats=fileStats.Text, Result=result, CodeMetadata=codeMetadata });
         }
         void HandleLocked(int page) {
             pageViewport.ClearPageData();
@@ -2489,7 +5751,9 @@ namespace FileLens {
             if (cached != null) {
                 try {
                     fallbackText=cached.Text; fallbackFixed=cached.FixedColumns;
-                    SetPreviewText(cached.FixedColumns&&cached.Result!=null?"正在恢复缓存预览，请稍候…":cached.Text,cached.FixedColumns&&cached.Result==null); details.Text=cached.Details; fileStats.Text=cached.Stats;
+                    if (cached.CodeMetadata != null) ShowCodePreview(cached.Text, cached.CodeMetadata);
+                    else SetPreviewText(cached.FixedColumns&&cached.Result!=null?"正在恢复缓存预览，请稍候…":cached.Text,cached.FixedColumns&&cached.Result==null);
+                    details.Text=cached.Details; fileStats.Text=cached.Stats;
                     if (cached.Result != null) ApplyWorkerResult(cached.Result);
                     showingCached = true; loaded = true;
                     DateTime saved = DateTime.Parse(cached.SavedUtc,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind);
@@ -2504,7 +5768,7 @@ namespace FileLens {
                 cacheBanner.Text = "文件被占用 · 无可用缓存\r\n";
             }
             documentTitle.Text=Path.GetFileName(currentPath);
-            documentMeta.Text = loaded ? "正在显示上次成功预览，内容可能不是最新。" : "文件被占用，暂时无法生成预览。";
+            if (codeMetadata == null) documentMeta.Text = loaded ? "正在显示上次成功预览，内容可能不是最新。" : "文件被占用，暂时无法生成预览。";
             details.Text += "\r\n文件被其它应用独占。";
             if (retryAttempts < MaxRetries) {
                 cacheBanner.Text += "1 秒后自动重试（" + (retryAttempts+1) + "/" + MaxRetries + "）";
