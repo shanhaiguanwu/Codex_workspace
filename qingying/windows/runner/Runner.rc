@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "app.qingying" "\0"
-            VALUE "FileDescription", "qingying" "\0"
+            VALUE "FileDescription", "清影 Windows 桌面版" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "qingying" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 app.qingying. All rights reserved." "\0"
             VALUE "OriginalFilename", "qingying.exe" "\0"
-            VALUE "ProductName", "qingying" "\0"
+            VALUE "ProductName", "清影" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

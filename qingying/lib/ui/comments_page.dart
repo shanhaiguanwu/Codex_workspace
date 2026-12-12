@@ -137,9 +137,11 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
-  Widget tile(FilmComment r, {bool parent = false}) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
+  Widget tile(FilmComment r, {bool parent = false}) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -176,7 +178,10 @@ class _CommentsPageState extends State<CommentsPage> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 r.time,
-                style: const TextStyle(color: Colors.grey, fontSize: 11),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontSize: 11,
+                ),
               ),
             ),
           if (!parent && widget.parent == null)
@@ -197,7 +202,8 @@ class _CommentsPageState extends State<CommentsPage> {
               },
               child: Text(r.replies > 0 ? '${r.replies} 条回复' : '回复'),
             ),
-        ],
+          ],
+        ),
       ),
     ),
   );

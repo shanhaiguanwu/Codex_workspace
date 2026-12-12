@@ -14,6 +14,7 @@ abstract class CatalogProvider {
     Map<String, String> filters = const {},
   });
   Future<Film> detail(Film film);
+  Future<Film> refreshForRecovery(Film film) => detail(film);
   Future<Episode> resolveEpisode(
     Film film,
     PlayLine line,
@@ -111,7 +112,12 @@ class MacCmsProvider extends CatalogProvider {
   @override
   Future<List<Category>> categories() async {
     final d = await _get({'ac': 'list'});
-    return (d['class'] as List? ?? [])
+    final classes = d['class'];
+    if (classes is! List) {
+      throw const FormatException('片源响应缺少分类列表');
+    }
+    return classes
+        .whereType<Map>()
         .where((v) => v['type_name'] != '直播')
         .map(
           (v) => Category(v['type_id'].toString(), v['type_name'].toString()),
@@ -134,8 +140,12 @@ class MacCmsProvider extends CatalogProvider {
     });
     final list = d['list'];
     if (list is! List) throw const FormatException('片源响应缺少影片列表');
+    if (list.isNotEmpty && !list.any((v) => v is Map)) {
+      throw const FormatException('影片条目格式异常');
+    }
     return CatalogPage(
       list
+          .whereType<Map>()
           .where((v) => v['type_name'] != '直播')
           .map((e) => parseFilm(Map<String, dynamic>.from(e), config.headers))
           .toList(),

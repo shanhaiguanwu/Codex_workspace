@@ -72,11 +72,10 @@ void main() {
           home: Scaffold(body: BrowsePage(app: app)),
         ),
       );
-      await until(
-        () =>
-            requests.isNotEmpty &&
-            find.byType(CircularProgressIndicator).evaluate().isEmpty,
-      );
+      // 首次响应刻意为空，只有下拉刷新后才会出现影片卡片。
+      await until(() => find.text('这个分类暂时没有影片').evaluate().isNotEmpty);
+      expect(requests, [1]);
+      expect(find.byType(FilmTile), findsNothing);
       expect(find.text('服务端刚上新的影片'), findsNothing);
       updated = true;
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));

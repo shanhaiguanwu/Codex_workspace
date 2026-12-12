@@ -35,7 +35,7 @@ class MainActivity : FlutterActivity() {
     "volume" -> { val audio=getSystemService(AUDIO_SERVICE) as AudioManager; val v=(call.argument<Number>("value")?.toFloat()?:0.5f).coerceIn(0f,1f); audio.setStreamVolume(AudioManager.STREAM_MUSIC,(v*audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).toInt(),0); result.success(null) }
     "multicast" -> { if(call.argument<Boolean>("enabled")==true) { if(lock==null) lock=(applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createMulticastLock("qingying-dlna").apply { setReferenceCounted(false) }; if(lock?.isHeld==false) lock?.acquire() } else if(lock?.isHeld==true) lock?.release(); result.success(null) }
     "downloadList" -> result.success(DownloadService.tasks(this))
-    "downloadEnqueue" -> { val title=call.argument<String>("title")?:"视频"; val url=call.argument<String>("url")?:""; val headers=call.argument<Map<String,String>>("headers")?:emptyMap(); DownloadService.enqueue(this,title,url,JSONObject(headers)); result.success(null) }
+    "downloadEnqueue" -> { val title=call.argument<String>("title")?:"视频"; val url=call.argument<String>("url")?:""; val headers=call.argument<Map<String,String>>("headers")?:emptyMap(); DownloadService.enqueue(this,title,url,JSONObject(headers),call.argument<String>("playlist")); result.success(null) }
     "downloadAction" -> { DownloadService.command(this,call.argument<String>("action")?:"",call.argument<String>("id")?:""); result.success(null) }
     else -> result.notImplemented()
    }} catch(e:Exception) { result.error("platform",e.message,null) }

@@ -3,36 +3,112 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:path_provider/path_provider.dart';
-import 'package:sqflite/sqflite.dart' as sqflite;
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../domain/models.dart';
+import 'direct_catalog.dart';
+import 'original_catalog.dart';
 
 class LibraryStore extends ChangeNotifier {
   final Database db;
   LibraryStore(this.db);
-  static Future<LibraryStore> open() async {
-    if (Platform.isWindows) sqfliteFfiInit();
-    final factory = Platform.isWindows
-        ? databaseFactoryFfi
-        : sqflite.databaseFactory;
-    final directory = Platform.isWindows
-        ? (await getApplicationSupportDirectory()).path
-        : await factory.getDatabasesPath();
-    final db = await factory.openDatabase(
-      p.join(directory, 'qingying.db'),
-      options: OpenDatabaseOptions(
-        version: 1,
-        onCreate: (db, v) async {
-          await db.execute(
-            'CREATE TABLE favorites (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, updated INTEGER NOT NULL)',
-          );
-          await db.execute(
-            'CREATE TABLE history (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, line INTEGER NOT NULL, episode INTEGER NOT NULL, position INTEGER NOT NULL, duration INTEGER NOT NULL, updated INTEGER NOT NULL)',
-          );
-        },
-      ),
+  static Future<LibraryStore> open({String? databasePath}) async {
+    if (Platform.isWindows) {
+      ffi.sqfliteFfiInit();
+      databaseFactory = ffi.databaseFactoryFfi;
+    }
+    final db = await openDatabase(
+      databasePath ??
+          p.join(
+            Platform.isWindows
+                ? (await getApplicationSupportDirectory()).path
+                : await getDatabasesPath(),
+            'qingying.db',
+          ),
+      version: 3,
+      onCreate: (db, v) async {
+        await db.execute(
+          'CREATE TABLE favorites (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, updated INTEGER NOT NULL)',
+        );
+        await db.execute(
+          'CREATE TABLE history (key TEXT PRIMARY KEY, source TEXT NOT NULL, film TEXT NOT NULL, line INTEGER NOT NULL, episode INTEGER NOT NULL, position INTEGER NOT NULL, duration INTEGER NOT NULL, updated INTEGER NOT NULL)',
+        );
+      },
+      onUpgrade: (db, from, _) async {
+        if (from < 2) {
+          final oldSource =
+              '${originalSource.kind}:$legacyOriginalSourceEndpoint';
+          final newSource = originalSource.identity;
+          final suffixStart = oldSource.length + 1;
+          for (final table in ['history', 'favorites']) {
+            // When both versions have a record, keep the most recently updated one.
+            await db.execute(
+              '''
+              UPDATE OR REPLACE $table
+              SET key = ? || substr(key, ?), source = ?
+              WHERE source = ? AND NOT EXISTS (
+                SELECT 1 FROM $table AS current
+                WHERE current.key = ? || substr($table.key, ?)
+                  AND current.updated >= $table.updated
+              )
+              ''',
+              [
+                newSource,
+                suffixStart,
+                newSource,
+                oldSource,
+                newSource,
+                suffixStart,
+              ],
+            );
+            await db.delete(table, where: 'source = ?', whereArgs: [oldSource]);
+          }
+        }
+        if (from < 3) {
+          // Keep the original records intact. Copy only episode labels for
+          // matching, never old playback URLs, parser settings or headers.
+          final source = directSource.identity;
+          for (final table in ['history', 'favorites']) {
+            final rows = await db.query(
+              table,
+              where: 'source = ?',
+              whereArgs: [originalSource.identity],
+              orderBy: 'updated DESC',
+            );
+            for (final row in rows) {
+              Film film;
+              try {
+                film = Film.fromJson(jsonDecode(row['film'] as String));
+              } on FormatException {
+                continue;
+              } on TypeError {
+                continue;
+              }
+              if (!film.id.startsWith('local:')) {
+                film = Film.fromJson({
+                  ...film.toJson(),
+                  'id': directId(film),
+                  'metadata': {},
+                  'lines': [
+                    for (final line in film.lines)
+                      PlayLine(line.name, [
+                        for (final e in line.episodes) Episode(e.name, ''),
+                      ]).toJson(),
+                  ],
+                });
+              }
+              await db.insert(table, {
+                ...row,
+                'source': source,
+                'key': '$source::${film.id}',
+                'film': film.encode(),
+              }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            }
+          }
+        }
+      },
     );
     return LibraryStore(db);
   }

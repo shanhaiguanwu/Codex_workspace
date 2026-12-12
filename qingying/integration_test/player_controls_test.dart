@@ -55,7 +55,7 @@ void main() {
 
   Finder getSurface() => find.byKey(const ValueKey('player-gesture-surface'));
   Future<void> showControls(WidgetTester tester) async {
-    if (find.byTooltip('画面比例').evaluate().isEmpty &&
+    if (find.byKey(const ValueKey('player-progress')).evaluate().isEmpty &&
         find.byTooltip('解锁触控').evaluate().isEmpty) {
       final box = tester.getRect(getSurface());
       await tester.tapAt(
@@ -129,6 +129,8 @@ void main() {
     expect(find.text('视频暂时无法继续播放，请重试续播或切换线路。'), findsNothing);
 
     await showControls(tester);
+    await click(tester, find.byTooltip('全屏播放'));
+    await until(tester, () => find.byTooltip('退出全屏播放').evaluate().isNotEmpty);
     await click(tester, find.byTooltip('播放器倍速'));
     await click(tester, find.widgetWithText(PopupMenuItem<double>, '1.5×'));
     await until(tester, () => player.state.rate == 1.5);
@@ -193,6 +195,9 @@ void main() {
       find.widgetWithText(PopupMenuItem<VideoFitMode>, '4:3'),
     );
     expect(tester.widget<Video>(find.byType(Video).first).aspectRatio, 4 / 3);
+    await click(tester, find.byTooltip('退出全屏播放'));
+    await until(tester, () => find.byTooltip('全屏播放').evaluate().isNotEmpty);
+    expect(tester.widget<Video>(find.byType(Video).first).aspectRatio, 4 / 3);
     await click(tester, find.byTooltip('全屏播放'));
     await until(tester, () => find.byTooltip('退出全屏播放').evaluate().isNotEmpty);
     expect(tester.widget<Video>(find.byType(Video).first).aspectRatio, 4 / 3);
@@ -213,9 +218,8 @@ void main() {
 
     await player.seek(const Duration(seconds: 12));
     await tester.pump(const Duration(milliseconds: 500));
-    await click(tester, find.byTooltip('选集 / 切换线路'));
+    await click(tester, find.byTooltip('切换播放源'));
     await click(tester, find.text('线路二').hitTestable().last);
-    await click(tester, find.widgetWithText(FilledButton, '切换线路并续播'));
     await until(
       tester,
       () =>
@@ -224,7 +228,7 @@ void main() {
           player.state.position.inSeconds >= 11,
     );
     await showControls(tester);
-    await click(tester, find.byTooltip('选集 / 切换线路'));
+    await click(tester, find.byTooltip('选集'));
     await click(tester, find.text('第二集').hitTestable().last);
     await until(
       tester,
@@ -234,6 +238,7 @@ void main() {
           player.state.position.inMilliseconds > 500,
     );
     await showControls(tester);
+    await click(tester, find.byTooltip('选集'));
     await click(tester, find.byTooltip('上一集'));
     await until(
       tester,
@@ -298,20 +303,11 @@ void main() {
         .player;
     await until(tester, () => player.state.position.inMilliseconds > 1500);
     final before = player.state.position;
+    await click(tester, find.byKey(const ValueKey('current-source')));
     await click(tester, find.widgetWithText(ChoiceChip, '失败线路'));
     await until(tester, () => find.text('切换失败，已保留原线路').evaluate().isNotEmpty);
-    expect(
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '可用线路'))
-          .selected,
-      true,
-    );
-    expect(
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '失败线路'))
-          .selected,
-      false,
-    );
+    expect(find.widgetWithText(TextButton, '可用线路'), findsOneWidget);
+    expect(find.text('失败线路'), findsNothing);
     await until(
       tester,
       () => player.state.position > before + const Duration(seconds: 1),
@@ -353,7 +349,7 @@ void main() {
     );
     await until(
       tester,
-      () => find.text('已找到可播同片资源，已保留集数和进度').evaluate().isNotEmpty,
+      () => find.text('已切换至 可用线路，已保留集数和进度').evaluate().isNotEmpty,
     );
     await until(tester, () => find.byType(Video).evaluate().isNotEmpty);
     final player = tester
@@ -362,12 +358,7 @@ void main() {
         .player;
     await until(tester, () => player.state.position.inSeconds >= 2);
     expect(player.state.playlist.medias.first.uri, contains('fallback=1'));
-    expect(
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '自动找源 · 可用线路'))
-          .selected,
-      true,
-    );
+    expect(find.widgetWithText(TextButton, '可用线路'), findsOneWidget);
     expect(find.text('媒体服务器拒绝播放（HTTP 403），请切换线路'), findsNothing);
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump(const Duration(milliseconds: 500));

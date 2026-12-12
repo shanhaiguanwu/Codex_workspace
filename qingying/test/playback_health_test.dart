@@ -10,6 +10,26 @@ void main() {
     health.reset(const Duration(seconds: 30));
   });
   tearDown(() => health.dispose());
+  test('持续缓冲且无错误日志也能触发换线，暂停和短暂停顿不误判', () {
+    const pos = Duration(seconds: 30);
+    health.observe(pos, buffering: true);
+    now = now.add(const Duration(seconds: 9));
+    health.observe(pos, buffering: false);
+    now = now.add(const Duration(seconds: 5));
+    health.observe(pos, buffering: true);
+    expect(health.failure, isNull);
+    health.pause(true);
+    now = now.add(const Duration(seconds: 20));
+    health.observe(pos, buffering: true);
+    expect(health.failure, isNull);
+    health.pause(false);
+    health.observe(pos, buffering: true);
+    now = now.add(const Duration(seconds: 12));
+    health.observe(pos, buffering: true);
+    expect(health.failure, isNotNull);
+    health.observe(const Duration(seconds: 31));
+    expect(health.failure, isNull);
+  });
   test('TCP 告警后仍持续播放，不显示播放失败', () {
     health.report('tcp: ffurl_read returned 0xffffff99');
     for (var i = 1; i <= 8; i++) {

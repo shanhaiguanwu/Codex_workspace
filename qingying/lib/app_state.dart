@@ -4,13 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/catalog.dart';
+import 'data/direct_catalog.dart';
 import 'data/original_catalog.dart';
+import 'data/original_update.dart';
 import 'data/library_store.dart';
+import 'data/media_probe.dart';
 import 'domain/models.dart';
 import 'domain/social.dart';
 import 'data/social_api.dart';
 import 'platform/native_bridge.dart';
 
+// Keep the existing opt-in build for users who supply all sources themselves.
 const enableOriginalSource = !bool.fromEnvironment('PUBLIC_BUILD');
 
 class AppState extends ChangeNotifier {
@@ -18,17 +22,20 @@ class AppState extends ChangeNotifier {
   final LibraryStore library;
   late CatalogProvider provider;
   SourceConfig? source;
-  bool dark = true;
+  bool dark = false;
   bool autoNext = true;
   bool danmakuEnabled = false;
+  bool get autoUpdateSource => prefs.getBool('autoUpdateSource') ?? true;
+  bool get filterAds => prefs.getBool('filterAds') ?? true;
   AccountSession? session;
-  bool get hasAccount => session != null && session!.sourceId == sourceId;
-  SocialApi? get social => enableOriginalSource && provider is OriginalProvider
+  bool get hasAccount =>
+      provider is OriginalProvider && session?.sourceId == sourceId;
+  SocialApi? get social => provider is OriginalProvider
       ? SocialApi(provider as OriginalProvider)
       : null;
   int skipIntro = 0, skipOutro = 0;
   AppState(this.prefs, this.library) {
-    dark = prefs.getBool('dark') ?? true;
+    dark = prefs.getBool('dark') ?? false;
     autoNext = prefs.getBool('autoNext') ?? true;
     danmakuEnabled = prefs.getBool('danmaku') ?? false;
     skipIntro = prefs.getInt('skipIntro') ?? 0;
@@ -39,39 +46,86 @@ class AppState extends ChangeNotifier {
         source = SourceConfig.fromJson(jsonDecode(saved));
       } catch (_) {}
     }
-    if (enableOriginalSource) {
-      source ??= originalSource;
-    } else if (source?.kind == 'original') {
+    if (!enableOriginalSource && source?.kind != 'maccms') {
       source = null;
+      provider = EmptyProvider();
+      return;
     }
-    final configured = source;
-    provider = configured == null
-        ? EmptyProvider()
-        : createProvider(configured);
+    if (source == null ||
+        source!.kind == 'direct' ||
+        source!.identity == originalSource.identity ||
+        (source!.kind == 'original' &&
+            source!.endpoint == legacyOriginalSourceEndpoint)) {
+      source = directSource;
+    }
+    provider = createProvider(source!);
   }
-  CatalogProvider createProvider(SourceConfig value) =>
-      enableOriginalSource && value.kind == 'original'
-      ? OriginalProvider(
-          value,
-          null,
-          () => session?.sourceId == value.identity ? session!.token : '',
-        )
-      : MacCmsProvider(value);
+  CatalogProvider createProvider(SourceConfig value) {
+    if (!enableOriginalSource && value.kind != 'maccms') {
+      throw const FormatException('此构建仅支持自定义片源');
+    }
+    if (value.kind == 'direct') {
+      final disabled =
+          prefs.getStringList('disabledSites')?.toSet() ?? <String>{};
+      if (resourceSites.every((site) => disabled.contains(site.code))) {
+        disabled.clear();
+      }
+      return DirectCatalog(filterAds: () => filterAds, disabled: disabled);
+    }
+    if (value.kind != 'original') return MacCmsProvider(value);
+    final original = OriginalProvider(
+      value,
+      null,
+      () => session?.sourceId == value.identity ? session!.token : '',
+      (episode) => MediaProbe.check(episode, filterAds: filterAds),
+    );
+    if (autoUpdateSource) {
+      original.enableUpdates(prefs.getString(OriginalRoute.cacheKey), (route) {
+        if (!identical(provider, original)) return;
+        if (route == null) {
+          prefs.remove(OriginalRoute.cacheKey);
+        } else {
+          prefs.setString(OriginalRoute.cacheKey, route);
+        }
+        notifyListeners();
+      });
+    }
+    return original;
+  }
+
+  Future<void> setAutoUpdateSource(bool enabled) async {
+    await prefs.setBool('autoUpdateSource', enabled);
+    if (!enabled) await prefs.remove(OriginalRoute.cacheKey);
+    provider = createProvider(source!);
+    notifyListeners();
+  }
+
   String get sourceId => provider.config.identity;
+  Future<void> setEnabledSites(Set<String> enabled) async {
+    final disabled = resourceSites
+        .where((s) => !enabled.contains(s.code))
+        .map((s) => s.code)
+        .toList();
+    if (disabled.length == resourceSites.length) {
+      throw const FormatException('请至少启用一个资源站');
+    }
+    await prefs.setStringList('disabledSites', disabled);
+    await setSource(directSource);
+  }
+
   bool allowsFilm(Film film) =>
       film.genre != '直播' &&
       !film.lines.any((line) => line.metadata['code'] == 'dsxzb') &&
-      (!enableOriginalSource ||
-          provider is! OriginalProvider ||
-          film.typeId != '58');
+      (provider is! OriginalProvider || film.typeId != '58');
   Future<void> setSource(SourceConfig value) async {
-    source = value;
     provider = createProvider(value);
+    source = value;
     await prefs.setString('source', jsonEncode(value.toJson()));
     notifyListeners();
   }
 
   Future<void> restoreSession() async {
+    if (provider is! OriginalProvider) return;
     final saved = await NativeBridge.readSession();
     if (saved != null) {
       try {
@@ -123,12 +177,14 @@ class AppState extends ChangeNotifier {
     bool? darkMode,
     bool? next,
     bool? danmaku,
+    bool? adFilter,
     int? intro,
     int? outro,
   }) async {
     dark = darkMode ?? dark;
     autoNext = next ?? autoNext;
     danmakuEnabled = danmaku ?? danmakuEnabled;
+    if (adFilter != null) await prefs.setBool('filterAds', adFilter);
     skipIntro = intro ?? skipIntro;
     skipOutro = outro ?? skipOutro;
     await prefs.setBool('dark', dark);

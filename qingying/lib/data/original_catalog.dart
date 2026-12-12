@@ -1,17 +1,25 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 
 import '../domain/models.dart';
 import 'catalog.dart';
 import 'original_protocol.dart';
+import 'original_update.dart';
 import 'media_probe.dart';
 
+const legacyOriginalSourceEndpoint = 'http://app2.dsx.ac/ndsx.php/v7/logs';
 const originalSource = SourceConfig(
   name: '原 APK 片源',
-  endpoint: 'http://app2.dsx.ac/ndsx.php/v7/logs',
+  endpoint: OriginalRoute.endpoint,
   kind: 'original',
 );
+
+class _RouteFailure extends FormatException {
+  const _RouteFailure(super.message);
+}
 
 class OriginalProvider extends CatalogProvider {
   @override
@@ -32,41 +40,252 @@ class OriginalProvider extends CatalogProvider {
                receiveTimeout: const Duration(seconds: 25),
              ),
            );
-  static const _sign = String.fromEnvironment('ORIGINAL_SIGN_MD5');
-  static const _length = int.fromEnvironment('ORIGINAL_APK_LENGTH');
   static const _apkPath = '/data/app/app.qingying.qingying/base.apk';
+  static const _catalogMethods = {
+    'nav',
+    'index_recommend',
+    'search',
+    'rank_video_list',
+    'video_list',
+    'video_detail',
+    'secret_parse_api_url',
+  };
+  OriginalRoute _route = OriginalRoute.bundled;
+  Future<bool>? _checking;
+  DateTime? _lastCheck;
+  void Function(String?)? _saveRoute;
+  bool get updated => _route != OriginalRoute.bundled;
+  String get version => _route.version;
+  int _manualRevision = 0;
+  int get manualRevision => _manualRevision;
+  String? updateStatus;
+  String? lastRecoveryError;
+  bool get checking => _checking != null;
+
+  void enableUpdates(String? cached, void Function(String?) save) {
+    if (config.identity != originalSource.identity) return;
+    _saveRoute = save;
+    _route = OriginalRoute.restore(cached) ?? OriginalRoute.bundled;
+  }
+
+  static bool _recoverable(Object error) {
+    if (error is _RouteFailure) return true;
+    if (error is! DioException) return false;
+    final status = error.response?.statusCode;
+    return error.error is IOException ||
+        error.type == DioExceptionType.connectionError ||
+        error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.receiveTimeout ||
+        error.type == DioExceptionType.sendTimeout ||
+        status == 404 ||
+        status == 410 ||
+        (status != null && status >= 500);
+  }
+
+  Future<bool> checkUpdate({String? json}) {
+    if (_saveRoute == null || checking) return Future.value(false);
+    return _recover(_route, manual: true, json: json);
+  }
+
+  Future<bool> _recover(
+    OriginalRoute failed, {
+    bool manual = false,
+    String? json,
+  }) {
+    if (_route != failed) return Future.value(true);
+    if (_checking != null) return _checking!;
+    final now = DateTime.now();
+    if (!manual &&
+        _lastCheck != null &&
+        now.difference(_lastCheck!) < const Duration(minutes: 5)) {
+      return Future.value(false);
+    }
+    if (!manual) _lastCheck = now;
+    lastRecoveryError = null;
+    updateStatus = null;
+    return _checking = _check(failed, manual: manual, json: json)
+        .then((ok) {
+          if (!ok && !manual) lastRecoveryError = updateStatus;
+          return ok;
+        })
+        .whenComplete(() => _checking = null);
+  }
+
+  Future<bool> _probe(OriginalRoute next, CancelToken cancel) async {
+    try {
+      final nav = (await _post(next, 'nav', const {}, cancel: cancel))['data'];
+      if (nav is! List ||
+          !nav.whereType<Map>().any(
+            (v) =>
+                v['type_name'] is String &&
+                v['type_name'] != '直播' &&
+                v['type_id'].toString() != '58' &&
+                int.tryParse('${v['type_id']}') != null,
+          )) {
+        return false;
+      }
+      final home = await _post(
+        next,
+        'index_recommend',
+        const {},
+        cancel: cancel,
+      );
+      final groups = home['data']['videos'] as List;
+      final ids = groups
+          .whereType<Map>()
+          .where((g) => g['vlist'] is List && g['type_id'].toString() != '58')
+          .expand((g) => (g['vlist'] as List).whereType<Map>())
+          .where(
+            (v) =>
+                !_live(v) &&
+                v['vod_name'] is String &&
+                int.tryParse('${v['vod_id']}') != null,
+          )
+          .map((v) => int.parse('${v['vod_id']}'))
+          .where((id) => id > 0)
+          .toSet()
+          .take(3);
+      for (final id in ids) {
+        if (cancel.isCancelled) return false;
+        try {
+          final detail = await _post(next, 'video_detail', {
+            'id': id,
+          }, cancel: cancel);
+          final info = detail['data']?['vod_info'];
+          if (info is Map<String, dynamic> &&
+              info['vod_id'].toString() == '$id' &&
+              !_live(info) &&
+              parseDetail(info).playable &&
+              !cancel.isCancelled) {
+            return true;
+          }
+        } on _RouteFailure {
+          return false;
+        } on FormatException {
+          continue;
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _check(
+    OriginalRoute failed, {
+    required bool manual,
+    String? json,
+  }) async {
+    final cancel = CancelToken();
+    final timer = Timer(const Duration(seconds: 12), () => cancel.cancel());
+    try {
+      // A cached endpoint may be gone while the bundled one has recovered.
+      if (!manual && updated && await _probe(OriginalRoute.bundled, cancel)) {
+        _route = OriginalRoute.bundled;
+        updateStatus = '已恢复内置片源 $version';
+        _saveRoute!(null);
+        return true;
+      }
+      final routes = json == null
+          ? await failed.discover(client, cancel)
+          : failed.candidates(json);
+      if (routes.isEmpty) {
+        updateStatus = '没有比当前 $version 更新的兼容 V7 配置';
+        return false;
+      }
+      for (final next in routes) {
+        if (cancel.isCancelled) break;
+        if (!await _probe(next, cancel)) continue;
+        _route = next;
+        if (manual) _manualRevision++;
+        updateStatus = '已验证并切换至 $version';
+        _saveRoute!(next.encoded);
+        return true;
+      }
+      updateStatus = cancel.isCancelled
+          ? '验证超时，已保留原配置'
+          : '候选接口未通过分类、首页或详情验证，已保留原配置';
+      return false;
+    } on FormatException {
+      updateStatus = '配置格式不正确，请检查 V7 JSON';
+      return false;
+    } catch (_) {
+      // Preserve the original error if discovery fails.
+      updateStatus = '无法读取更新目录，已保留原配置';
+      return false;
+    } finally {
+      timer.cancel();
+    }
+  }
 
   Future<Map<String, dynamic>> request(
     String method, [
     Map<String, dynamic> data = const {},
   ]) async {
+    // Login, account, social and sync requests always stay on the configured host.
+    if (_saveRoute == null || !_catalogMethods.contains(method)) {
+      return _post(OriginalRoute.bundled, method, data);
+    }
+    final current = _route;
+    try {
+      final result = await _post(current, method, data);
+      if (method == 'index_recommend') lastRecoveryError = null;
+      return result;
+    } catch (error) {
+      if (!_recoverable(error) || !await _recover(current)) rethrow;
+      return _post(_route, method, data);
+    }
+  }
+
+  Future<Map<String, dynamic>> _post(
+    OriginalRoute route,
+    String method,
+    Map<String, dynamic> data, {
+    CancelToken? cancel,
+  }) async {
+    final bundled = route == OriginalRoute.bundled;
     final r = await client.post<String>(
-      config.endpoint,
-      data: OriginalProtocol.encode(method, {
+      bundled ? config.endpoint : route.url,
+      cancelToken: cancel,
+      data: route.protocol.encodeRequest(method, {
         ...data,
-        'token': tokenLookup?.call() ?? '',
+        if (method == 'video_detail') ...{
+          'sign_md5': route.sign,
+          'apk_path': _apkPath,
+          'apk_length': route.length,
+        },
+        'token': bundled && cancel == null ? tokenLookup?.call() ?? '' : '',
       }),
       options: Options(
+        followRedirects: false,
+        connectTimeout: cancel == null ? null : const Duration(seconds: 3),
+        receiveTimeout: cancel == null ? null : const Duration(seconds: 4),
         responseType: ResponseType.plain,
         contentType: 'text/plain',
         headers: {
-          'user-agent': 'Dart/3.11 (dart:io)',
-          'version': '4.0.0',
-          'version-number': '4000',
-          'pk-id': OriginalProtocol.packageId,
-          'build-time': OriginalProtocol.buildTime,
-          'platform': 'android',
-          'platform-version': 'CP21.260306.017.A1 dev-keys',
-          ...config.headers,
+          ...route.headers,
+          if (bundled && cancel == null) ...config.headers,
         },
       ),
     );
-    final d = OriginalProtocol.decode(r.data ?? '');
+    final Map<String, dynamic> d;
+    try {
+      d = route.protocol.decodeResponse(r.data ?? '');
+    } on FormatException catch (e) {
+      throw _RouteFailure(e.message);
+    } on ArgumentError {
+      throw const _RouteFailure('片源响应解密失败');
+    }
     if (d['code'].toString() != '1') {
       if (['666', '999'].contains(d['code'].toString())) {
-        throw const FormatException('原片源客户端校验失败，请检查适配配置');
+        throw const _RouteFailure('原片源客户端校验失败，请检查适配配置');
       }
       throw FormatException(cleanHtml((d['msg'] ?? '片源请求失败').toString()));
+    }
+    if (method == 'nav' && d['data'] is! List ||
+        method == 'index_recommend' &&
+            (d['data'] is! Map || d['data']['videos'] is! List)) {
+      throw const _RouteFailure('片源返回的目录格式已变化');
     }
     return d;
   }
@@ -185,15 +404,10 @@ class OriginalProvider extends CatalogProvider {
   @override
   Future<Film> detail(Film f) async {
     if (f.typeId == '58') throw const FormatException('直播已移除，请选择点播影片');
-    if (_sign.isEmpty || _length <= 0) {
+    if (_route.sign.isEmpty || _route.length <= 0) {
       throw const FormatException('此构建尚未配置原 APK 适配参数');
     }
-    final d = await request('video_detail', {
-      'id': int.parse(f.id),
-      'sign_md5': _sign,
-      'apk_path': _apkPath,
-      'apk_length': _length,
-    });
+    final d = await request('video_detail', {'id': int.parse(f.id)});
     final v = d['data']?['vod_info'];
     if (v is! Map) throw const FormatException('影片详情不存在');
     if (_live(v)) throw const FormatException('直播已移除，请选择点播影片');
@@ -284,7 +498,7 @@ class OriginalProvider extends CatalogProvider {
           endpoint.trim() + Uri.encodeComponent(raw),
           options: Options(
             responseType: ResponseType.plain,
-            headers: {'user-agent': 'Dart/3.11 (dart:io)'},
+            headers: {'user-agent': _route.userAgent},
           ),
         );
         final d = OriginalProtocol.decodeParser(r.data ?? '');

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../domain/models.dart';
 import '../domain/social.dart';
 import '../data/social_api.dart';
 import '../data/media_probe.dart';
+import '../data/hls_ads.dart';
 import '../data/source_recovery.dart';
 import 'comments_page.dart';
 import 'account_page.dart';
@@ -18,6 +20,7 @@ import '../platform/native_bridge.dart';
 import '../platform/video_output.dart';
 import '../platform/playback_health.dart';
 import 'player_controls.dart';
+import 'playback_panels.dart';
 import '../platform/dlna.dart';
 import 'common.dart';
 
@@ -40,11 +43,16 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
   late final Player player;
   late final VideoController video;
   final subscriptions = <StreamSubscription>[];
-  Timer? saveTimer, sleepTimer, healthTimer;
+  Timer? saveTimer, sleepTimer, healthTimer, recoveryNoticeTimer;
   final health = PlaybackHealth();
   final presentation = PlaybackPresentation();
   bool suspended = false;
   Episode? currentMedia;
+  PlaylistServer? _playlistServer;
+  CleanPlaylist? get _clean =>
+      currentMedia is CheckedEpisode && _playlistServer != null
+      ? (currentMedia as CheckedEpisode).playlist
+      : null;
   List<DanmakuItem> danmaku = [];
   int danmakuRequest = 0;
   double brightness = 0.5;
@@ -69,7 +77,12 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     NativeBridge.listenToPictureInPicture();
     NativeBridge.pictureInPicture.addListener(_pipChanged);
     film = widget.initial;
-    player = Player(configuration: const PlayerConfiguration(title: '清影'));
+    player = Player(
+      configuration: const PlayerConfiguration(
+        title: '清影',
+        bufferSize: 64 * 1024 * 1024,
+      ),
+    );
     subscriptions.add(
       player.stream.error.listen((value) {
         health.report(value);
@@ -96,7 +109,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
         if (!changing && position > Duration.zero) {
           lastPlaybackPosition = position;
         }
-        health.observe(position, suspended: suspended);
+        _observePlayback(position);
         final duration = player.state.duration;
         final skip = widget.app.skipOutro;
         if (skip > 0 &&
@@ -112,9 +125,23 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _save());
     healthTimer = Timer.periodic(
       const Duration(seconds: 1),
-      (_) => health.observe(player.state.position, suspended: suspended),
+      (_) => _observePlayback(player.state.position),
     );
     _initializeVideo();
+  }
+
+  void _observePlayback(Duration position) {
+    health.observe(
+      position,
+      suspended: suspended,
+      buffering: !widget.local &&
+          !changing &&
+          !findingSource &&
+          openedUrl != null &&
+          player.state.playing &&
+          player.state.buffering &&
+          _hasAlternatives,
+    );
   }
 
   void _healthChanged() {
@@ -162,6 +189,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     final key = _recoveryKey;
     if (!manual && !recoveryAttempts.add(key)) return;
     recoveryAttempts.add(key);
+    recoveryNoticeTimer?.cancel();
     final base = film;
     final originalLine = line, originalEpisode = episode;
     final resume =
@@ -179,56 +207,79 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     });
     RecoveryMedia? recovered;
     try {
-      recovered = await SourceRecovery(provider).run(
-        film: base,
-        line: originalLine,
-        episode: originalEpisode,
-        active: active,
-        progress: (status) {
-          if (active()) setState(() => recoveryStatus = status);
-        },
-        tryPlay: (candidate) async {
-          if (!active()) return false;
-          final added = PlayLine(
-            '自动找源 · ${candidate.line.name}',
-            candidate.line.episodes,
-            {
-              ...candidate.line.metadata,
-              'search_film_id':
-                  candidate.line.metadata['search_film_id'] ??
-                  candidate.film.id,
+      recovered =
+          await SourceRecovery(
+            provider,
+            requestTimeout: provider.config.kind == 'direct'
+                ? const Duration(seconds: 16)
+                : const Duration(seconds: 10),
+            mediaCheck: (ep) =>
+                MediaProbe.check(ep, filterAds: widget.app.filterAds),
+          ).run(
+            film: base,
+            line: originalLine,
+            episode: originalEpisode,
+            active: active,
+            progress: (status) {
+              if (active()) setState(() => recoveryStatus = status);
+            },
+            tryPlay: (candidate) async {
+              if (!active()) return false;
+              final added = PlayLine(
+                '自动找源 · ${candidate.line.name}',
+                candidate.line.episodes,
+                {
+                  ...candidate.line.metadata,
+                  'search_film_id':
+                      candidate.line.metadata['search_film_id'] ??
+                      candidate.film.id,
+                },
+              );
+              final lines = [...base.lines];
+              final existing = provider.config.kind == 'direct'
+                  ? lines.indexWhere(
+                      (l) =>
+                          l.metadata['code'] == candidate.line.metadata['code'],
+                    )
+                  : lines.indexOf(candidate.line);
+              if (existing >= 0) {
+                lines[existing] = candidate.line;
+              } else {
+                lines.add(
+                  provider.config.kind == 'direct' ? candidate.line : added,
+                );
+              }
+              final nextLine = existing >= 0 ? existing : lines.length - 1;
+              setState(() {
+                film = base.withLines(lines);
+                line = nextLine;
+                episode = candidate.episode;
+              });
+              await _open(
+                nextLine,
+                candidate.episode,
+                resume: resume,
+                allowFallback: false,
+                resolved: candidate.media,
+                stillCurrent: active,
+              );
+              if (!active() || openedUrl != candidate.media.url) return false;
+              final start = player.state.position;
+              final end = DateTime.now().add(const Duration(seconds: 7));
+              while (active() && DateTime.now().isBefore(end)) {
+                if (health.failure != null) return false;
+                if (player.state.playing &&
+                    (player.state.width ?? 0) > 0 &&
+                    player.state.duration > Duration.zero &&
+                    player.state.position >
+                        start + const Duration(milliseconds: 500)) {
+                  return true;
+                }
+                await Future<void>.delayed(const Duration(milliseconds: 200));
+              }
+              return false;
             },
           );
-          setState(() {
-            film = base.withLines([...base.lines, added]);
-            line = base.lines.length;
-            episode = candidate.episode;
-          });
-          await _open(
-            base.lines.length,
-            candidate.episode,
-            resume: resume,
-            allowFallback: false,
-            resolved: candidate.media,
-            stillCurrent: active,
-          );
-          if (!active() || openedUrl != candidate.media.url) return false;
-          final start = player.state.position;
-          final end = DateTime.now().add(const Duration(seconds: 7));
-          while (active() && DateTime.now().isBefore(end)) {
-            if (health.failure != null) return false;
-            if (player.state.playing &&
-                (player.state.width ?? 0) > 0 &&
-                player.state.duration > Duration.zero &&
-                player.state.position >
-                    start + const Duration(milliseconds: 500)) {
-              return true;
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 200));
-          }
-          return false;
-        },
-      );
     } catch (_) {
       // Leave an explicit failure state if a provider unexpectedly aborts recovery.
     } finally {
@@ -236,6 +287,8 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
       if (mounted) {
         if (recovered == null) {
           await player.stop();
+          unawaited(_playlistServer?.close());
+          _playlistServer = null;
           if (mounted) {
             setState(() {
               film = base;
@@ -252,26 +305,38 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
         if (mounted) {
           setState(() {
             findingSource = false;
-            if (recovered != null) recoveryStatus = '已找到可播同片资源，已保留集数和进度';
+            if (recovered != null) {
+              recoveryStatus = '已切换至 ${recovered.line.name}，已保留集数和进度';
+            }
           });
-          if (recovered != null) await _save();
+          // Fullscreen has its own route. Notify it when the search ends and
+          // when the success notice expires, even if the controls are hidden.
+          presentation.refresh();
+          if (recovered != null) {
+            recoveryNoticeTimer = Timer(const Duration(seconds: 3), () {
+              if (!mounted) return;
+              setState(() => recoveryStatus = null);
+              presentation.refresh();
+            });
+            await _save();
+          }
         }
       }
     }
   }
 
-  Future<void> _selectLine(int value) async {
-    if (findingSource) return;
-    if (value < 0 ||
-        value >= film.lines.length ||
-        film.lines[value].episodes.isEmpty) {
-      return;
+  // Player controls rebuild often. Match long episode lists once per selection.
+  (Film, int, int)? _checkedSelection;
+  bool _canSwitch = false;
+  bool get _hasAlternatives {
+    final selection = (film, line, episode);
+    if (_checkedSelection != selection) {
+      _checkedSelection = selection;
+      _canSwitch =
+          film.lines.length > 1 &&
+          playbackSources(film, line, episode).length > 1;
     }
-    await _open(
-      value,
-      episode.clamp(0, film.lines[value].episodes.length - 1),
-      resume: player.state.position.inMilliseconds,
-    );
+    return _canSwitch;
   }
 
   Future<void> _initializeVideo() async {
@@ -327,15 +392,29 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
         if (watch != null &&
             watch.line >= 0 &&
             watch.line < watch.film.lines.length) {
-          final matched = recoveryEpisode(
-            watch.film.lines[watch.line],
-            watch.episode,
-            film.lines[l],
-          );
-          e = matched >= 0 ? matched : 0;
+          final previous = watch.film.lines[watch.line];
+          e = recoveryEpisode(previous, watch.episode, film.lines[l]);
+          if (e < 0) {
+            for (var i = 0; i < film.lines.length; i++) {
+              e = recoveryEpisode(previous, watch.episode, film.lines[i]);
+              if (e >= 0) {
+                l = i;
+                break;
+              }
+            }
+          }
+          if (e < 0) {
+            setState(() => recoveryStatus = '未找到上次观看的集数，请手动选集');
+            return;
+          }
         }
         if (e < 0 || e >= film.lines[l].episodes.length) e = 0;
-        await _open(l, e, resume: watch?.positionMs ?? 0);
+        await _open(
+          l,
+          e,
+          resume: watch?.positionMs ?? 0,
+          savedDuration: watch?.durationMs,
+        );
       } else if (!widget.local) {
         await _recoverPlayback(resumeFrom: watch?.positionMs ?? 0);
       }
@@ -371,6 +450,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     int l,
     int e, {
     int resume = 0,
+    int? savedDuration,
     bool allowFallback = true,
     Episode? resolved,
     bool Function()? stillCurrent,
@@ -406,7 +486,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     presentation.refresh();
     final ep = film.lines[l].episodes[e];
     try {
-      final media =
+      final source =
           resolved ??
           (widget.local
               ? ep
@@ -416,26 +496,60 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                   ep,
                 ));
       if (!mounted || (stillCurrent != null && !stillCurrent())) return;
+      final media = await MediaProbe.prepare(
+        source,
+        filterAds: widget.app.filterAds,
+      );
+      if (!mounted || (stillCurrent != null && !stillCurrent())) return;
+      final clean = media is CheckedEpisode && widget.app.filterAds
+          ? media.playlist
+          : null;
+      PlaylistServer? nextServer;
+      if (clean != null) {
+        try {
+          nextServer = await PlaylistServer.open(clean);
+        } on IOException {
+          // If loopback is unavailable, keep the original remote playback path.
+        }
+      }
+      if (!mounted || (stillCurrent != null && !stillCurrent())) {
+        await nextServer?.close();
+        return;
+      }
+      final previousServer = _playlistServer;
+      _playlistServer = nextServer;
       currentMedia = media;
       openedUrl = media.url;
-      final start = resume > 0 ? resume : widget.app.skipIntro * 1000;
+      var start = resume > 0 ? resume : widget.app.skipIntro * 1000;
+      if (clean != null &&
+          nextServer != null &&
+          resume > 0 &&
+          savedDuration != null &&
+          (savedDuration - clean.originalMs).abs() <
+              (clean.removedMs ~/ 2).clamp(0, 2000)) {
+        start = clean.fromOriginal(resume);
+      }
       lastPlaybackPosition = Duration(milliseconds: start);
       handedToPlayer = true;
-      await player.open(
-        Media(
-          media.url,
-          httpHeaders: media.headers,
-          start: start > 0 ? Duration(milliseconds: start) : null,
-        ),
-        play: resolved == null,
-      );
+      try {
+        await player.open(
+          Media(
+            nextServer?.url ?? media.url,
+            httpHeaders: media.headers,
+            start: start > 0 ? Duration(milliseconds: start) : null,
+          ),
+          play: resolved == null,
+        );
+      } finally {
+        unawaited(previousServer?.close());
+      }
       if (!mounted || (stillCurrent != null && !stillCurrent())) return;
       await player.setRate(rate);
       await player.play();
       if (widget.app.danmakuEnabled) unawaited(_loadDanmaku());
     } catch (err) {
       if (mounted) {
-        if (!handedToPlayer && previous.$4 != null) {
+        if (!handedToPlayer && previous.$4 != null && l != previous.$1) {
           setState(() {
             line = previous.$1;
             episode = previous.$2;
@@ -461,7 +575,10 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
       }
     } finally {
       changing = false;
-      if (mounted) presentation.refresh();
+      if (mounted) {
+        setState(() {});
+        presentation.refresh();
+      }
     }
     if (allowFallback && mounted && (needsRecovery || health.failure != null)) {
       await _recoverPlayback(resumeFrom: resume);
@@ -482,34 +599,35 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     saveTimer?.cancel();
     sleepTimer?.cancel();
     healthTimer?.cancel();
+    recoveryNoticeTimer?.cancel();
     _save();
     for (final s in subscriptions) {
       s.cancel();
     }
     player.dispose();
+    unawaited(_playlistServer?.close());
     health.dispose();
     presentation.dispose();
-    if (!NativeBridge.isWindows) {
-      NativeBridge.invoke<void>('brightnessReset').catchError((Object _) {});
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    }
+    NativeBridge.invoke<void>('brightnessReset').catchError((Object _) {});
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
   Future<void> _full() async {
-    if (presentation.locked) return;
+    if (presentation.locked || fullscreen) return;
+    final closed = Completer<void>();
+    _fullscreenClosed = closed;
     setState(() => fullscreen = true);
-    if (NativeBridge.isWindows) {
-      await defaultEnterNativeFullscreen();
-    } else {
+    try {
+      if (Platform.isWindows) {
+        await NativeBridge.invoke<void>('fullscreen', {'value': true});
+      }
       await SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
       ]);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    }
-    try {
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -526,116 +644,54 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
         ),
       );
     } finally {
-      if (NativeBridge.isWindows) {
-        await defaultExitNativeFullscreen();
-      } else {
+      try {
         await SystemChrome.setPreferredOrientations([
           DeviceOrientation.portraitUp,
         ]);
         await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        if (Platform.isWindows) {
+          await NativeBridge.invoke<void>('fullscreen', {'value': false});
+        }
+      } finally {
+        if (mounted) setState(() => fullscreen = false);
+        closed.complete();
       }
-      if (mounted) setState(() => fullscreen = false);
     }
   }
 
-  Future<void> _choosePlayback() async {
+  Completer<void>? _fullscreenClosed;
+
+  Future<void> _choosePlayback({bool chooseSource = false}) async {
     if (findingSource) return;
     if (presentation.locked || changing || !film.playable) return;
-    var selectedLine = line;
-    var reverse = false;
-    final selected = await showModalBottomSheet<(int, int, bool)>(
+    final before = (film, line, episode);
+    final selected = await showPlaybackPicker(
       context: context,
-      isScrollControlled: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) {
-          final episodes = film.lines[selectedLine].episodes;
-          final indices = List.generate(episodes.length, (i) => i);
-          if (reverse) indices.setAll(0, indices.reversed.toList());
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * .78,
-              child: Column(
-                children: [
-                  ListTile(
-                    title: const Text('选集 / 切换线路'),
-                    trailing: TextButton(
-                      onPressed: () => update(() => reverse = !reverse),
-                      child: Text(reverse ? '倒序' : '正序'),
-                    ),
-                  ),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: List.generate(
-                        film.lines.length,
-                        (i) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(film.lines[i].name),
-                            selected: selectedLine == i,
-                            onSelected: film.lines[i].episodes.isEmpty
-                                ? null
-                                : (_) => update(() => selectedLine = i),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: FilledButton(
-                      onPressed: episodes.isEmpty
-                          ? null
-                          : () => Navigator.pop(context, (
-                              selectedLine,
-                              episode.clamp(0, episodes.length - 1),
-                              true,
-                            )),
-                      child: const Text('切换线路并续播'),
-                    ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: indices
-                            .map(
-                              (i) => ChoiceChip(
-                                label: Text(episodes[i].name),
-                                selected: selectedLine == line && i == episode,
-                                onSelected: (_) => Navigator.pop(context, (
-                                  selectedLine,
-                                  i,
-                                  false,
-                                )),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+      film: film,
+      line: line,
+      episode: episode,
+      fullscreen: fullscreen,
+      chooseSource: chooseSource,
     );
-    if (selected != null && mounted) {
-      await _open(
-        selected.$1,
-        selected.$2,
-        resume: selected.$3 ? player.state.position.inMilliseconds : 0,
-      );
+    if (selected != null && mounted && before == (film, line, episode)) {
+      if (selected.$3) {
+        if (selected.$1 == line) return;
+        await _open(
+          selected.$1,
+          selected.$2,
+          resume: player.state.position > Duration.zero
+              ? player.state.position.inMilliseconds
+              : lastPlaybackPosition.inMilliseconds,
+        );
+      } else {
+        await _open(selected.$1, selected.$2);
+      }
     }
   }
 
   bool get supportsSocial => !widget.local && widget.app.social != null;
   Widget _videoView() => AnimatedBuilder(
-    animation: Listenable.merge([presentation, health]),
+    animation: Listenable.merge([presentation, health, widget.app]),
     builder: (context, _) => Stack(
       fit: StackFit.expand,
       children: [
@@ -674,7 +730,17 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
               }
             },
             onChoose: _choosePlayback,
-            onPrevious: episode > 0 ? () => _open(line, episode - 1) : null,
+            onChooseSource: _hasAlternatives
+                ? () => _choosePlayback(chooseSource: true)
+                : null,
+            onPictureInPicture: _pictureInPicture,
+            onSleep: _sleep,
+            onCast: _cast,
+            onSkipSegments: _skipSegments,
+            danmakuEnabled: widget.app.danmakuEnabled,
+            onToggleDanmaku: supportsSocial ? _toggleDanmaku : null,
+            onDanmakuSettings: supportsSocial ? _danmakuSettings : null,
+            onSendDanmaku: supportsSocial ? _sendDanmaku : null,
             onNext:
                 film.playable && episode + 1 < film.lines[line].episodes.length
                 ? _next
@@ -686,11 +752,19 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
           Positioned(
             left: 16,
             right: 16,
-            top: 16,
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Text(recoveryStatus!),
+            top: 64,
+            child: IgnorePointer(
+              child: Center(
+                child: Card(
+                  color: Colors.black87,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      recoveryStatus!,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -701,7 +775,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
           Positioned(
             left: 16,
             right: 16,
-            top: recoveryStatus == null ? 40 : 100,
+            top: recoveryStatus == null ? 64 : 124,
             child: Card(
               color: Colors.black87,
               child: Padding(
@@ -715,10 +789,11 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                       ),
                     ),
                     TextButton(onPressed: _retry, child: const Text('重试续播')),
-                    TextButton(
-                      onPressed: _choosePlayback,
-                      child: const Text('切换线路'),
-                    ),
+                    if (_hasAlternatives)
+                      TextButton(
+                        onPressed: () => _choosePlayback(chooseSource: true),
+                        child: const Text('切换线路'),
+                      ),
                   ],
                 ),
               ),
@@ -746,6 +821,95 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {});
     if (widget.app.danmakuEnabled) await _loadDanmaku(notify: true);
+  }
+
+  Future<void> _danmakuSettings() => showModalBottomSheet<void>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: AnimatedBuilder(
+        animation: widget.app,
+        builder: (context, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(title: Text('弹幕设置')),
+            SwitchListTile(
+              title: const Text('显示弹幕'),
+              value: widget.app.danmakuEnabled,
+              onChanged: (_) => _toggleDanmaku(),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _skipSegments() async {
+    final intro = TextEditingController(text: '${widget.app.skipIntro}');
+    final outro = TextEditingController(text: '${widget.app.skipOutro}');
+    final values = await showSettledDialog<(int, int)>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('跳过片头片尾'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('秒数设为 0 可关闭对应跳过'),
+              TextField(
+                controller: intro,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: '片头时长（0–300 秒）'),
+              ),
+              TextField(
+                controller: outro,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: '片尾时长（0–300 秒）'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final start = int.tryParse(intro.text);
+              final end = int.tryParse(outro.text);
+              if (start != null &&
+                  end != null &&
+                  start >= 0 &&
+                  start <= 300 &&
+                  end >= 0 &&
+                  end <= 300) {
+                Navigator.pop(context, (start, end));
+              }
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    intro.dispose();
+    outro.dispose();
+    if (values != null) {
+      await widget.app.settings(intro: values.$1, outro: values.$2);
+    }
+  }
+
+  Future<void> _pictureInPicture() async {
+    try {
+      if (Platform.isWindows && fullscreen) {
+        final closed = _fullscreenClosed?.future;
+        Navigator.of(context).pop();
+        if (closed != null) await closed;
+        if (!mounted) return;
+      }
+      await NativeBridge.pip();
+    } catch (error) {
+      if (mounted) message(context, readableError(error));
+    }
   }
 
   Future<void> _sendDanmaku() async {
@@ -835,12 +999,19 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
               film.lines[line],
               original,
             );
+      final prepared = await MediaProbe.prepare(
+        ep,
+        filterAds: widget.app.filterAds,
+      );
       await NativeBridge.download(
         '${film.title} · ${ep.name}',
         ep.url,
         ep.headers,
+        playlist: widget.app.filterAds && prepared is CheckedEpisode
+            ? prepared.playlist?.text
+            : null,
       );
-      if (mounted) message(context, '已加入缓存，在“缓存”页面查看进度');
+      if (mounted) message(context, '已加入缓存，可在“片库 → 缓存”查看进度');
     } catch (e) {
       if (mounted) message(context, readableError(e));
     }
@@ -923,7 +1094,25 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
     if (NativeBridge.pictureInPicture.value) {
       return Scaffold(
         backgroundColor: Colors.black,
-        body: SizedBox.expand(child: _videoView()),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            _videoView(),
+            if (Platform.isWindows)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton.filledTonal(
+                  tooltip: '退出小窗',
+                  onPressed: () async {
+                    await NativeBridge.invoke<void>('pipExit');
+                    NativeBridge.pictureInPicture.value = false;
+                  },
+                  icon: const Icon(Icons.open_in_full),
+                ),
+              ),
+          ],
+        ),
       );
     }
     final canPlay = film.playable;
@@ -945,7 +1134,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'sleep', child: Text('定时停止')),
-              if (!NativeBridge.isWindows)
+              if (!Platform.isWindows)
                 const PopupMenuItem(value: 'brightness', child: Text('屏幕亮度')),
             ],
           ),
@@ -960,7 +1149,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
             },
             icon: Icon(
               favorite ? Icons.favorite : Icons.favorite_border,
-              color: favorite ? accent : null,
+              color: favorite ? Theme.of(context).colorScheme.primary : null,
             ),
           ),
         ],
@@ -982,7 +1171,7 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                 child: const Text('重试'),
               ),
             )
-          : ListView(
+          : _MovieLayout(
               padding: const EdgeInsets.only(bottom: 32),
               children: [
                 AspectRatio(
@@ -1001,145 +1190,61 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                         : _videoView(),
                   ),
                 ),
+                if (_clean case final clean?)
+                  _Notice(
+                    text:
+                        '已过滤 ${clean.cuts.length} 段疑似广告，约 ${(clean.removedMs / 1000).round()} 秒',
+                  ),
                 if (recoveryStatus != null)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      recoveryStatus!,
-                      key: const ValueKey('source-recovery-status'),
-                    ),
+                  _Notice(
+                    key: const ValueKey('source-recovery-status'),
+                    text: recoveryStatus!,
                   ),
                 if (playError != null && !findingSource)
                   Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          playError!.startsWith('媒体') ||
-                                  playError!.startsWith('当前版本')
-                              ? playError!
-                              : '视频暂时无法继续播放，请重试续播或切换线路。',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _retry,
-                          child: const Text('重新连接并续播'),
-                        ),
-                        if (!widget.local)
-                          TextButton(
-                            onPressed: changing
-                                ? null
-                                : () => _recoverPlayback(manual: true),
-                            child: const Text('自动搜索同片资源'),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (canPlay)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TextButton.icon(
-                          onPressed: _full,
-                          icon: const Icon(Icons.fullscreen),
-                          label: const Text('全屏'),
-                        ),
-                        if (!NativeBridge.isWindows)
-                          TextButton.icon(
-                            onPressed: () async {
-                              try {
-                                await NativeBridge.pip();
-                              } catch (e) {
-                                if (context.mounted) {
-                                  message(context, readableError(e));
-                                }
-                              }
-                            },
-                            icon: const Icon(Icons.picture_in_picture_alt),
-                            label: const Text('小窗'),
-                          ),
-                        TextButton.icon(
-                          onPressed: _cast,
-                          icon: const Icon(Icons.cast),
-                          label: const Text('投屏'),
-                        ),
-                        if (!NativeBridge.isWindows)
-                          TextButton.icon(
-                            onPressed: _download,
-                            icon: const Icon(Icons.download_outlined),
-                            label: const Text('缓存'),
-                          ),
-                        PopupMenuButton<double>(
-                          tooltip: '播放速度',
-                          initialValue: rate,
-                          onSelected: (v) {
-                            presentation.speed(v);
-                            player.setRate(v);
-                          },
-                          itemBuilder: (_) =>
-                              [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0]
-                                  .map(
-                                    (v) => PopupMenuItem(
-                                      value: v,
-                                      child: Text('$v×'),
-                                    ),
-                                  )
-                                  .toList(),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Text('$rate×'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (supportsSocial)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => CommentsPage(
-                                app: widget.app,
-                                filmId: film.id,
-                                title: film.title,
-                              ),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.errorContainer,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            playError!.startsWith('媒体') ||
+                                    playError!.startsWith('当前版本')
+                                ? playError!
+                                : '视频暂时无法继续播放，请重试续播或切换线路。',
+                            style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onErrorContainer,
                             ),
                           ),
-                          icon: const Icon(Icons.forum_outlined),
-                          label: const Text('影友讨论'),
-                        ),
-                        TextButton.icon(
-                          onPressed: _toggleDanmaku,
-                          icon: Icon(
-                            widget.app.danmakuEnabled
-                                ? Icons.subtitles
-                                : Icons.subtitles_off_outlined,
+                          Wrap(
+                            children: [
+                              TextButton(
+                                onPressed: _retry,
+                                child: const Text('重新连接并续播'),
+                              ),
+                              if (!widget.local)
+                                TextButton(
+                                  onPressed: changing
+                                      ? null
+                                      : () => _recoverPlayback(manual: true),
+                                  child: const Text('自动搜索同片资源'),
+                                ),
+                            ],
                           ),
-                          label: Text(
-                            widget.app.danmakuEnabled ? '关闭弹幕' : '开启弹幕',
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: canPlay ? _sendDanmaku : null,
-                          icon: const Icon(Icons.edit_note),
-                          label: const Text('发弹幕'),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1160,94 +1265,392 @@ class _MoviePageState extends State<MoviePage> with WidgetsBindingObserver {
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                      if (film.actors.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            '主演：${film.actors}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                    ],
+                  ),
+                ),
+                if (canPlay)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
                         ),
-                      if (film.director.isNotEmpty) Text('导演：${film.director}'),
-                      if (film.description.isNotEmpty)
-                        ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          title: const Text('剧情简介'),
+                        child: Row(
                           children: [
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                padding: const EdgeInsets.only(bottom: 16),
-                                child: Text(
-                                  film.description,
-                                  style: const TextStyle(height: 1.6),
+                            Expanded(
+                              child: _Tool(
+                                icon: Icons.fullscreen,
+                                label: '全屏',
+                                onTap: _full,
+                              ),
+                            ),
+                            Expanded(
+                              child: _Tool(
+                                icon: Icons.picture_in_picture_alt,
+                                label: '小窗',
+                                onTap: _pictureInPicture,
+                              ),
+                            ),
+                            Expanded(
+                              child: _Tool(
+                                icon: Icons.cast,
+                                label: '投屏',
+                                onTap: _cast,
+                              ),
+                            ),
+                            Expanded(
+                              child: _Tool(
+                                icon: Icons.download_outlined,
+                                label: '缓存',
+                                onTap: _download,
+                              ),
+                            ),
+                            Expanded(
+                              child: PopupMenuButton<double>(
+                                tooltip: '播放速度',
+                                initialValue: rate,
+                                onSelected: (v) {
+                                  presentation.speed(v);
+                                  player.setRate(v);
+                                },
+                                itemBuilder: (_) =>
+                                    [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0]
+                                        .map(
+                                          (v) => PopupMenuItem(
+                                            value: v,
+                                            child: Text('$v×'),
+                                          ),
+                                        )
+                                        .toList(),
+                                child: _Tool(
+                                  icon: Icons.speed,
+                                  label: '$rate×',
                                 ),
                               ),
                             ),
                           ],
                         ),
-                    ],
-                  ),
-                ),
-                if (canPlay) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Row(
-                      children: [
-                        Text(
-                          '选集',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const Spacer(),
-                        TextButton.icon(
-                          onPressed: () => setState(() => reversed = !reversed),
-                          icon: const Icon(Icons.sort),
-                          label: Text(reversed ? '倒序' : '正序'),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Row(
-                      children: List.generate(
-                        film.lines.length,
-                        (i) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(film.lines[i].name),
-                            selected: line == i,
-                            onSelected: film.lines[i].episodes.isEmpty
-                                ? null
-                                : (_) => _selectLine(i),
-                          ),
+                if (canPlay)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  '选集',
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: _hasAlternatives
+                                        ? TextButton(
+                                            key: const ValueKey(
+                                              'current-source',
+                                            ),
+                                            onPressed: findingSource || changing
+                                                ? null
+                                                : () => _choosePlayback(
+                                                    chooseSource: true,
+                                                  ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    film.lines[line].name,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                const Icon(
+                                                  Icons.expand_more,
+                                                  size: 18,
+                                                ),
+                                              ],
+                                            ),
+                                          )
+                                        : Text(
+                                            film.lines[line].name,
+                                            key: const ValueKey(
+                                              'current-source',
+                                            ),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      setState(() => reversed = !reversed),
+                                  icon: const Icon(Icons.sort, size: 18),
+                                  label: Text(reversed ? '倒序' : '正序'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: indices
+                                  .map(
+                                    (i) => ChoiceChip(
+                                      label: Text(eps[i].name),
+                                      selected: i == episode,
+                                      onSelected: (_) => _open(line, i),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ),
+                if (film.description.isNotEmpty ||
+                    film.actors.isNotEmpty ||
+                    film.director.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: indices
-                          .map(
-                            (i) => ChoiceChip(
-                              label: Text(eps[i].name),
-                              selected: i == episode,
-                              onSelected: (_) => _open(line, i),
-                            ),
-                          )
-                          .toList(),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (film.description.isNotEmpty) ...[
+                              Text(
+                                '剧情简介',
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 8),
+                              _Synopsis(film.description),
+                            ],
+                            if (film.actors.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _Fact('主演', film.actors),
+                            ],
+                            if (film.director.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              _Fact('导演', film.director),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ],
+                if (supportsSocial)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _Tool(
+                                icon: Icons.forum_outlined,
+                                label: '影友讨论',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => CommentsPage(
+                                      app: widget.app,
+                                      filmId: film.id,
+                                      title: film.title,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _Tool(
+                                icon: widget.app.danmakuEnabled
+                                    ? Icons.subtitles
+                                    : Icons.subtitles_off_outlined,
+                                label: widget.app.danmakuEnabled
+                                    ? '关闭弹幕'
+                                    : '开启弹幕',
+                                onTap: _toggleDanmaku,
+                              ),
+                            ),
+                            Expanded(
+                              child: _Tool(
+                                icon: Icons.edit_note,
+                                label: '发弹幕',
+                                onTap: canPlay ? _sendDanmaku : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
     );
   }
+}
+
+class _MovieLayout extends StatelessWidget {
+  final EdgeInsets padding;
+  final List<Widget> children;
+  const _MovieLayout({required this.padding, required this.children});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, size) {
+      if (!Platform.isWindows || size.maxWidth < 1000) {
+        return ListView(padding: padding, children: children);
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 7,
+            child: Container(
+              color: Colors.black,
+              alignment: Alignment.center,
+              child: children.first,
+            ),
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(
+            flex: 3,
+            child: ListView(
+              padding: padding,
+              children: children.skip(1).toList(),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _Notice extends StatelessWidget {
+  final String text;
+  const _Notice({super.key, required this.text});
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: scheme.primary.withValues(alpha: .1),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(color: scheme.primary, fontSize: 13),
+        ),
+      ),
+    );
+  }
+}
+
+class _Tool extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  const _Tool({required this.icon, required this.label, this.onTap});
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(12),
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 22, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            maxLines: 1,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _Synopsis extends StatefulWidget {
+  final String text;
+  const _Synopsis(this.text);
+  @override
+  State<_Synopsis> createState() => _SynopsisState();
+}
+
+class _SynopsisState extends State<_Synopsis> {
+  bool expanded = false;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        widget.text,
+        maxLines: expanded ? null : 3,
+        overflow: expanded ? null : TextOverflow.ellipsis,
+        style: const TextStyle(height: 1.7),
+      ),
+      if (widget.text.length > 60)
+        TextButton(
+          onPressed: () => setState(() => expanded = !expanded),
+          child: Text(expanded ? '收起' : '展开'),
+        ),
+    ],
+  );
+}
+
+class _Fact extends StatelessWidget {
+  final String label, value;
+  const _Fact(this.label, this.value);
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        '$label：',
+        style: TextStyle(
+          fontSize: 13,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      Expanded(
+        child: Text(
+          value,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13),
+        ),
+      ),
+    ],
+  );
 }
 
 class _CastSheet extends StatefulWidget {

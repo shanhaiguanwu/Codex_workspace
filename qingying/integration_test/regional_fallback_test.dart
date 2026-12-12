@@ -93,20 +93,18 @@ void main() {
         tester,
         () => player.state.position.inSeconds >= 12 && player.state.playing,
       );
-      expect(
-        tester
-            .widget<ChoiceChip>(
-              find.widgetWithText(ChoiceChip, '自动找源 · 可用 NBY'),
-            )
-            .selected,
-        true,
-      );
+      expect(find.widgetWithText(TextButton, '可用 NBY'), findsOneWidget);
       await until(
         tester,
-        () => find.text('已找到可播同片资源，已保留集数和进度').evaluate().isNotEmpty,
+        () => find.text('已切换至 可用 NBY，已保留集数和进度').evaluate().isNotEmpty,
       );
       expect(blockedRequests, 1, reason: '不应递归重试受限线路');
       final before = player.state.position;
+      final current = find.byKey(const ValueKey('current-source'));
+      await tester.ensureVisible(current);
+      await tester.pump();
+      await tester.tap(current);
+      await tester.pumpAndSettle();
       final blockedChip = find.widgetWithText(ChoiceChip, '受限线路');
       await tester.ensureVisible(blockedChip);
       await tester.tap(blockedChip);
@@ -115,14 +113,7 @@ void main() {
         tester,
         () => find.text('此线路限制当前地区，已保留原线路').evaluate().isNotEmpty,
       );
-      expect(
-        tester
-            .widget<ChoiceChip>(
-              find.widgetWithText(ChoiceChip, '自动找源 · 可用 NBY'),
-            )
-            .selected,
-        true,
-      );
+      expect(find.widgetWithText(TextButton, '可用 NBY'), findsOneWidget);
       await until(
         tester,
         () => player.state.position > before + const Duration(seconds: 1),

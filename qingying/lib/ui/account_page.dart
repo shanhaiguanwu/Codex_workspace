@@ -204,10 +204,10 @@ class _AccountPageState extends State<AccountPage> {
               padding: const EdgeInsets.all(24),
               children: [
                 if (widget.app.hasAccount) ...[
-                  const Icon(
+                  Icon(
                     Icons.account_circle_outlined,
                     size: 64,
-                    color: accent,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -264,10 +264,10 @@ class _AccountPageState extends State<AccountPage> {
                     child: const Text('退出登录'),
                   ),
                 ] else ...[
-                  const Icon(
+                  Icon(
                     Icons.account_circle_outlined,
                     size: 64,
-                    color: accent,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                   const SizedBox(height: 20),
                   Text(
@@ -314,9 +314,12 @@ class _AccountPageState extends State<AccountPage> {
                     child: Text(register ? '已有账号，去登录' : '没有账号，去注册'),
                   ),
                   const SizedBox(height: 12),
-                  const Text(
+                  Text(
                     '账号由当前片源服务提供。本机只加密保存登录会话，不保存密码。',
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
                   ),
                 ],
                 if (busy) const LinearProgressIndicator(),

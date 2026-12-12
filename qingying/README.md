@@ -8,7 +8,13 @@
 
 ### 当前状态
 
-Android 和 Windows 均有公开安装包。以下原片源能力与验证记录来自 Android 开发版，使用自行准备的本地配置；公开版的内容入口及功能范围见下方。
+Android 第 20 版默认使用多源直连，保留已配置的 MacCMS 接口。可在“我的 → 管理资源站”启停量子、暴风和西瓜，或选择自定义片源。搜索词及用于匹配的片名会发送到启用的站点。下方原片源账号、互动和云同步功能属于历史开发版。
+
+首页、片库和我的三个入口分别提供继续观看与发现、收藏与历史及离线缓存、片源与播放设置。点击选集旁的线路名即可切换同集线路。自动过滤重复地址和缺集线路。
+
+- 搜索和分类并行查询启用的站点，最多等待 7 秒。推荐页优先展示较快的结果。站点收录、连接状态、直连播放组及媒体格式都会影响结果。
+- 点开刚查询的影片时可复用两分钟内的直连信息，历史记录与故障恢复会重新核实地址。播放前并行检查两处 HLS 正片分片。存在同集备选时，连续缓冲 12 秒且进度不动会尝试换线。
+- “我的 → 过滤线路广告”处理部分普通 HLS 点播清单中的标记插播和重复广告段。已压入正片画面的广告、加密清单及多清晰度清单不做剪切。
 
 ### Android 开发版功能
 
@@ -37,10 +43,10 @@ Android 和 Windows 均有公开安装包。以下原片源能力与验证记录
 
 | 平台 | 下载与安装 | 功能范围 |
 | --- | --- | --- |
-| Android 7.0 及以上 | 下载 APK 并安装。[Android 1.0.0 public.10](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-v1.0.0-public.10) | 支持自配 MacCMS、视频直链、本地文件和离线缓存。公开版不包含原片源账号、评论、弹幕或云同步。 |
+| Android 7.0 及以上 | [Android 第 20 版 APK](https://github.com/shanhaiguanwu/Codex_workspace/releases/download/qingying-v1.0.0-20/qingying-1.0.0-20-release.apk) · [发布说明与校验文件](https://github.com/shanhaiguanwu/Codex_workspace/releases/tag/qingying-v1.0.0-20) | 支持多源直连、自配 MacCMS、视频直链、本地文件和离线缓存。旧版可参见 [public.10](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-v1.0.0-public.10)。 |
 | Windows 10/11 x64 | 运行 EXE，或解压安装 ZIP 后运行其中的 EXE。从开始菜单打开清影。[Windows 1.0.0](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases/tag/qingying-windows-v1.0.0) | 支持自配 MacCMS、视频直链、本地文件、收藏、观看历史、倍速和全屏。后台缓存、画中画和屏幕亮度控制由 Android 端提供。 |
 
-两个公开版均从空片源启动。首次打开可添加自己的 MacCMS 接口、输入 HTTP/HTTPS 视频直链或选择本地文件。校验值和第三方组件说明见各平台的 Release。
+第 20 版可直接覆盖同包名、同签名的旧版，请勿先卸载。历史和收藏按片源区分。当前 Windows 安装包和 Android public.10 从空片源启动。
 
 ### Android 日常使用
 
@@ -50,21 +56,19 @@ Android 和 Windows 均有公开安装包。以下原片源能力与验证记录
 
 ### Android 环境与构建命令
 
-公开 APK 在 `qingying/` 目录先执行 `flutter pub get`，然后执行 `flutter build apk --release --dart-define=PUBLIC_BUILD=true`。准备正式分发时，按下方签名说明配置发布证书。
-
-如需构建带原片源适配的 Android 开发版，在 `qingying/` 项目目录中执行以下命令；`/path/to/base.apk` 请替换为本地原 APK 路径。
+在 `qingying/` 目录执行以下命令。默认构建和发布的 APK 使用多源直连。若需要仅由用户配置片源的版本，构建时追加 `--dart-define=PUBLIC_BUILD=true`。准备正式分发时请按下方说明配置发布证书。
 
 本地验证环境：Flutter 3.47.7 / Dart 3.13.5、JDK 21、Android SDK。最低 Android API 24。
 
     flutter pub get
-    python verification/prepare-original.py /path/to/base.apk
     flutter analyze
     flutter test
-    flutter build apk --release --dart-define-from-file=.local/original-defines.json
+    flutter test --dart-define=PUBLIC_BUILD=true test/public_build_test.dart
+    flutter build apk --release
 
 ### 原片源本地配置
 
-原片源适配针对用户提供的 4.0.0 APK。准备脚本只在本地读取并校验 APK 指纹，生成被 Git 忽略的 .local/original-defines.json；其中含原客户端内置解析材料，请勿上传或粘贴到公开日志。不运行准备脚本也能构建，但原片源详情/解析不可用，兼容 MacCMS 和本地视频不受影响。
+旧版适配代码和测试仍保留。第 20 版未打包原客户端的本地解析材料，设置中没有大师兄加密接口入口。请勿将本地配置、签名文件或凭证上传仓库。
 
 ### Android 构建产物与签名
 
@@ -108,7 +112,7 @@ flutter test --no-pub -d windows --dart-define=PUBLIC_BUILD=true "--dart-define=
 
 ## 测试验证
 
-以下为已有验证记录及复验入口，本次文档整理未重新执行这些测试。
+第 20 版验证包括默认构建测试、独立的空片源配置测试，以及慢站搜索、分片并行探测、持续缓冲和历史记录回归。下方保留历史版本的验证范围。
 
 ### 单元、界面与集成测试
 
@@ -131,7 +135,7 @@ release 安装包另已完成签名验证、安装及冷启动检查，实际加
 
 ### 版本记录与验收文档
 
-最新 dev.9 增加当前接口内的自动同片找源：所有现有线路失败后刷新详情、搜索同片、匹配同集并要求实际解码成功后续播；次数和时间有界。见 [verification/AUTO-SOURCE-dev9.md](verification/AUTO-SOURCE-dev9.md)。
+历史 dev.9 的自动同片找源机制见 [verification/AUTO-SOURCE-dev9.md](verification/AUTO-SOURCE-dev9.md)。
 
 历史 dev.8 已停用 covip，按线路代码兼容旧记录，保留原有下拉刷新与分页，不新增刷新按钮。目录更新方式和本轮播放回归见 [verification/ACCEPTANCE-dev8.md](verification/ACCEPTANCE-dev8.md)。
 

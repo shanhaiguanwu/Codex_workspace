@@ -2,28 +2,30 @@ import '../domain/models.dart';
 import 'catalog.dart';
 import 'media_probe.dart';
 
-String _title(String value) => value.toLowerCase().replaceAll(
+String normalizedTitle(String value) => value.toLowerCase().replaceAll(
   RegExp(r'[\s·•:：,，。.!！?？\-—_（）()《》「」【】\[\]]'),
   '',
 );
 
 Set<String> _people(String value) => value
     .split(RegExp(r'[,，、/|;；]'))
-    .map(_title)
+    .map(normalizedTitle)
     .where((v) => v.isNotEmpty && !['未知', '不详', '暂无'].contains(v))
     .toSet();
 
 /// Deliberately conservative: never drop season numbers or use fuzzy titles.
 bool sameRecoveryFilm(Film original, Film candidate) {
-  if (_title(original.title).isEmpty ||
-      _title(original.title) != _title(candidate.title)) {
+  if (normalizedTitle(original.title).isEmpty ||
+      normalizedTitle(original.title) != normalizedTitle(candidate.title)) {
     return false;
   }
-  if (original.id == candidate.id) return true;
   final yearsKnown =
       RegExp(r'^\d{4}$').hasMatch(original.year) &&
       RegExp(r'^\d{4}$').hasMatch(candidate.year);
   if (yearsKnown && original.year != candidate.year) return false;
+  if (original.id == candidate.id && !original.id.startsWith('vod:')) {
+    return true;
+  }
   bool overlaps(String a, String b) =>
       _people(a).intersection(_people(b)).isNotEmpty;
   for (final pair in [
@@ -42,18 +44,27 @@ bool sameRecoveryFilm(Film original, Film candidate) {
 }
 
 String _episodeKey(String value) {
-  final normalized = _title(value);
+  final normalized = normalizedTitle(value);
   final number = RegExp(
     r'^(?:第|ep)?0*(\d+)(?:集|话|期)?$',
     caseSensitive: false,
   ).firstMatch(normalized);
-  return number == null ? normalized : 'episode:${int.parse(number[1]!)}';
+  return number == null ? normalized : 'episode:${number[1]}';
 }
+
+final _featureLabel = RegExp(
+  r'^(?:正片|播放|高清|超清|蓝光|hd|bd|4k|1080p|720p|hd中字|hd国语|hd高清)$',
+);
 
 int recoveryEpisode(PlayLine original, int index, PlayLine candidate) {
   if (index < 0 || index >= original.episodes.length) return -1;
-  if (original.episodes.length == 1 && candidate.episodes.length == 1) return 0;
   final key = _episodeKey(original.episodes[index].name);
+  if (original.episodes.length == 1 &&
+      candidate.episodes.length == 1 &&
+      _featureLabel.hasMatch(key) &&
+      _featureLabel.hasMatch(_episodeKey(candidate.episodes.single.name))) {
+    return 0;
+  }
   if (key.isEmpty) return -1;
   final matches = [
     for (var i = 0; i < candidate.episodes.length; i++)
@@ -152,7 +163,7 @@ class SourceRecovery {
     if (existing != null || !alive()) return existing;
     progress('现有线路不可用，正在搜索同片资源…');
     try {
-      final refreshed = await limited(provider.detail(film));
+      final refreshed = await limited(provider.refreshForRecovery(film));
       if (sameRecoveryFilm(film, refreshed)) {
         // A fresh parser request can renew an expired media URL even when the
         // catalog token is unchanged. Retry each identity once after refresh.
@@ -170,7 +181,8 @@ class SourceRecovery {
         );
         for (final item in found.items.take(20)) {
           if (!alive() || attempts >= 12 || details >= 4) return null;
-          if (!seen.add(item.id) || _title(item.title) != _title(film.title)) {
+          if (!seen.add(item.id) ||
+              normalizedTitle(item.title) != normalizedTitle(film.title)) {
             continue;
           }
           // Reject known metadata conflicts before requesting detail.

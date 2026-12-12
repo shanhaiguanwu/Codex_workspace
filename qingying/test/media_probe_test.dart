@@ -8,6 +8,7 @@ void main() {
   late HttpServer server;
   late String base;
   final requests = <String>[];
+  int active = 0, peak = 0;
   setUp(() async {
     requests.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -18,6 +19,23 @@ void main() {
         r.response.statusCode = 403;
       } else {
         switch (r.uri.path) {
+          case '/parallel.m3u8':
+            r.response.write(
+              '#EXTM3U\n#EXTINF:10,\na.ts\n#EXTINF:10,\nb.ts\n#EXT-X-ENDLIST\n',
+            );
+          case '/a.ts':
+          case '/b.ts':
+            active++;
+            if (active > peak) peak = active;
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            active--;
+            r.response.add(List.filled(4096, 0x47));
+          case '/marked.m3u8':
+            r.response.write(
+              '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-CUE-OUT:5\n'
+              '#EXTINF:5,\ndenied.ts\n#EXT-X-CUE-IN\n'
+              '#EXTINF:10,\nmedia/first.ts\n#EXTINF:10,\nmedia/second.ts\n#EXT-X-ENDLIST\n',
+            );
           case '/master.m3u8':
             r.response.write(
               '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmedia/index.m3u8\n',
@@ -56,6 +74,21 @@ void main() {
   tearDown(() async => server.close(force: true));
   Episode episode(String path) =>
       Episode('fixture', '$base$path', {'Referer': 'fixture'});
+  test('两个不同正片分片并行探测，避免串行等待', () async {
+    final timer = Stopwatch()..start();
+    await MediaProbe.check(episode('/parallel.m3u8'));
+    // ignore: avoid_print
+    print('两段探测耗时 ${timer.elapsedMilliseconds} ms');
+    expect(peak, 2);
+    expect(requests, unorderedEquals(['/parallel.m3u8', '/a.ts', '/b.ts']));
+  });
+  test('广告分片 403 不影响正片探测，也不请求广告', () async {
+    await MediaProbe.check(episode('/marked.m3u8'));
+    expect(
+      requests,
+      unorderedEquals(['/marked.m3u8', '/media/first.ts', '/media/second.ts']),
+    );
+  });
   test('主清单与重定向保留相对路径和请求头，实际检查分片', () async {
     await MediaProbe.check(episode('/master.m3u8'));
     await MediaProbe.check(episode('/redirect.m3u8'));

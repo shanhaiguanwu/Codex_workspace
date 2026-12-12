@@ -134,7 +134,7 @@ void main() {
       if (playable) {
         await until(
           tester,
-          () => find.text('已找到可播同片资源，已保留集数和进度').evaluate().isNotEmpty,
+          () => find.text('已切换至 新增资源，已保留集数和进度').evaluate().isNotEmpty,
         );
         final player = tester
             .widget<Video>(find.byType(Video).first)
@@ -165,7 +165,7 @@ void main() {
         );
         await until(
           tester,
-          () => find.text('已找到可播同片资源，已保留集数和进度').evaluate().isNotEmpty,
+          () => find.text('已切换至 新增资源，已保留集数和进度').evaluate().isNotEmpty,
         );
         final reopened = tester
             .widget<Video>(find.byType(Video).first)

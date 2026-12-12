@@ -7,17 +7,31 @@ import 'package:encrypt/encrypt.dart' as crypt;
 
 /// Wire format recovered from the supplied Android client. No login token is embedded.
 class OriginalProtocol {
-  static const buildTime = '1786613938967';
-  static const packageId = 'com.qdsj.zxt.hzjc';
+  static const buildTime = '1796658348939';
+  static const packageId = 'com.ld.mcy.dk1';
   static const magic = 'eGRkYXBwc2VjcmV0a2V5';
-  static final _key = crypt.Key(
-    Uint8List.fromList(
-      md5.convert(utf8.encode('$buildTime^~!@#[-$packageId')).bytes,
-    ),
-  );
-  static final _aes = crypt.Encrypter(crypt.AES(_key, mode: crypt.AESMode.cbc));
+  static final bundled = OriginalProtocol(buildTime, packageId);
+  final crypt.Encrypter _aes;
+  OriginalProtocol(String time, String package)
+    : _aes = crypt.Encrypter(
+        crypt.AES(
+          crypt.Key(
+            Uint8List.fromList(
+              md5.convert(utf8.encode('$time^~!@#[-$package')).bytes,
+            ),
+          ),
+          mode: crypt.AESMode.cbc,
+        ),
+      );
 
   static String encode(
+    String method,
+    Map<String, dynamic> data, {
+    int? csrf,
+    List<int>? iv,
+  }) => bundled.encodeRequest(method, data, csrf: csrf, iv: iv);
+
+  String encodeRequest(
     String method,
     Map<String, dynamic> data, {
     int? csrf,
@@ -38,7 +52,10 @@ class OriginalProtocol {
         .replaceAll('=', '');
   }
 
-  static Map<String, dynamic> decode(String body) {
+  static Map<String, dynamic> decode(String body) =>
+      bundled.decodeResponse(body);
+
+  Map<String, dynamic> decodeResponse(String body) {
     body = body.trim();
     dynamic value;
     if (body.startsWith('{')) {

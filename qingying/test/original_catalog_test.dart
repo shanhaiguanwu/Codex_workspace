@@ -27,11 +27,15 @@ class FixtureAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-Map<String, dynamic> plainRequest(RequestOptions o) {
+Map<String, dynamic> plainRequest(
+  RequestOptions o, {
+  String buildTime = '1796658348939',
+  String packageId = 'com.ld.mcy.dk1',
+}) {
   final raw = base64Url.decode(base64Url.normalize(o.data));
   final key = crypt.Key(
     Uint8List.fromList(
-      md5.convert(utf8.encode('1786613938967^~!@#[-com.qdsj.zxt.hzjc')).bytes,
+      md5.convert(utf8.encode('$buildTime^~!@#[-$packageId')).bytes,
     ),
   );
   return jsonDecode(
@@ -43,6 +47,20 @@ Map<String, dynamic> plainRequest(RequestOptions o) {
 }
 
 void main() {
+  test('原片源请求使用已验证的 4.5.1 入口和客户端参数', () async {
+    final dio = Dio()
+      ..httpClientAdapter = FixtureAdapter((o) async {
+        expect(o.uri.toString(), 'http://appp.dsx.ac/ndsx.php/v7/logs');
+        expect(o.headers['version'], '4.5.1');
+        expect(o.headers['version-number'], '4501');
+        expect(o.headers['pk-id'], 'com.ld.mcy.dk1');
+        expect(o.headers['build-time'], '1796658348939');
+        expect(o.headers['user-agent'], 'Dart/3.14 (dart:io)');
+        expect(plainRequest(o)['method'], 'nav');
+        return {'code': 1, 'data': []};
+      });
+    await OriginalProvider(originalSource, dio).categories();
+  });
   test('移除直播分类、搜索结果与详情播放线路', () async {
     final dio = Dio()
       ..httpClientAdapter = FixtureAdapter((o) async {

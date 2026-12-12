@@ -8,6 +8,7 @@ import 'data/library_store.dart';
 import 'platform/native_bridge.dart';
 import 'ui/shell.dart';
 import 'ui/common.dart';
+import 'ui/theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,9 +38,7 @@ class _BootstrapState extends State<Bootstrap> {
       await SharedPreferences.getInstance(),
       await LibraryStore.open(),
     );
-    if (enableOriginalSource && !NativeBridge.isWindows) {
-      await state.restoreSession();
-    }
+    await state.restoreSession();
     return state;
   }
 
@@ -50,7 +49,7 @@ class _BootstrapState extends State<Bootstrap> {
       if (s.hasData) return QingyingApp(state: s.data!);
       return MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: ThemeData.dark(useMaterial3: true),
+        theme: buildTheme(Brightness.light),
         home: Scaffold(
           body: s.hasError
               ? EmptyView(
@@ -71,39 +70,6 @@ class _BootstrapState extends State<Bootstrap> {
 class QingyingApp extends StatelessWidget {
   final AppState state;
   const QingyingApp({super.key, required this.state});
-  ThemeData theme(Brightness brightness) {
-    final colors = ColorScheme.fromSeed(
-      seedColor: accent,
-      brightness: brightness,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorScheme: colors.copyWith(
-        primary: brightness == Brightness.dark
-            ? accent
-            : const Color(0xFF176B51),
-      ),
-      scaffoldBackgroundColor: brightness == Brightness.dark
-          ? const Color(0xFF101615)
-          : const Color(0xFFF7F9F6),
-      appBarTheme: const AppBarTheme(
-        centerTitle: false,
-        scrolledUnderElevation: 0,
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 72,
-        indicatorColor: accent.withValues(alpha: 0.18),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      snackBarTheme: const SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: state,
@@ -112,9 +78,10 @@ class QingyingApp extends StatelessWidget {
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         title: '清影',
-        theme: theme(Brightness.light),
-        darkTheme: theme(Brightness.dark),
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
         themeMode: state.dark ? ThemeMode.dark : ThemeMode.light,
+        navigatorObservers: [routeObserver],
         home: const HomeShell(),
       ),
     ),

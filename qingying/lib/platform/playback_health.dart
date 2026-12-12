@@ -8,6 +8,7 @@ class PlaybackHealth extends ChangeNotifier {
   String? _recent;
   DateTime? _errorAt, _advancedAt;
   DateTime? _recentAt;
+  DateTime? _bufferingSince;
   Duration _position = Duration.zero, _errorPosition = Duration.zero;
   bool _paused = false;
   bool get hasPendingError => _pending != null;
@@ -16,6 +17,7 @@ class PlaybackHealth extends ChangeNotifier {
       clock().difference(_recentAt!) < const Duration(seconds: 30);
 
   void reset([Duration position = Duration.zero]) {
+    _bufferingSince = null;
     _position = position;
     _advancedAt = clock();
     _pending = null;
@@ -42,6 +44,7 @@ class PlaybackHealth extends ChangeNotifier {
   }
 
   void pause(bool value) {
+    _bufferingSince = null;
     _paused = value;
     _advancedAt = clock();
   }
@@ -56,8 +59,16 @@ class PlaybackHealth extends ChangeNotifier {
     Duration position, {
     bool suspended = false,
     bool completed = false,
+    bool buffering = false,
   }) {
     final now = clock();
+    if (!buffering ||
+        completed ||
+        suspended ||
+        _paused ||
+        position != _position) {
+      _bufferingSince = null;
+    }
     if (position > _position) {
       _advancedAt = now;
       if ((_pending != null || failure != null) &&
@@ -79,6 +90,15 @@ class PlaybackHealth extends ChangeNotifier {
     if (_paused || suspended) {
       _advancedAt = now;
       return;
+    }
+    if (buffering) {
+      final since = _bufferingSince ??= now;
+      if (failure == null &&
+          now.difference(since) >= const Duration(seconds: 12)) {
+        _errorPosition = position;
+        _setFailure('线路持续缓冲，正在查找同集备用线路');
+        return;
+      }
     }
     final diagnostic = _pending ?? (hasRecentError ? _recent : null);
     final diagnosticAt = _errorAt ?? _recentAt;

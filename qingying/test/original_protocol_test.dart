@@ -8,6 +8,29 @@ void main() {
   final f = jsonDecode(
     File('test/fixtures/original_wire.json').readAsStringSync(),
   );
+  test('4.0.0 和 4.5.1 共用 V7 编解码，分别匹配历史请求及三组响应', () {
+    final old = jsonDecode(
+      File('test/fixtures/original_wire_4000.json').readAsStringSync(),
+    );
+    final legacy = OriginalProtocol('1786613938967', 'com.qdsj.zxt.hzjc');
+    expect(
+      legacy.encodeRequest(
+        f['method'],
+        Map<String, dynamic>.from(f['data']),
+        csrf: f['csrf'],
+        iv: List<int>.from(f['iv']),
+      ),
+      old['request'],
+    );
+    expect(old['request'], isNot(f['request']));
+    for (final body in old['wrapped']) {
+      expect(legacy.decodeResponse(body), f['response']);
+      expect(
+        () => OriginalProtocol.decode(body),
+        throwsA(anyOf(isA<ArgumentError>(), isA<FormatException>())),
+      );
+    }
+  });
   test('请求加密与独立 Node 实现的固定向量一致', () {
     expect(
       OriginalProtocol.encode(

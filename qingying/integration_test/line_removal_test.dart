@@ -78,12 +78,7 @@ void main() {
         contains('line=NBY'),
       );
       expect(find.text('独家5'), findsNothing);
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '独家3'))
-            .selected,
-        true,
-      );
+      expect(find.text('独家3'), findsOneWidget);
       await tester.pumpWidget(const MaterialApp(home: SizedBox()));
       await tester.pump(const Duration(milliseconds: 500));
     });

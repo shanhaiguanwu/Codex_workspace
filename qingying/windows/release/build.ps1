@@ -102,7 +102,7 @@ try {
         $payload = (New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'payload')).FullName
         # The upstream ANGLE archive also contains unused debug zlib.dll. Only ship these files.
         $runtimeFiles = @(
-            'qingying.exe', 'flutter_windows.dll', 'file_selector_windows_plugin.dll',
+            'qingying.exe', 'flutter_windows.dll',
             'media_kit_libs_windows_video_plugin.dll', 'media_kit_video_plugin.dll',
             'sqlite3.dll', 'libmpv-2.dll', 'd3dcompiler_47.dll',
             'libEGL.dll', 'libGLESv2.dll', 'vk_swiftshader.dll', 'vulkan-1.dll'
