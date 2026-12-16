@@ -27,7 +27,7 @@ Windows 安装版 ZIP 解压后仍需运行安装程序。下载文件的 SHA-25
 
 ### 清影迁移
 
-清影的源码、提交历史和 Android 第 20 版发行已迁至[独立仓库](https://github.com/shanhaiguanwu/qingying)，本仓库不再保留 `qingying/` 目录。迁移前的源码可查看[历史快照](https://github.com/shanhaiguanwu/Codex_workspace/tree/22ee2715e3de3cd27f768deedada8b9ae4668131/qingying)。Android public.10 与 Windows 1.0.0 安装包仍由[项目发行页](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases)提供。
+清影的源码、提交历史和后续发行已转到[独立仓库](https://github.com/shanhaiguanwu/qingying)，本仓库不再保留 `qingying/` 目录。迁移前的源码可查看[历史快照](https://github.com/shanhaiguanwu/Codex_workspace/tree/22ee2715e3de3cd27f768deedada8b9ae4668131/qingying)。本仓库保留的 Android 第 20 版旧发行副本仍可下载；Android public.10 与 Windows 1.0.0 安装包由[项目发行页](https://github.com/shanhaiguanwu/shanhaiguanwu.github.io/releases)提供。
 
 ### FetchDock 迁移
 
